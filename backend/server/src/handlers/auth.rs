@@ -154,6 +154,18 @@ async fn validate_credentials(
         return Err(AppError::Unauthorized);
     }
 
+    if user.disabled_at.is_some() {
+        if let Some(ip) = ip {
+            if metadata_store.record_login_failure(ip).await.is_err() {
+                tracing::warn!(
+                    stage = "password_login.record_failure",
+                    "Password login dependency operation failed"
+                );
+            }
+        }
+        return Err(AppError::Unauthorized);
+    }
+
     if let Some(ip) = ip {
         if metadata_store.clear_login_attempts(ip).await.is_err() {
             tracing::warn!(
@@ -161,10 +173,6 @@ async fn validate_credentials(
                 "Password login dependency operation failed"
             );
         }
-    }
-
-    if user.disabled_at.is_some() {
-        return Err(AppError::forbidden("account_disabled"));
     }
 
     Ok(user)
@@ -221,7 +229,7 @@ pub async fn login(
         .await
         .map_err(|error| {
             if error == "account_disabled" {
-                AppError::forbidden("account_disabled")
+                AppError::Unauthorized
             } else {
                 AppError::internal("password_login.jwt_generation")
             }
@@ -242,7 +250,7 @@ pub async fn login(
     .await
     .map_err(|error| {
         if error == "account_disabled" {
-            AppError::forbidden("account_disabled")
+            AppError::Unauthorized
         } else {
             AppError::internal("password_login.session_creation")
         }
@@ -438,6 +446,10 @@ pub async fn ensure_optional_seed_user(
 }
 
 #[cfg(test)]
+#[path = "../auth_test_support/disabled_login_regression.rs"]
+mod disabled_login_regression;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use sqlx::postgres::PgPoolOptions;
@@ -484,7 +496,7 @@ pub(crate) mod tests {
             .expect("Failed to connect to test database")
     }
 
-    async fn insert_test_user(
+    pub(super) async fn insert_test_user(
         pool: &sqlx::PgPool,
         email: &str,
         password_hash: &str,
@@ -513,7 +525,7 @@ pub(crate) mod tests {
         user_id
     }
 
-    async fn cleanup_test_user(pool: &sqlx::PgPool, user_id: uuid::Uuid) {
+    pub(super) async fn cleanup_test_user(pool: &sqlx::PgPool, user_id: uuid::Uuid) {
         sqlx::query("DELETE FROM users WHERE id = $1")
             .bind(user_id)
             .execute(pool)
