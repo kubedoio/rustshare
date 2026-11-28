@@ -42,8 +42,11 @@ def require(condition: bool, message: str) -> None:
 
 def verify(
     artifact_dir: Path,
+    source_root: Path,
     expected_source_sha: str,
     expected_source_tree_sha: str,
+    expected_workflow_repository: str,
+    expected_workflow_ref: str,
     expected_run_id: str,
     expected_run_attempt: int,
 ) -> dict[str, str]:
@@ -51,6 +54,9 @@ def verify(
     expected_fields = {
         "SOURCE_SHA",
         "SOURCE_TREE_SHA",
+        "WORKFLOW_REPOSITORY",
+        "WORKFLOW_REF",
+        "WORKFLOW_PATH",
         "WORKFLOW_RUN_ID",
         "WORKFLOW_RUN_ATTEMPT",
         "IMAGE_VERSION",
@@ -62,14 +68,24 @@ def verify(
         "TRIVY_POLICY_SHA256",
         "TRIVY_VERSION_SHA256",
         "SECURITY_EVIDENCE_SHA256",
+        "FRONTEND_SBOM_SHA256",
+        "FRONTEND_AUDIT_SHA256",
+        "CARGO_DENY_SHA256",
+        "CARGO_DENY_VERSION_SHA256",
+        "FRONTEND_BUNDLE_SHA256",
+        "FRONTEND_LOCK_SHA256",
+        "RUST_LOCK_SHA256",
     }
     require(expected_fields <= metadata.keys(), "tested-image.env is missing required fields")
     require(metadata["SOURCE_SHA"] == expected_source_sha, "source SHA mismatch")
     require(metadata["SOURCE_TREE_SHA"] == expected_source_tree_sha, "source tree SHA mismatch")
+    require(metadata["WORKFLOW_REPOSITORY"] == expected_workflow_repository, "workflow repository mismatch")
+    require(metadata["WORKFLOW_REF"] == expected_workflow_ref, "workflow ref mismatch")
+    require(metadata["WORKFLOW_PATH"] == ".github/workflows/pilot-release.yml", "workflow path mismatch")
     require(metadata["IMAGE_REVISION"] == expected_source_sha, "image revision mismatch")
     require(metadata["WORKFLOW_RUN_ID"] == expected_run_id, "workflow run ID mismatch")
     attempt = int(metadata["WORKFLOW_RUN_ATTEMPT"])
-    require(1 <= attempt <= expected_run_attempt, "workflow attempt is invalid or from the future")
+    require(attempt == expected_run_attempt, "workflow attempt mismatch")
     require(
         re.fullmatch(r"[0-9a-f]{40}", metadata["SOURCE_TREE_SHA"]) is not None,
         "source tree SHA is invalid",
@@ -90,6 +106,11 @@ def verify(
         "TRIVY_POLICY_SHA256": "trivy-policy.json",
         "TRIVY_VERSION_SHA256": "trivy-version.txt",
         "SECURITY_EVIDENCE_SHA256": "security-evidence.env",
+        "FRONTEND_SBOM_SHA256": "frontend-production.spdx.json",
+        "FRONTEND_AUDIT_SHA256": "frontend-production-audit.json",
+        "CARGO_DENY_SHA256": "cargo-deny-advisories.txt",
+        "CARGO_DENY_VERSION_SHA256": "cargo-deny-version.txt",
+        "FRONTEND_BUNDLE_SHA256": "frontend-production-bundle.tar",
     }
     for field, name in files.items():
         path = artifact_dir / name
@@ -102,6 +123,34 @@ def verify(
     require(sbom.get("spdxVersion") == "SPDX-2.3", "SBOM format is not SPDX 2.3")
     require(bool(sbom.get("documentNamespace")), "SBOM document namespace is missing")
     require(bool(sbom.get("packages")), "SBOM contains no packages")
+
+    frontend_sbom = json.loads(
+        (artifact_dir / "frontend-production.spdx.json").read_text(encoding="utf-8")
+    )
+    require(frontend_sbom.get("spdxVersion") == "SPDX-2.3", "frontend SBOM format is not SPDX 2.3")
+    require(bool(frontend_sbom.get("packages")), "frontend production SBOM contains no packages")
+    audit = json.loads(
+        (artifact_dir / "frontend-production-audit.json").read_text(encoding="utf-8")
+    )
+    vulnerabilities = audit.get("metadata", {}).get("vulnerabilities", {})
+    require(
+        all(type(vulnerabilities.get(level)) is int for level in ("low", "moderate", "high", "critical")),
+        "frontend production audit severity counts are missing",
+    )
+    require(
+        vulnerabilities["high"] == 0 and vulnerabilities["critical"] == 0,
+        "frontend production audit has a HIGH or CRITICAL finding",
+    )
+    require((artifact_dir / "cargo-deny-advisories.txt").stat().st_size > 0, "Cargo Deny advisory evidence is empty")
+    cargo_deny_version = (artifact_dir / "cargo-deny-version.txt").read_text(encoding="utf-8")
+    require(bool(cargo_deny_version.strip()), "Cargo Deny version is missing")
+    for lock_name, field in (
+        ("frontend/package-lock.json", "FRONTEND_LOCK_SHA256"),
+        ("Cargo.lock", "RUST_LOCK_SHA256"),
+    ):
+        lock_path = source_root / lock_name
+        require(lock_path.is_file(), f"source dependency lockfile is missing: {lock_name}")
+        require(sha256(lock_path) == metadata[field], f"source lockfile SHA-256 mismatch: {lock_name}")
 
     for name in ("trivy-all-severities.json", "trivy-policy.json"):
         report = json.loads((artifact_dir / name).read_text(encoding="utf-8"))
@@ -116,22 +165,46 @@ def verify(
     require(security.get("SCAN_ARCHIVE_SHA256") == metadata["ARCHIVE_SHA256"], "security evidence archive SHA mismatch")
     require(security.get("POLICY_STATUS") == "passed", "security policy did not pass")
     require(security.get("POLICY_SEVERITIES") == "CRITICAL,HIGH", "security policy threshold mismatch")
+    require(security.get("TRIVY_SECRET_FINDING_COUNT") == "0", "embedded secret findings block qualification")
+    require(security.get("SBOM_SOURCE_ARCHIVE") == "rustshare-backend-pilot.tar", "SBOM source archive mismatch")
+    require(security.get("SBOM_SOURCE_ARCHIVE_SHA256") == metadata["ARCHIVE_SHA256"], "SBOM source archive SHA mismatch")
+    require(security.get("FRONTEND_LOCK_SHA256") == metadata["FRONTEND_LOCK_SHA256"], "frontend lockfile identity mismatch")
+    require(security.get("RUST_LOCK_SHA256") == metadata["RUST_LOCK_SHA256"], "Rust lockfile identity mismatch")
+    require(security.get("FRONTEND_BUNDLE_SHA256") == metadata["FRONTEND_BUNDLE_SHA256"], "frontend bundle identity mismatch")
+    require(security.get("FRONTEND_AUDIT_STATUS") == "passed", "frontend production audit policy did not pass")
+    require(security.get("CARGO_DENY_STATUS") == "passed", "Cargo Deny advisories check did not pass")
+    require(security.get("FRONTEND_SBOM_SHA256") == metadata["FRONTEND_SBOM_SHA256"], "frontend SBOM identity mismatch")
+    require(security.get("FRONTEND_AUDIT_SHA256") == metadata["FRONTEND_AUDIT_SHA256"], "frontend audit identity mismatch")
+    require(security.get("CARGO_DENY_SHA256") == metadata["CARGO_DENY_SHA256"], "Cargo Deny report identity mismatch")
+    for severity in ("low", "moderate", "high", "critical"):
+        require(
+            security.get(f"FRONTEND_AUDIT_{severity.upper()}_COUNT") == str(vulnerabilities[severity]),
+            f"frontend {severity} audit count mismatch",
+        )
+    require(security.get("FRONTEND_AUDIT_SEVERITY_THRESHOLD") == "high", "frontend audit blocking threshold mismatch")
+    require(bool(security.get("CARGO_DENY_VERSION")), "Cargo Deny version is missing from security evidence")
     return metadata
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifact-dir", required=True, type=Path)
+    parser.add_argument("--source-root", required=True, type=Path)
     parser.add_argument("--expected-source-sha", required=True)
     parser.add_argument("--expected-source-tree-sha", required=True)
+    parser.add_argument("--expected-workflow-repository", required=True)
+    parser.add_argument("--expected-workflow-ref", required=True)
     parser.add_argument("--expected-run-id", required=True)
     parser.add_argument("--expected-run-attempt", required=True, type=int)
     args = parser.parse_args()
     try:
         metadata = verify(
             args.artifact_dir,
+            args.source_root,
             args.expected_source_sha,
             args.expected_source_tree_sha,
+            args.expected_workflow_repository,
+            args.expected_workflow_ref,
             args.expected_run_id,
             args.expected_run_attempt,
         )

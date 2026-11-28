@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+from verify_pilot_attestation import AttestationError, verify_attestation  # noqa: E402
 from verify_pilot_image_evidence import EvidenceError, sha256, verify  # noqa: E402
 
 
@@ -18,6 +19,8 @@ SOURCE_TREE_SHA = "b" * 40
 RUN_ID = "12345"
 RUN_ATTEMPT = 2
 IMAGE_ID = "sha256:" + "c" * 64
+REPOSITORY = "kubedoio/rustshare"
+WORKFLOW_REF = f"{REPOSITORY}/.github/workflows/pilot-release.yml@refs/heads/main"
 
 
 def write_env(path: Path, values: dict[str, str]) -> None:
@@ -42,6 +45,20 @@ class PilotImageEvidenceTests(unittest.TestCase):
         report = {"ArtifactType": "container_image", "Metadata": {"ImageID": IMAGE_ID}}
         for name in ("trivy-all-severities.json", "trivy-policy.json"):
             (self.directory / name).write_text(json.dumps(report), encoding="utf-8")
+        (self.directory / "frontend-production-bundle.tar").write_bytes(b"exact frontend build from image")
+        (self.directory / "frontend-production.spdx.json").write_text(
+            json.dumps({"spdxVersion": "SPDX-2.3", "packages": [{"name": "svelte"}]}),
+            encoding="utf-8",
+        )
+        (self.directory / "frontend-production-audit.json").write_text(
+            json.dumps({"metadata": {"vulnerabilities": {"low": 1, "moderate": 0, "high": 0, "critical": 0}}}),
+            encoding="utf-8",
+        )
+        (self.directory / "cargo-deny-advisories.txt").write_text("advisories ok\n", encoding="utf-8")
+        (self.directory / "cargo-deny-version.txt").write_text("cargo-deny 0.18.4\n", encoding="utf-8")
+        (self.directory / "frontend/package-lock.json").parent.mkdir(parents=True)
+        (self.directory / "frontend/package-lock.json").write_text("{}\n", encoding="utf-8")
+        (self.directory / "Cargo.lock").write_text("version = 4\n", encoding="utf-8")
         (self.directory / "trivy-version.txt").write_text(
             "Version: 0.75.0\nVulnerability DB:\n  Version: 2\n  UpdatedAt: today\n",
             encoding="utf-8",
@@ -51,11 +68,31 @@ class PilotImageEvidenceTests(unittest.TestCase):
             "SCAN_ARCHIVE_SHA256": sha256(self.directory / "rustshare-backend-pilot.tar"),
             "POLICY_STATUS": "passed",
             "POLICY_SEVERITIES": "CRITICAL,HIGH",
+            "SBOM_SOURCE_ARCHIVE": "rustshare-backend-pilot.tar",
+            "SBOM_SOURCE_ARCHIVE_SHA256": sha256(self.directory / "rustshare-backend-pilot.tar"),
+            "FRONTEND_LOCK_SHA256": sha256(self.directory / "frontend/package-lock.json"),
+            "RUST_LOCK_SHA256": sha256(self.directory / "Cargo.lock"),
+            "FRONTEND_BUNDLE_SHA256": sha256(self.directory / "frontend-production-bundle.tar"),
+            "FRONTEND_AUDIT_STATUS": "passed",
+            "CARGO_DENY_STATUS": "passed",
+            "TRIVY_SECRET_FINDING_COUNT": "0",
+            "FRONTEND_AUDIT_SEVERITY_THRESHOLD": "high",
+            "FRONTEND_AUDIT_LOW_COUNT": "1",
+            "FRONTEND_AUDIT_MODERATE_COUNT": "0",
+            "FRONTEND_AUDIT_HIGH_COUNT": "0",
+            "FRONTEND_AUDIT_CRITICAL_COUNT": "0",
+            "CARGO_DENY_VERSION": "cargo-deny 0.18.4",
+            "FRONTEND_SBOM_SHA256": sha256(self.directory / "frontend-production.spdx.json"),
+            "FRONTEND_AUDIT_SHA256": sha256(self.directory / "frontend-production-audit.json"),
+            "CARGO_DENY_SHA256": sha256(self.directory / "cargo-deny-advisories.txt"),
         }
         write_env(self.directory / "security-evidence.env", security)
         self.manifest = {
             "SOURCE_SHA": SOURCE_SHA,
             "SOURCE_TREE_SHA": SOURCE_TREE_SHA,
+            "WORKFLOW_REPOSITORY": REPOSITORY,
+            "WORKFLOW_REF": WORKFLOW_REF,
+            "WORKFLOW_PATH": ".github/workflows/pilot-release.yml",
             "WORKFLOW_RUN_ID": RUN_ID,
             "WORKFLOW_RUN_ATTEMPT": str(RUN_ATTEMPT),
             "IMAGE_VERSION": f"pilot-{SOURCE_SHA[:12]}",
@@ -70,6 +107,13 @@ class PilotImageEvidenceTests(unittest.TestCase):
                 "TRIVY_POLICY_SHA256": sha256(self.directory / "trivy-policy.json"),
                 "TRIVY_VERSION_SHA256": sha256(self.directory / "trivy-version.txt"),
                 "SECURITY_EVIDENCE_SHA256": sha256(self.directory / "security-evidence.env"),
+                "FRONTEND_SBOM_SHA256": sha256(self.directory / "frontend-production.spdx.json"),
+                "FRONTEND_AUDIT_SHA256": sha256(self.directory / "frontend-production-audit.json"),
+                "CARGO_DENY_SHA256": sha256(self.directory / "cargo-deny-advisories.txt"),
+                "CARGO_DENY_VERSION_SHA256": sha256(self.directory / "cargo-deny-version.txt"),
+                "FRONTEND_BUNDLE_SHA256": sha256(self.directory / "frontend-production-bundle.tar"),
+                "FRONTEND_LOCK_SHA256": sha256(self.directory / "frontend/package-lock.json"),
+                "RUST_LOCK_SHA256": sha256(self.directory / "Cargo.lock"),
             }
         )
         write_env(self.directory / "tested-image.env", self.manifest)
@@ -85,28 +129,48 @@ class PilotImageEvidenceTests(unittest.TestCase):
             "TRIVY_POLICY_SHA256": "trivy-policy.json",
             "TRIVY_VERSION_SHA256": "trivy-version.txt",
             "SECURITY_EVIDENCE_SHA256": "security-evidence.env",
+            "FRONTEND_SBOM_SHA256": "frontend-production.spdx.json",
+            "FRONTEND_AUDIT_SHA256": "frontend-production-audit.json",
+            "CARGO_DENY_SHA256": "cargo-deny-advisories.txt",
+            "CARGO_DENY_VERSION_SHA256": "cargo-deny-version.txt",
+            "FRONTEND_BUNDLE_SHA256": "frontend-production-bundle.tar",
         }.items():
             if (self.directory / name).is_file():
                 self.manifest[field] = sha256(self.directory / name)
         write_env(self.directory / "tested-image.env", self.manifest)
 
+    def verify_artifact(self, **overrides: object) -> dict[str, str]:
+        expected = {
+            "expected_source_sha": SOURCE_SHA,
+            "expected_source_tree_sha": SOURCE_TREE_SHA,
+            "expected_workflow_repository": REPOSITORY,
+            "expected_workflow_ref": WORKFLOW_REF,
+            "expected_run_id": RUN_ID,
+            "expected_run_attempt": RUN_ATTEMPT,
+        }
+        expected.update(overrides)
+        return verify(self.directory, self.directory, **expected)  # type: ignore[arg-type]
+
     def test_accepts_bound_image_archive_and_security_reports(self) -> None:
         self.assertEqual(
-            verify(
-                self.directory, SOURCE_SHA, SOURCE_TREE_SHA, RUN_ID, RUN_ATTEMPT + 1
-            )["IMAGE_ID"],
+            self.verify_artifact()["IMAGE_ID"],
             IMAGE_ID,
         )
+
+    def test_rejects_source_lockfile_substitution(self) -> None:
+        (self.directory / "Cargo.lock").write_text("tampered lockfile\n", encoding="utf-8")
+        with self.assertRaisesRegex(EvidenceError, "source lockfile SHA-256 mismatch: Cargo.lock"):
+            self.verify_artifact()
 
     def test_rejects_archive_substitution(self) -> None:
         (self.directory / "rustshare-backend-pilot.tar").write_bytes(b"different image")
         with self.assertRaisesRegex(EvidenceError, "SHA-256 mismatch: rustshare-backend-pilot.tar"):
-            verify(self.directory, SOURCE_SHA, SOURCE_TREE_SHA, RUN_ID, RUN_ATTEMPT)
+            self.verify_artifact()
 
     def test_rejects_substituted_sbom(self) -> None:
         (self.directory / "pilot-image.spdx.json").write_text("{}", encoding="utf-8")
         with self.assertRaisesRegex(EvidenceError, "SHA-256 mismatch: pilot-image.spdx.json"):
-            verify(self.directory, SOURCE_SHA, SOURCE_TREE_SHA, RUN_ID, RUN_ATTEMPT)
+            self.verify_artifact()
 
     def test_rejects_scan_for_another_image(self) -> None:
         other = {"ArtifactType": "container_image", "Metadata": {"ImageID": "sha256:" + "d" * 64}}
@@ -114,31 +178,41 @@ class PilotImageEvidenceTests(unittest.TestCase):
         path.write_text(json.dumps(other), encoding="utf-8")
         self.refresh_manifest()
         with self.assertRaisesRegex(EvidenceError, "Trivy image ID mismatch"):
-            verify(self.directory, SOURCE_SHA, SOURCE_TREE_SHA, RUN_ID, RUN_ATTEMPT)
+            self.verify_artifact()
 
     def test_rejects_wrong_source_or_workflow_run(self) -> None:
         with self.assertRaisesRegex(EvidenceError, "source SHA mismatch"):
-            verify(self.directory, "e" * 40, SOURCE_TREE_SHA, RUN_ID, RUN_ATTEMPT)
+            self.verify_artifact(expected_source_sha="e" * 40)
         with self.assertRaisesRegex(EvidenceError, "workflow run ID mismatch"):
-            verify(self.directory, SOURCE_SHA, SOURCE_TREE_SHA, "54321", RUN_ATTEMPT)
+            self.verify_artifact(expected_run_id="54321")
 
     def test_rejects_future_producer_attempt(self) -> None:
-        with self.assertRaisesRegex(EvidenceError, "future"):
-            verify(self.directory, SOURCE_SHA, SOURCE_TREE_SHA, RUN_ID, RUN_ATTEMPT - 1)
+        with self.assertRaisesRegex(EvidenceError, "workflow attempt mismatch"):
+            self.verify_artifact(expected_run_attempt=RUN_ATTEMPT + 1)
+
+    def test_rejects_older_producer_attempt(self) -> None:
+        with self.assertRaisesRegex(EvidenceError, "workflow attempt mismatch"):
+            self.verify_artifact(expected_run_attempt=RUN_ATTEMPT - 1)
 
     def test_rejects_wrong_source_tree(self) -> None:
         with self.assertRaisesRegex(EvidenceError, "source tree SHA mismatch"):
-            verify(self.directory, SOURCE_SHA, "f" * 40, RUN_ID, RUN_ATTEMPT)
+            self.verify_artifact(expected_source_tree_sha="f" * 40)
+
+    def test_rejects_wrong_workflow_repository_or_ref(self) -> None:
+        with self.assertRaisesRegex(EvidenceError, "workflow repository mismatch"):
+            self.verify_artifact(expected_workflow_repository="attacker/fork")
+        with self.assertRaisesRegex(EvidenceError, "workflow ref mismatch"):
+            self.verify_artifact(expected_workflow_ref="refs/heads/feature")
 
     def test_rejects_missing_sbom_or_scan(self) -> None:
         (self.directory / "pilot-image.spdx.json").unlink()
         with self.assertRaisesRegex(EvidenceError, "required evidence file is missing: pilot-image.spdx.json"):
-            verify(self.directory, SOURCE_SHA, SOURCE_TREE_SHA, RUN_ID, RUN_ATTEMPT)
+            self.verify_artifact()
 
     def test_rejects_missing_policy_scan(self) -> None:
         (self.directory / "trivy-policy.json").unlink()
         with self.assertRaisesRegex(EvidenceError, "required evidence file is missing: trivy-policy.json"):
-            verify(self.directory, SOURCE_SHA, SOURCE_TREE_SHA, RUN_ID, RUN_ATTEMPT)
+            self.verify_artifact()
 
     def test_rejects_failed_policy_evidence(self) -> None:
         write_env(
@@ -152,25 +226,119 @@ class PilotImageEvidenceTests(unittest.TestCase):
         )
         self.refresh_manifest()
         with self.assertRaisesRegex(EvidenceError, "security policy did not pass"):
-            verify(self.directory, SOURCE_SHA, SOURCE_TREE_SHA, RUN_ID, RUN_ATTEMPT)
+            self.verify_artifact()
+
+    def test_rejects_embedded_secret_result(self) -> None:
+        security = self.directory / "security-evidence.env"
+        contents = security.read_text(encoding="utf-8").replace(
+            "TRIVY_SECRET_FINDING_COUNT=0", "TRIVY_SECRET_FINDING_COUNT=1"
+        )
+        security.write_text(contents, encoding="utf-8")
+        self.refresh_manifest()
+        with self.assertRaisesRegex(EvidenceError, "embedded secret findings block qualification"):
+            self.verify_artifact()
+
+    def test_rejects_frontend_high_severity_even_with_low_findings_retained(self) -> None:
+        path = self.directory / "frontend-production-audit.json"
+        path.write_text(
+            json.dumps({"metadata": {"vulnerabilities": {"low": 1, "moderate": 0, "high": 1, "critical": 0}}}),
+            encoding="utf-8",
+        )
+        self.refresh_manifest()
+        with self.assertRaisesRegex(EvidenceError, "HIGH or CRITICAL"):
+            self.verify_artifact()
 
     def test_rejects_image_config_id_substitution(self) -> None:
         self.manifest["IMAGE_ID"] = "sha256:" + "d" * 64
         write_env(self.directory / "tested-image.env", self.manifest)
         with self.assertRaisesRegex(EvidenceError, "Trivy image ID mismatch"):
-            verify(self.directory, SOURCE_SHA, SOURCE_TREE_SHA, RUN_ID, RUN_ATTEMPT)
+            self.verify_artifact()
 
     def test_rejects_archive_digest_mismatch(self) -> None:
         self.manifest["ARCHIVE_SHA256"] = "0" * 64
         write_env(self.directory / "tested-image.env", self.manifest)
         with self.assertRaisesRegex(EvidenceError, "SHA-256 mismatch: rustshare-backend-pilot.tar"):
-            verify(self.directory, SOURCE_SHA, SOURCE_TREE_SHA, RUN_ID, RUN_ATTEMPT)
+            self.verify_artifact()
 
     def test_rejects_missing_producer_attempt(self) -> None:
         self.manifest.pop("WORKFLOW_RUN_ATTEMPT")
         write_env(self.directory / "tested-image.env", self.manifest)
         with self.assertRaisesRegex(EvidenceError, "missing required fields"):
-            verify(self.directory, SOURCE_SHA, SOURCE_TREE_SHA, RUN_ID, RUN_ATTEMPT)
+            self.verify_artifact()
+
+    def test_promotion_downloads_prior_run_and_never_rebuilds(self) -> None:
+        workflow = (Path(__file__).parents[1] / ".github/workflows/pilot-release.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("qualification_run_id:", workflow)
+        self.assertIn("run-id: ${{ needs.validate-qualified-pilot.outputs.producer_run_id }}", workflow)
+        self.assertIn("${{ needs.validate-qualified-pilot.outputs.producer_attempt }}", workflow)
+        self.assertIn("tested-image-${{ github.sha }}-${{ github.run_attempt }}", workflow)
+        self.assertIn(".head_sha == $current_sha", workflow)
+        self.assertIn("needs: validate-qualified-pilot", workflow)
+        publish_job = workflow.split("\n  publish-pilot-image:", 1)[1]
+        self.assertNotIn("docker build", publish_job)
+        self.assertNotIn("pilot-compose-smoke", publish_job)
+
+
+class PilotAttestationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / "verified.json"
+        statement = {
+            "predicate": {
+                "runDetails": {
+                    "metadata": {
+                        "invocationId": f"https://github.com/{REPOSITORY}/actions/runs/{RUN_ID}/attempts/{RUN_ATTEMPT}"
+                    }
+                }
+            },
+            "subject": [{"digest": {"sha256": "d" * 64}}],
+        }
+        self.path.write_text(
+            json.dumps(
+                [
+                    {
+                        "verificationResult": {
+                            "signature": {
+                                "certificate": {
+                                    "runInvocationUri": f"https://github.com/{REPOSITORY}/actions/runs/{RUN_ID}/attempts/{RUN_ATTEMPT}"
+                                }
+                            },
+                            "statement": statement,
+                        }
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_accepts_exact_producer_run_attempt_and_subject(self) -> None:
+        verify_attestation(self.path, REPOSITORY, RUN_ID, RUN_ATTEMPT, "d" * 64)
+
+    def test_rejects_wrong_run_or_attempt(self) -> None:
+        with self.assertRaisesRegex(AttestationError, "producer run, attempt"):
+            verify_attestation(self.path, REPOSITORY, "54321", RUN_ATTEMPT, "d" * 64)
+        with self.assertRaisesRegex(AttestationError, "producer run, attempt"):
+            verify_attestation(self.path, REPOSITORY, RUN_ID, RUN_ATTEMPT + 1, "d" * 64)
+        with self.assertRaisesRegex(AttestationError, "producer run, attempt"):
+            verify_attestation(self.path, "fork/rustshare", RUN_ID, RUN_ATTEMPT, "d" * 64)
+
+    def test_rejects_subject_digest_substitution(self) -> None:
+        with self.assertRaisesRegex(AttestationError, "subject digest"):
+            verify_attestation(self.path, REPOSITORY, RUN_ID, RUN_ATTEMPT, "e" * 64)
+
+    def test_rejects_certificate_run_identity_mismatch(self) -> None:
+        content = json.loads(self.path.read_text(encoding="utf-8"))
+        content[0]["verificationResult"]["signature"]["certificate"][
+            "runInvocationUri"
+        ] = f"https://github.com/{REPOSITORY}/actions/runs/{RUN_ID}/attempts/{RUN_ATTEMPT + 1}"
+        self.path.write_text(json.dumps(content), encoding="utf-8")
+        with self.assertRaisesRegex(AttestationError, "producer run, attempt"):
+            verify_attestation(self.path, REPOSITORY, RUN_ID, RUN_ATTEMPT, "d" * 64)
 
 
 if __name__ == "__main__":

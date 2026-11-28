@@ -6,6 +6,10 @@ on:
       - main
   workflow_dispatch:
     inputs:
+      qualification_run_id:
+        description: Successful protected-main Pilot Release run whose exact tested artifact may be promoted
+        required: true
+        type: string
       publish_image:
         description: Publish the tested pilot image to GHCR after environment approval
         required: true
@@ -19,6 +23,7 @@ env:
 jobs:
 
   pilot-compose-smoke:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:
@@ -200,6 +205,12 @@ jobs:
             echo "Trivy scanned image ${scanned_image_id}, expected ${expected_image_id}" >&2
             exit 1
           }
+          trivy_secret_count="$(jq '[.Results[]?.Secrets[]?] | length' \
+            /tmp/rustshare-pilot-evidence/trivy-all-severities.json)"
+          [[ "${trivy_secret_count}" == 0 ]] || {
+            echo "Exact-image Trivy secret scan found ${trivy_secret_count} potential embedded secret(s); refusing acceptance" >&2
+            exit 1
+          }
 
       - name: Enforce exact-image vulnerability policy
         env:
@@ -245,6 +256,15 @@ jobs:
             echo "Trivy policy report does not match the tested image archive" >&2
             exit 1
           }
+          frontend_container="rustshare-pilot-frontend-evidence-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker create --name "${frontend_container}" rustshare-backend:pilot >/dev/null
+          docker cp "${frontend_container}:/app/frontend-build" \
+            /tmp/rustshare-pilot-tested-image/frontend-build
+          docker rm "${frontend_container}" >/dev/null
+          tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
+            -cf /tmp/rustshare-pilot-tested-image/frontend-production-bundle.tar \
+            -C /tmp/rustshare-pilot-tested-image/frontend-build .
+          frontend_bundle_sha="$(sha256sum /tmp/rustshare-pilot-tested-image/frontend-production-bundle.tar | cut -d' ' -f1)"
           trivy_version="$(sed -n 's/^Version: //p' /tmp/rustshare-pilot-evidence/trivy-version.txt)"
           trivy_db_updated_at="$(sed -n 's/^  UpdatedAt: //p' /tmp/rustshare-pilot-evidence/trivy-version.txt)"
           [[ -n "${trivy_version}" && -n "${trivy_db_updated_at}" ]] || {
@@ -260,7 +280,67 @@ jobs:
           SCAN_ALL_SEVERITIES=UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           POLICY_SEVERITIES=CRITICAL,HIGH
           POLICY_STATUS=passed
+          TRIVY_SECRET_FINDING_COUNT=${trivy_secret_count}
+          SBOM_SOURCE_ARCHIVE=rustshare-backend-pilot.tar
+          SBOM_SOURCE_ARCHIVE_SHA256=${archive_sha}
+          FRONTEND_LOCK_SHA256=$(sha256sum frontend/package-lock.json | cut -d' ' -f1)
+          RUST_LOCK_SHA256=$(sha256sum Cargo.lock | cut -d' ' -f1)
+          FRONTEND_BUNDLE_SHA256=${frontend_bundle_sha}
+          FRONTEND_AUDIT_STATUS=pending
+          FRONTEND_AUDIT_SEVERITY_THRESHOLD=high
+          FRONTEND_AUDIT_LOW_COUNT=pending
+          FRONTEND_AUDIT_MODERATE_COUNT=pending
+          FRONTEND_AUDIT_HIGH_COUNT=pending
+          FRONTEND_AUDIT_CRITICAL_COUNT=pending
+          CARGO_DENY_STATUS=pending
+          CARGO_DENY_VERSION=pending
+          CARGO_DENY_SHA256=pending
           SBOM_FORMAT=SPDX-2.3
+          EOF
+
+      - name: Record production frontend SBOM and audit
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          npm sbom --package-lock-only --omit=dev --sbom-format=spdx \
+            > /tmp/rustshare-pilot-evidence/frontend-production.spdx.json
+          set +e
+          npm audit --omit=dev --audit-level=high --json \
+            > /tmp/rustshare-pilot-evidence/frontend-production-audit.json
+          audit_status=$?
+          set -e
+          [[ "${audit_status}" -eq 0 ]] || {
+            echo "Production frontend audit failed at HIGH or CRITICAL severity, or advisory service was unavailable" >&2
+            exit "${audit_status}"
+          }
+          frontend_audit_summary="$(jq -er '.metadata.vulnerabilities | "low=\(.low) moderate=\(.moderate) high=\(.high) critical=\(.critical)"' \
+            /tmp/rustshare-pilot-evidence/frontend-production-audit.json)"
+          echo "Production frontend audit summary: ${frontend_audit_summary}"
+          sed -i \
+            -e "s/^FRONTEND_AUDIT_LOW_COUNT=.*/FRONTEND_AUDIT_LOW_COUNT=$(jq -r '.metadata.vulnerabilities.low' /tmp/rustshare-pilot-evidence/frontend-production-audit.json)/" \
+            -e "s/^FRONTEND_AUDIT_MODERATE_COUNT=.*/FRONTEND_AUDIT_MODERATE_COUNT=$(jq -r '.metadata.vulnerabilities.moderate' /tmp/rustshare-pilot-evidence/frontend-production-audit.json)/" \
+            -e "s/^FRONTEND_AUDIT_HIGH_COUNT=.*/FRONTEND_AUDIT_HIGH_COUNT=$(jq -r '.metadata.vulnerabilities.high' /tmp/rustshare-pilot-evidence/frontend-production-audit.json)/" \
+            -e "s/^FRONTEND_AUDIT_CRITICAL_COUNT=.*/FRONTEND_AUDIT_CRITICAL_COUNT=$(jq -r '.metadata.vulnerabilities.critical' /tmp/rustshare-pilot-evidence/frontend-production-audit.json)/" \
+            -e 's/^FRONTEND_AUDIT_STATUS=pending$/FRONTEND_AUDIT_STATUS=passed/' \
+            /tmp/rustshare-pilot-evidence/security-evidence.env
+
+      - name: Record Cargo Deny advisories for candidate source
+        run: |
+          set -euo pipefail
+          cargo install cargo-deny --locked
+          cargo deny --version > /tmp/rustshare-pilot-evidence/cargo-deny-version.txt
+          cargo deny --manifest-path Cargo.toml --all-features check advisories \
+            > /tmp/rustshare-pilot-evidence/cargo-deny-advisories.txt
+          cargo_deny_version="$(cat /tmp/rustshare-pilot-evidence/cargo-deny-version.txt)"
+          cargo_deny_sha="$(sha256sum /tmp/rustshare-pilot-evidence/cargo-deny-advisories.txt | cut -d' ' -f1)"
+          sed -i \
+            -e "s/^CARGO_DENY_VERSION=.*/CARGO_DENY_VERSION=${cargo_deny_version}/" \
+            -e "s/^CARGO_DENY_SHA256=.*/CARGO_DENY_SHA256=${cargo_deny_sha}/" \
+            -e 's/^CARGO_DENY_STATUS=pending$/CARGO_DENY_STATUS=passed/' \
+            /tmp/rustshare-pilot-evidence/security-evidence.env
+          cat >> /tmp/rustshare-pilot-evidence/security-evidence.env <<EOF
+          FRONTEND_SBOM_SHA256=$(sha256sum /tmp/rustshare-pilot-evidence/frontend-production.spdx.json | cut -d' ' -f1)
+          FRONTEND_AUDIT_SHA256=$(sha256sum /tmp/rustshare-pilot-evidence/frontend-production-audit.json | cut -d' ' -f1)
           EOF
 
       - name: Verify clean-install volumes are fresh
@@ -1444,26 +1524,43 @@ jobs:
           cp /tmp/rustshare-pilot-evidence/trivy-policy.json "${IMAGE_DIR}/trivy-policy.json"
           cp /tmp/rustshare-pilot-evidence/trivy-version.txt "${IMAGE_DIR}/trivy-version.txt"
           cp /tmp/rustshare-pilot-evidence/security-evidence.env "${IMAGE_DIR}/security-evidence.env"
+          cp /tmp/rustshare-pilot-evidence/frontend-production.spdx.json "${IMAGE_DIR}/frontend-production.spdx.json"
+          cp /tmp/rustshare-pilot-evidence/frontend-production-audit.json "${IMAGE_DIR}/frontend-production-audit.json"
+          cp /tmp/rustshare-pilot-evidence/cargo-deny-advisories.txt "${IMAGE_DIR}/cargo-deny-advisories.txt"
+          cp /tmp/rustshare-pilot-evidence/cargo-deny-version.txt "${IMAGE_DIR}/cargo-deny-version.txt"
           cat > "${IMAGE_DIR}/tested-image.env" <<EOF
           SOURCE_SHA=${GITHUB_SHA}
           SOURCE_TREE_SHA=${SOURCE_TREE_SHA}
-          WORKFLOW_RUN_ID=${GITHUB_RUN_ID}
-          WORKFLOW_RUN_ATTEMPT=${GITHUB_RUN_ATTEMPT}
           IMAGE_VERSION=${IMAGE_VERSION}
           IMAGE_REVISION=${IMAGE_REVISION}
           IMAGE_ID=${IMAGE_ID}
           ARCHIVE_SHA256=${ARCHIVE_SHA256}
+          FRONTEND_LOCK_SHA256=$(sha256sum frontend/package-lock.json | cut -d' ' -f1)
+          RUST_LOCK_SHA256=$(sha256sum Cargo.lock | cut -d' ' -f1)
+          WORKFLOW_REPOSITORY=${GITHUB_REPOSITORY}
+          WORKFLOW_REF=${GITHUB_WORKFLOW_REF}
+          WORKFLOW_PATH=.github/workflows/pilot-release.yml
+          WORKFLOW_RUN_ID=${GITHUB_RUN_ID}
+          WORKFLOW_RUN_ATTEMPT=${GITHUB_RUN_ATTEMPT}
+          FRONTEND_BUNDLE_SHA256=$(sha256sum "${IMAGE_DIR}/frontend-production-bundle.tar" | cut -d' ' -f1)
           SBOM_SHA256=$(sha256sum "${IMAGE_DIR}/pilot-image.spdx.json" | cut -d' ' -f1)
           TRIVY_ALL_SHA256=$(sha256sum "${IMAGE_DIR}/trivy-all-severities.json" | cut -d' ' -f1)
           TRIVY_POLICY_SHA256=$(sha256sum "${IMAGE_DIR}/trivy-policy.json" | cut -d' ' -f1)
           TRIVY_VERSION_SHA256=$(sha256sum "${IMAGE_DIR}/trivy-version.txt" | cut -d' ' -f1)
           SECURITY_EVIDENCE_SHA256=$(sha256sum "${IMAGE_DIR}/security-evidence.env" | cut -d' ' -f1)
+          FRONTEND_SBOM_SHA256=$(sha256sum "${IMAGE_DIR}/frontend-production.spdx.json" | cut -d' ' -f1)
+          FRONTEND_AUDIT_SHA256=$(sha256sum "${IMAGE_DIR}/frontend-production-audit.json" | cut -d' ' -f1)
+          CARGO_DENY_SHA256=$(sha256sum "${IMAGE_DIR}/cargo-deny-advisories.txt" | cut -d' ' -f1)
+          CARGO_DENY_VERSION_SHA256=$(sha256sum "${IMAGE_DIR}/cargo-deny-version.txt" | cut -d' ' -f1)
           EOF
           cp "${IMAGE_DIR}/tested-image.env" /tmp/rustshare-pilot-evidence/tested-image.env
           python3 scripts/verify_pilot_image_evidence.py \
             --artifact-dir "${IMAGE_DIR}" \
+            --source-root . \
             --expected-source-sha "${GITHUB_SHA}" \
             --expected-source-tree-sha "${SOURCE_TREE_SHA}" \
+            --expected-workflow-repository "${GITHUB_REPOSITORY}" \
+            --expected-workflow-ref "${GITHUB_WORKFLOW_REF}" \
             --expected-run-id "${GITHUB_RUN_ID}" \
             --expected-run-attempt "${GITHUB_RUN_ATTEMPT}"
 
@@ -1471,7 +1568,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v7
         with:
-          name: rustshare-pilot-tested-image-${{ github.sha }}
+          name: rustshare-pilot-tested-image-${{ github.sha }}-${{ github.run_attempt }}
           path: /tmp/rustshare-pilot-tested-image
           if-no-files-found: error
           retention-days: 90
@@ -1839,7 +1936,7 @@ jobs:
           retention-days: 90
 
   attest-pilot-image:
-    if: github.ref == 'refs/heads/main' && needs.pilot-compose-smoke.result == 'success'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.pilot-compose-smoke.result == 'success'
     needs: pilot-compose-smoke
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1856,15 +1953,18 @@ jobs:
       - name: Download tested pilot image
         uses: actions/download-artifact@v8
         with:
-          name: rustshare-pilot-tested-image-${{ github.sha }}
+          name: rustshare-pilot-tested-image-${{ github.sha }}-${{ github.run_attempt }}
           path: pilot-image-artifact
 
       - name: Verify image and security evidence before attestation
         run: |
           python3 scripts/verify_pilot_image_evidence.py \
             --artifact-dir pilot-image-artifact \
+            --source-root . \
             --expected-source-sha "${GITHUB_SHA}" \
             --expected-source-tree-sha "$(git rev-parse 'HEAD^{tree}')" \
+            --expected-workflow-repository "${GITHUB_REPOSITORY}" \
+            --expected-workflow-ref "${GITHUB_WORKFLOW_REF}" \
             --expected-run-id "${GITHUB_RUN_ID}" \
             --expected-run-attempt "${GITHUB_RUN_ATTEMPT}"
 
@@ -1889,24 +1989,149 @@ jobs:
               --source-digest "${GITHUB_SHA}" \
               --source-ref refs/heads/main \
               --format json > "${output}"
+            python3 scripts/verify_pilot_attestation.py \
+              --attestation-json "${output}" \
+              --repository "${GITHUB_REPOSITORY}" \
+              --run-id "${GITHUB_RUN_ID}" \
+              --run-attempt "${GITHUB_RUN_ATTEMPT}" \
+              --subject-sha256 "$(sha256sum "${subject}" | cut -d' ' -f1)"
           done
 
       - name: Upload verified pilot attestations
         uses: actions/upload-artifact@v7
         with:
-          name: rustshare-pilot-attestation-verification-${{ github.sha }}
+          name: rustshare-pilot-attestation-verification-${{ github.sha }}-${{ github.run_attempt }}
           path: pilot-attestation-verification
           if-no-files-found: error
           retention-days: 90
 
+  validate-qualified-pilot:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_image && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
+    outputs:
+      producer_run_id: ${{ steps.producer.outputs.run_id }}
+      producer_attempt: ${{ steps.producer.outputs.attempt }}
+      source_sha: ${{ steps.producer.outputs.source_sha }}
+      source_tree_sha: ${{ steps.verified.outputs.source_tree_sha }}
+      image_id: ${{ steps.verified.outputs.image_id }}
+      archive_sha256: ${{ steps.verified.outputs.archive_sha256 }}
+      image_version: ${{ steps.verified.outputs.image_version }}
+    steps:
+      - name: Resolve successful protected-main qualification run
+        id: producer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUALIFICATION_RUN_ID: ${{ inputs.qualification_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "${QUALIFICATION_RUN_ID}" =~ ^[0-9]+$ ]] || {
+            echo "qualification_run_id must be a numeric workflow run ID" >&2
+            exit 1
+          }
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${QUALIFICATION_RUN_ID}" > producer-run.json
+          jq -e \
+            --arg repository "${GITHUB_REPOSITORY}" \
+            --arg current_sha "${GITHUB_SHA}" \
+            '.status == "completed" and .conclusion == "success" and
+             .event == "push" and .head_branch == "main" and
+             .head_sha == $current_sha and
+             .path == ".github/workflows/pilot-release.yml" and
+             .repository.full_name == $repository and
+             .head_repository.full_name == $repository' \
+            producer-run.json >/dev/null || {
+            echo "Producer run is not a successful Pilot Release push from protected main in this repository" >&2
+            exit 1
+          }
+          source_sha="$(jq -er '.head_sha | select(test("^[0-9a-f]{40}$"))' producer-run.json)"
+          producer_attempt="$(jq -er '.run_attempt | select(type == "number" and . >= 1)' producer-run.json)"
+          echo "run_id=${QUALIFICATION_RUN_ID}" >> "$GITHUB_OUTPUT"
+          echo "attempt=${producer_attempt}" >> "$GITHUB_OUTPUT"
+          echo "source_sha=${source_sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout qualified source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.producer.outputs.source_sha }}
+
+      - name: Download exact qualified image artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: rustshare-pilot-tested-image-${{ steps.producer.outputs.source_sha }}-${{ steps.producer.outputs.attempt }}
+          path: pilot-image-artifact
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.producer.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Verify artifact manifest and evidence
+        id: verified
+        env:
+          PRODUCER_RUN_ID: ${{ steps.producer.outputs.run_id }}
+          PRODUCER_ATTEMPT: ${{ steps.producer.outputs.attempt }}
+          PRODUCER_SHA: ${{ steps.producer.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          source_tree_sha="$(git rev-parse 'HEAD^{tree}')"
+          python3 scripts/verify_pilot_image_evidence.py \
+            --artifact-dir pilot-image-artifact \
+            --source-root . \
+            --expected-source-sha "${PRODUCER_SHA}" \
+            --expected-source-tree-sha "${source_tree_sha}" \
+            --expected-workflow-repository "${GITHUB_REPOSITORY}" \
+            --expected-workflow-ref "${GITHUB_REPOSITORY}/.github/workflows/pilot-release.yml@refs/heads/main" \
+            --expected-run-id "${PRODUCER_RUN_ID}" \
+            --expected-run-attempt "${PRODUCER_ATTEMPT}"
+          docker load --input pilot-image-artifact/rustshare-backend-pilot.tar >/dev/null
+          source pilot-image-artifact/tested-image.env
+          actual_image_id="$(docker image inspect rustshare-backend:pilot --format '{{.Id}}')"
+          [[ "${actual_image_id}" == "${IMAGE_ID}" ]] || {
+            echo "Downloaded qualified image config ID differs from its signed manifest" >&2
+            exit 1
+          }
+          echo "source_tree_sha=${source_tree_sha}" >> "$GITHUB_OUTPUT"
+          echo "image_id=${IMAGE_ID}" >> "$GITHUB_OUTPUT"
+          echo "archive_sha256=${ARCHIVE_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "image_version=${IMAGE_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify producer provenance attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCER_SHA: ${{ steps.producer.outputs.source_sha }}
+          PRODUCER_RUN_ID: ${{ steps.producer.outputs.run_id }}
+          PRODUCER_ATTEMPT: ${{ steps.producer.outputs.attempt }}
+        run: |
+          set -euo pipefail
+          for subject in \
+            pilot-image-artifact/rustshare-backend-pilot.tar \
+            pilot-image-artifact/tested-image.env; do
+            output="$(basename "${subject}").attestation.json"
+            gh attestation verify "${subject}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/pilot-release.yml" \
+              --source-digest "${PRODUCER_SHA}" \
+              --source-ref refs/heads/main \
+              --format json > "${output}"
+            python3 scripts/verify_pilot_attestation.py \
+              --attestation-json "${output}" \
+              --repository "${GITHUB_REPOSITORY}" \
+              --run-id "${PRODUCER_RUN_ID}" \
+              --run-attempt "${PRODUCER_ATTEMPT}" \
+              --subject-sha256 "$(sha256sum "${subject}" | cut -d' ' -f1)"
+          done
+
   publish-pilot-image:
     if: github.event_name == 'workflow_dispatch' && inputs.publish_image && github.ref == 'refs/heads/main'
-    needs: [pilot-compose-smoke, attest-pilot-image]
+    needs: validate-qualified-pilot
     runs-on: ubuntu-latest
     timeout-minutes: 80
     environment: pilot-image-publication
     permissions:
       contents: read
+      actions: read
       packages: write
       security-events: write
       attestations: read
@@ -1916,26 +2141,65 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
+      - name: Checkout qualified source for lockfile binding
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate-qualified-pilot.outputs.source_sha }}
+          path: qualified-source
+
       - name: Download tested pilot image
         uses: actions/download-artifact@v8
         with:
-          name: rustshare-pilot-tested-image-${{ github.sha }}
+          name: rustshare-pilot-tested-image-${{ needs.validate-qualified-pilot.outputs.source_sha }}-${{ needs.validate-qualified-pilot.outputs.producer_attempt }}
           path: pilot-image-artifact
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.validate-qualified-pilot.outputs.producer_run_id }}
+          github-token: ${{ github.token }}
 
       - name: Verify and load tested pilot image
         id: image
         env:
-          EXPECTED_SHA: ${{ github.sha }}
-          EXPECTED_RUN_ID: ${{ github.run_id }}
-          EXPECTED_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GH_TOKEN: ${{ github.token }}
+          PRODUCER_RUN_ID: ${{ needs.validate-qualified-pilot.outputs.producer_run_id }}
+          PRODUCER_ATTEMPT: ${{ needs.validate-qualified-pilot.outputs.producer_attempt }}
+          EXPECTED_SHA: ${{ needs.validate-qualified-pilot.outputs.source_sha }}
+          EXPECTED_SOURCE_TREE_SHA: ${{ needs.validate-qualified-pilot.outputs.source_tree_sha }}
+          EXPECTED_RUN_ID: ${{ needs.validate-qualified-pilot.outputs.producer_run_id }}
+          EXPECTED_RUN_ATTEMPT: ${{ needs.validate-qualified-pilot.outputs.producer_attempt }}
+          EXPECTED_ARCHIVE_SHA256: ${{ needs.validate-qualified-pilot.outputs.archive_sha256 }}
+          EXPECTED_IMAGE_ID: ${{ needs.validate-qualified-pilot.outputs.image_id }}
         run: |
           set -euo pipefail
           python3 scripts/verify_pilot_image_evidence.py \
             --artifact-dir pilot-image-artifact \
-            --expected-source-sha "${GITHUB_SHA}" \
-            --expected-source-tree-sha "$(git rev-parse 'HEAD^{tree}')" \
-            --expected-run-id "${GITHUB_RUN_ID}" \
-            --expected-run-attempt "${GITHUB_RUN_ATTEMPT}"
+            --source-root qualified-source \
+            --expected-source-sha "${EXPECTED_SHA}" \
+            --expected-source-tree-sha "${EXPECTED_SOURCE_TREE_SHA}" \
+            --expected-workflow-repository "${GITHUB_REPOSITORY}" \
+            --expected-workflow-ref "${GITHUB_REPOSITORY}/.github/workflows/pilot-release.yml@refs/heads/main" \
+            --expected-run-id "${EXPECTED_RUN_ID}" \
+            --expected-run-attempt "${EXPECTED_RUN_ATTEMPT}"
+          [[ "$(sha256sum pilot-image-artifact/rustshare-backend-pilot.tar | cut -d' ' -f1)" == "${EXPECTED_ARCHIVE_SHA256}" ]] || {
+            echo "Downloaded producer archive digest changed after qualification" >&2
+            exit 1
+          }
+          for subject in \
+            pilot-image-artifact/rustshare-backend-pilot.tar \
+            pilot-image-artifact/tested-image.env; do
+            output="$(basename "${subject}").attestation.json"
+            gh attestation verify "${subject}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/pilot-release.yml" \
+              --source-digest "${EXPECTED_SHA}" \
+              --source-ref refs/heads/main \
+              --format json > "${output}"
+            python3 scripts/verify_pilot_attestation.py \
+              --attestation-json "${output}" \
+              --repository "${GITHUB_REPOSITORY}" \
+              --run-id "${PRODUCER_RUN_ID}" \
+              --run-attempt "${PRODUCER_ATTEMPT}" \
+              --subject-sha256 "$(sha256sum "${subject}" | cut -d' ' -f1)"
+          done
           source pilot-image-artifact/tested-image.env
 
           # Fail closed, but report exactly which provenance field mismatched:
@@ -1952,22 +2216,15 @@ jobs:
           require_field SOURCE_SHA "${SOURCE_SHA}" "${EXPECTED_SHA}"
           require_field IMAGE_REVISION "${IMAGE_REVISION}" "${EXPECTED_SHA}"
           require_field WORKFLOW_RUN_ID "${WORKFLOW_RUN_ID}" "${EXPECTED_RUN_ID}"
+          require_field IMAGE_ID "${IMAGE_ID}" "${EXPECTED_IMAGE_ID}"
           require_field IMAGE_VERSION "${IMAGE_VERSION}" "pilot-${EXPECTED_SHA:0:12}"
 
-          # Attempt semantics: when a workflow is re-run ("Re-run failed
-          # jobs"), this job executes at attempt N+1 while the tested-image
-          # artifact was produced by pilot-compose-smoke at attempt N. The
-          # attempt number is execution metadata, not content identity: content
-          # is bound by SOURCE_SHA/IMAGE_REVISION == github.sha and
-          # WORKFLOW_RUN_ID == github.run_id; ARCHIVE_SHA256 additionally proves
-          # transit integrity of the archive. Requiring exact
-          # attempt equality made every legitimate re-run die in this step
-          # (observed on run 37496000263). Accept any attempt of the same run
-          # id that is not newer than the current one.
+          # The producer run and attempt came from the separately validated
+          # successful qualification run. Promotion never rebuilds or retests.
           if [[ ! "${WORKFLOW_RUN_ATTEMPT}" =~ ^[0-9]+$ ]] \
             || [[ ! "${EXPECTED_RUN_ATTEMPT}" =~ ^[0-9]+$ ]] \
-            || (( 10#${WORKFLOW_RUN_ATTEMPT} > 10#${EXPECTED_RUN_ATTEMPT} )); then
-            echo "Pilot image provenance mismatch for WORKFLOW_RUN_ATTEMPT: recorded '${WORKFLOW_RUN_ATTEMPT}', current attempt '${EXPECTED_RUN_ATTEMPT}'. Refusing to publish." >&2
+            || (( 10#${WORKFLOW_RUN_ATTEMPT} != 10#${EXPECTED_RUN_ATTEMPT} )); then
+            echo "Pilot image producer attempt mismatch: recorded '${WORKFLOW_RUN_ATTEMPT}', expected '${EXPECTED_RUN_ATTEMPT}'. Refusing to publish." >&2
             exit 1
           fi
 
@@ -1984,6 +2241,7 @@ jobs:
           echo "Verified tested pilot image ${IMAGE_ID} from run ${WORKFLOW_RUN_ID} attempt ${WORKFLOW_RUN_ATTEMPT} (source ${EXPECTED_SHA}; publishing at attempt ${EXPECTED_RUN_ATTEMPT})."
           echo "image_id=${IMAGE_ID}" >> "$GITHUB_OUTPUT"
           echo "image_revision=${IMAGE_REVISION}" >> "$GITHUB_OUTPUT"
+          echo "source_sha=${SOURCE_SHA}" >> "$GITHUB_OUTPUT"
           echo "archive_sha256=${ARCHIVE_SHA256}" >> "$GITHUB_OUTPUT"
           echo "image_version=${IMAGE_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tested_run_id=${WORKFLOW_RUN_ID}" >> "$GITHUB_OUTPUT"
@@ -1999,7 +2257,7 @@ jobs:
       - name: Compute Docker tags
         id: tags
         run: |
-          SHA_TAG="sha-${GITHUB_SHA}"
+          SHA_TAG="sha-${{ steps.image.outputs.source_sha }}"
           TAGS="$SHA_TAG"
 
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
@@ -2019,7 +2277,7 @@ jobs:
       - name: Scan image with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: '${{ env.IMAGE_NAME }}:${{ steps.tags.outputs.sha }}'
+          input: pilot-image-artifact/rustshare-backend-pilot.tar
           format: 'sarif'
           output: 'trivy-results.sarif'
           limit-severities-for-sarif: 'false'
@@ -2043,9 +2301,9 @@ jobs:
       - name: Enforce critical image findings
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: '${{ env.IMAGE_NAME }}:${{ steps.tags.outputs.sha }}'
+          input: pilot-image-artifact/rustshare-backend-pilot.tar
           format: 'table'
-          severity: 'CRITICAL'
+          severity: 'CRITICAL,HIGH'
           exit-code: '1'
 
       - name: Push image
@@ -2065,7 +2323,7 @@ jobs:
           done
           mkdir -p pilot-publication-evidence
           cat > pilot-publication-evidence/publication.env <<EOF
-          SOURCE_SHA=${GITHUB_SHA}
+          SOURCE_SHA=${{ steps.image.outputs.source_sha }}
           WORKFLOW_RUN_ID=${GITHUB_RUN_ID}
           WORKFLOW_RUN_ATTEMPT=${GITHUB_RUN_ATTEMPT}
           TESTED_WORKFLOW_RUN_ID=${{ steps.image.outputs.tested_run_id }}
@@ -2084,7 +2342,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v7
         with:
-          name: rustshare-pilot-publication-${{ github.sha }}
+          name: rustshare-pilot-publication-${{ needs.validate-qualified-pilot.outputs.source_sha }}
           path: pilot-publication-evidence/publication.env
           if-no-files-found: error
           retention-days: 90
