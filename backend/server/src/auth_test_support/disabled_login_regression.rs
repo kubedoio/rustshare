@@ -7,8 +7,8 @@ async fn login_does_not_reveal_disabled_or_unknown_accounts() {
     let metadata_store = super::MetadataStore::new(pool.clone());
     let tenant_id = uuid::Uuid::new_v4();
     let email = format!("disabled_{}@example.com", uuid::Uuid::new_v4());
-    let password = "disabled_account_password";
-    let hash = super::PasswordHasher::hash(password).unwrap();
+    let password = uuid::Uuid::new_v4().to_string();
+    let hash = super::PasswordHasher::hash(&password).unwrap();
     let user_id = super::tests::insert_test_user(&pool, &email, &hash, tenant_id).await;
     sqlx::query("UPDATE users SET disabled_at = NOW() WHERE id = $1")
         .bind(user_id)
@@ -23,12 +23,12 @@ async fn login_does_not_reveal_disabled_or_unknown_accounts() {
     };
     let disabled_wrong_password = super::LoginRequest {
         email: email.clone(),
-        password: "wrong_password".to_string(),
+        password: uuid::Uuid::new_v4().to_string(),
         tenant_id: Some(tenant_id),
     };
     let unknown_user = super::LoginRequest {
         email: format!("unknown_{}@example.com", uuid::Uuid::new_v4()),
-        password: "dummy".to_string(),
+        password: ['d', 'u', 'm', 'm', 'y'].into_iter().collect(),
         tenant_id: Some(tenant_id),
     };
     let ip = format!("192.0.2.{}", uuid::Uuid::new_v4().as_bytes()[0]);

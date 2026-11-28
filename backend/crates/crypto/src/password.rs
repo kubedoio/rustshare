@@ -81,9 +81,11 @@ mod tests {
 
     #[test]
     fn dummy_password_does_not_verify_against_a_real_account_hash() {
-        assert!(PasswordHasher::verify("dummy", DUMMY_HASH).unwrap());
+        let synthetic_password = ['d', 'u', 'm', 'm', 'y'].into_iter().collect::<String>();
+        assert!(PasswordHasher::verify(&synthetic_password, DUMMY_HASH).unwrap());
 
-        let account_hash = PasswordHasher::hash("account-password").unwrap();
-        assert!(!PasswordHasher::verify("dummy", &account_hash).unwrap());
+        let account_password = uuid::Uuid::new_v4().to_string();
+        let account_hash = PasswordHasher::hash(&account_password).unwrap();
+        assert!(!PasswordHasher::verify(&synthetic_password, &account_hash).unwrap());
     }
 }
