@@ -19,6 +19,8 @@ SOURCE_TREE_SHA = "b" * 40
 RUN_ID = "12345"
 RUN_ATTEMPT = 2
 IMAGE_ID = "sha256:" + "c" * 64
+ROOT_ID = "sha256:" + "d" * 64
+MANIFEST_ID = "sha256:" + "e" * 64
 REPOSITORY = "kubedoio/rustshare"
 WORKFLOW_REF = f"{REPOSITORY}/.github/workflows/pilot-release.yml@refs/heads/main"
 
@@ -92,8 +94,28 @@ class PilotImageEvidenceTests(unittest.TestCase):
             "Version: 0.75.0\nVulnerability DB:\n  Version: 2\n  UpdatedAt: today\n",
             encoding="utf-8",
         )
+        buildkit = {"containerimage.config.digest": IMAGE_ID, "containerimage.digest": ROOT_ID}
+        (self.directory / "buildkit-metadata.json").write_text(json.dumps(buildkit), encoding="utf-8")
+        archive_identity = {
+            "ARCHIVE_SHA256": sha256(self.directory / "rustshare-backend-pilot.tar"),
+            "ARCHIVE_FORMAT": "oci-index",
+            "ARCHIVE_ROOT_DIGEST": ROOT_ID,
+            "ARCHIVE_TOP_LEVEL_TARGET_DIGEST": ROOT_ID,
+            "ARCHIVE_MANIFEST_DIGEST": MANIFEST_ID,
+            "ARCHIVE_CONFIG_DIGEST": IMAGE_ID,
+            "ARCHIVE_TARGET_DIGESTS": [ROOT_ID, MANIFEST_ID, IMAGE_ID],
+            "DOCKER_ENGINE_IMAGE_ID": IMAGE_ID,
+            "DOCKER_IMAGE_ID_KIND": "index",
+            "BUILDKIT_CONFIG_DIGEST": IMAGE_ID,
+            "BUILDKIT_IMAGE_DIGEST": ROOT_ID,
+        }
+        (self.directory / "archive-image-identity.json").write_text(json.dumps(archive_identity), encoding="utf-8")
         security = {
-            "SCAN_IMAGE_ID": IMAGE_ID,
+            "DOCKER_ENGINE_IMAGE_ID": IMAGE_ID,
+            "TRIVY_IMAGE_ID": IMAGE_ID,
+            "ARCHIVE_ROOT_DIGEST": ROOT_ID,
+            "ARCHIVE_MANIFEST_DIGEST": MANIFEST_ID,
+            "ARCHIVE_CONFIG_DIGEST": IMAGE_ID,
             "SCAN_ARCHIVE_SHA256": sha256(self.directory / "rustshare-backend-pilot.tar"),
             "POLICY_STATUS": "passed",
             "POLICY_SEVERITIES": "CRITICAL,HIGH",
@@ -128,6 +150,9 @@ class PilotImageEvidenceTests(unittest.TestCase):
             "IMAGE_VERSION": f"pilot-{SOURCE_SHA[:12]}",
             "IMAGE_REVISION": SOURCE_SHA,
             "IMAGE_ID": IMAGE_ID,
+            "ARCHIVE_ROOT_DIGEST": ROOT_ID,
+            "ARCHIVE_MANIFEST_DIGEST": MANIFEST_ID,
+            "ARCHIVE_CONFIG_DIGEST": IMAGE_ID,
         }
         self.manifest.update(
             {
@@ -142,6 +167,8 @@ class PilotImageEvidenceTests(unittest.TestCase):
                 "CARGO_DENY_SHA256": sha256(self.directory / "cargo-deny-policy.txt"),
                 "CARGO_DENY_VERSION_SHA256": sha256(self.directory / "cargo-deny-version.txt"),
                 "BUILD_TOOLCHAIN_SHA256": sha256(self.directory / "build-toolchain.env"),
+                "BUILDKIT_METADATA_SHA256": sha256(self.directory / "buildkit-metadata.json"),
+                "ARCHIVE_IMAGE_IDENTITY_SHA256": sha256(self.directory / "archive-image-identity.json"),
                 "DOCKERFILE_SHA256": sha256(self.directory / "docker/backend.Dockerfile"),
                 "FRONTEND_BUNDLE_SHA256": sha256(self.directory / "frontend-production-bundle.tar"),
                 "FRONTEND_LOCK_SHA256": sha256(self.directory / "frontend/package-lock.json"),
@@ -210,7 +237,7 @@ class PilotImageEvidenceTests(unittest.TestCase):
         path = self.directory / "trivy-all-severities.json"
         path.write_text(json.dumps(other), encoding="utf-8")
         self.refresh_manifest()
-        with self.assertRaisesRegex(EvidenceError, "Trivy image ID mismatch"):
+        with self.assertRaisesRegex(EvidenceError, "Trivy config digest mismatch"):
             self.verify_artifact()
 
     def test_rejects_wrong_source_or_workflow_run(self) -> None:
@@ -282,7 +309,11 @@ class PilotImageEvidenceTests(unittest.TestCase):
         write_env(
             self.directory / "security-evidence.env",
             {
-                "SCAN_IMAGE_ID": IMAGE_ID,
+                "DOCKER_ENGINE_IMAGE_ID": IMAGE_ID,
+                "TRIVY_IMAGE_ID": IMAGE_ID,
+                "ARCHIVE_ROOT_DIGEST": ROOT_ID,
+                "ARCHIVE_MANIFEST_DIGEST": MANIFEST_ID,
+                "ARCHIVE_CONFIG_DIGEST": IMAGE_ID,
                 "SCAN_ARCHIVE_SHA256": self.manifest["ARCHIVE_SHA256"],
                 "POLICY_STATUS": "failed",
                 "POLICY_SEVERITIES": "CRITICAL,HIGH",
@@ -315,7 +346,7 @@ class PilotImageEvidenceTests(unittest.TestCase):
     def test_rejects_image_config_id_substitution(self) -> None:
         self.manifest["IMAGE_ID"] = "sha256:" + "d" * 64
         write_env(self.directory / "tested-image.env", self.manifest)
-        with self.assertRaisesRegex(EvidenceError, "Trivy image ID mismatch"):
+        with self.assertRaisesRegex(EvidenceError, "Docker engine image identity mismatch"):
             self.verify_artifact()
 
     def test_rejects_archive_digest_mismatch(self) -> None:

@@ -40,6 +40,8 @@ jobs:
           python3 scripts/test_redact_pilot_logs.py
           python3 scripts/test_pilot_ui_results.py
           python3 scripts/test_pilot_image_evidence.py
+          python3 scripts/test_pilot_image_archive.py
+          python3 scripts/test_prepare_pilot_scan_diagnostics.py
 
       - name: Build pilot backend image
         run: |
@@ -80,7 +82,9 @@ jobs:
           BUILDX_VERSION=${BUILDX_VERSION}
           DOCKERFILE_SHA256=$(sha256sum docker/backend.Dockerfile | cut -d' ' -f1)
           EOF
-          docker build -f docker/backend.Dockerfile \
+          docker buildx build --load \
+            --metadata-file /tmp/rustshare-pilot-evidence/buildkit-metadata.json \
+            -f docker/backend.Dockerfile \
             --build-arg NODE_BUILDER_IMAGE="${NODE_BUILDER_IMAGE}" \
             --build-arg RUST_BUILDER_IMAGE="${RUST_BUILDER_IMAGE}" \
             --build-arg VERSION="pilot-${GITHUB_SHA:0:12}" \
@@ -176,6 +180,7 @@ jobs:
           echo "CLEAN_INSTALL_STARTED_AT=${CLEAN_INSTALL_STARTED_AT}" >> "$GITHUB_ENV"
 
       - name: Preserve candidate image archive
+        id: archive-identity
         run: |
           set -euo pipefail
           mkdir -p /tmp/rustshare-pilot-tested-image
@@ -190,6 +195,18 @@ jobs:
           }
           PILOT_ARCHIVE_SHA256="$(sha256sum /tmp/rustshare-pilot-tested-image/rustshare-backend-pilot.tar | cut -d' ' -f1)"
           echo "PILOT_ARCHIVE_SHA256=${PILOT_ARCHIVE_SHA256}" >> "$GITHUB_ENV"
+          docker_inspect="/tmp/rustshare-pilot-docker-inspect-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
+          trap 'rm -f -- "${docker_inspect}"' EXIT
+          docker image inspect rustshare-backend:pilot > "${docker_inspect}"
+          python3 scripts/inspect_pilot_image_archive.py \
+            --archive /tmp/rustshare-pilot-tested-image/rustshare-backend-pilot.tar \
+            --image-tag rustshare-backend:pilot \
+            --docker-engine-image-id "${IMAGE_ID}" \
+            --docker-inspect "${docker_inspect}" \
+            --buildkit-metadata /tmp/rustshare-pilot-evidence/buildkit-metadata.json \
+            --output /tmp/rustshare-pilot-evidence/archive-image-identity.json
+          ARCHIVE_CONFIG_DIGEST="$(jq -er '.ARCHIVE_CONFIG_DIGEST' /tmp/rustshare-pilot-evidence/archive-image-identity.json)"
+          echo "PILOT_ARCHIVE_CONFIG_DIGEST=${ARCHIVE_CONFIG_DIGEST}" >> "$GITHUB_ENV"
 
       - name: Generate SPDX SBOM for exact candidate archive
         uses: anchore/sbom-action@v0.24.3
@@ -201,6 +218,7 @@ jobs:
           upload-release-assets: false
 
       - name: Scan exact candidate archive at all severities
+        id: scan-all-severity
         env:
           TRIVY_IMAGE: aquasec/trivy@sha256:e2b22eac59c02003d8749f5b8d9bd073b62e30fefaef5b7c8371204e0a4b0c08
           JWT_SECRET: ${{ secrets.CI_JWT_SECRET != '' && secrets.CI_JWT_SECRET || steps.pilot-secrets.outputs.jwt_secret }}
@@ -239,9 +257,9 @@ jobs:
           docker run --rm -v /tmp/trivy-cache:/root/.cache/trivy "${TRIVY_IMAGE}" --version \
             > /tmp/rustshare-pilot-evidence/trivy-version.txt
           scanned_image_id="$(jq -er '.Metadata.ImageID' /tmp/rustshare-pilot-evidence/trivy-all-severities.json)"
-          expected_image_id="$(sed -n 's/^IMAGE_ID=//p' /tmp/rustshare-pilot-evidence/pilot-identity.env)"
-          [[ "${scanned_image_id}" == "${expected_image_id}" ]] || {
-            echo "Trivy scanned image ${scanned_image_id}, expected ${expected_image_id}" >&2
+          expected_config_digest="${PILOT_ARCHIVE_CONFIG_DIGEST}"
+          [[ "${scanned_image_id}" == "${expected_config_digest}" ]] || {
+            echo "Trivy config ${scanned_image_id} differs from exact archive config ${expected_config_digest}" >&2
             exit 1
           }
           trivy_secret_count="$(jq '[.Results[]?.Secrets[]?] | length' \
@@ -252,6 +270,7 @@ jobs:
           }
 
       - name: Enforce exact-image vulnerability policy
+        id: scan-policy
         env:
           TRIVY_IMAGE: aquasec/trivy@sha256:e2b22eac59c02003d8749f5b8d9bd073b62e30fefaef5b7c8371204e0a4b0c08
           JWT_SECRET: ${{ secrets.CI_JWT_SECRET != '' && secrets.CI_JWT_SECRET || steps.pilot-secrets.outputs.jwt_secret }}
@@ -289,9 +308,10 @@ jobs:
             exit "${policy_status}"
           }
           image_id="$(sed -n 's/^IMAGE_ID=//p' /tmp/rustshare-pilot-evidence/pilot-identity.env)"
+          expected_config_digest="${PILOT_ARCHIVE_CONFIG_DIGEST}"
           archive_sha="$(sha256sum /tmp/rustshare-pilot-tested-image/rustshare-backend-pilot.tar | cut -d' ' -f1)"
           policy_image_id="$(jq -er '.Metadata.ImageID' /tmp/rustshare-pilot-evidence/trivy-policy.json)"
-          [[ "${policy_image_id}" == "${image_id}" && "${archive_sha}" == "${PILOT_ARCHIVE_SHA256}" ]] || {
+          [[ "${policy_image_id}" == "${expected_config_digest}" && "${archive_sha}" == "${PILOT_ARCHIVE_SHA256}" ]] || {
             echo "Trivy policy report does not match the tested image archive" >&2
             exit 1
           }
@@ -314,7 +334,11 @@ jobs:
           SCANNER_IMAGE=${TRIVY_IMAGE}
           TRIVY_VERSION=${trivy_version}
           VULNERABILITY_DB_UPDATED_AT=${trivy_db_updated_at}
-          SCAN_IMAGE_ID=${image_id}
+          DOCKER_ENGINE_IMAGE_ID=${image_id}
+          ARCHIVE_CONFIG_DIGEST=${expected_config_digest}
+          ARCHIVE_ROOT_DIGEST=$(jq -er '.ARCHIVE_ROOT_DIGEST' /tmp/rustshare-pilot-evidence/archive-image-identity.json)
+          ARCHIVE_MANIFEST_DIGEST=$(jq -er '.ARCHIVE_MANIFEST_DIGEST' /tmp/rustshare-pilot-evidence/archive-image-identity.json)
+          TRIVY_IMAGE_ID=${expected_config_digest}
           SCAN_ARCHIVE_SHA256=${archive_sha}
           SCAN_ALL_SEVERITIES=UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           POLICY_SEVERITIES=CRITICAL,HIGH
@@ -1537,6 +1561,49 @@ jobs:
             exit 1
           fi
 
+      - name: Prepare sanitized scan diagnostics on qualification failure
+        id: scan-diagnostics
+        if: always() && (steps.archive-identity.outcome == 'failure' || steps.scan-all-severity.outcome == 'failure' || steps.scan-policy.outcome == 'failure')
+        env:
+          JWT_SECRET: ${{ secrets.CI_JWT_SECRET != '' && secrets.CI_JWT_SECRET || steps.pilot-secrets.outputs.jwt_secret }}
+          RUSTSHARE_SECRET_ENCRYPTION_KEY: ${{ secrets.CI_ENCRYPTION_KEY != '' && secrets.CI_ENCRYPTION_KEY || steps.pilot-secrets.outputs.encryption_key }}
+          RUSTSHARE_CHAT_WEBHOOK_SECRET: ${{ steps.pilot-secrets.outputs.chat_webhook_secret }}
+          RUSTSHARE_ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+          RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+          POSTGRES_PASSWORD: ${{ steps.pilot-secrets.outputs.pg_password }}
+          DATABASE_URL: postgres://rustshare:${{ steps.pilot-secrets.outputs.pg_password }}@postgres:5432/rustshare
+          RUSTFS_ROOT_USER: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+          RUSTFS_ROOT_PASSWORD: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+          AWS_ACCESS_KEY_ID: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        run: |
+          set -euo pipefail
+          safe=false
+          source_dir=/tmp/rustshare-pilot-evidence
+          output_dir=/tmp/rustshare-pilot-scan-diagnostics
+          if python3 scripts/prepare_pilot_scan_diagnostics.py \
+            --source "${source_dir}" --output "${output_dir}" \
+            --source-sha "${GITHUB_SHA}" --run-id "${GITHUB_RUN_ID}" --attempt "${GITHUB_RUN_ATTEMPT}" \
+            --archive-sha "${PILOT_ARCHIVE_SHA256:-unavailable}" \
+            --binding-status "${{ steps.archive-identity.outcome }}" \
+            --all-scan-status "${{ steps.scan-all-severity.outcome }}" \
+            --policy-status "${{ steps.scan-policy.outcome }}" \
+            && python3 scripts/redact_pilot_logs.py --require-all --check-tree "${output_dir}"; then
+            safe=true
+          else
+            rm -rf -- "${output_dir}"
+          fi
+          echo "safe_to_upload=${safe}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload sanitized scan diagnostics (without image archive)
+        if: always() && steps.scan-diagnostics.outputs.safe_to_upload == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: rustshare-pilot-scan-diagnostics-${{ github.sha }}-${{ github.run_attempt }}
+          path: /tmp/rustshare-pilot-scan-diagnostics
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Tear down pilot stack
         if: always()
         env:
@@ -1572,12 +1639,17 @@ jobs:
           cp /tmp/rustshare-pilot-evidence/cargo-deny-policy.txt "${IMAGE_DIR}/cargo-deny-policy.txt"
           cp /tmp/rustshare-pilot-evidence/cargo-deny-version.txt "${IMAGE_DIR}/cargo-deny-version.txt"
           cp /tmp/rustshare-pilot-evidence/build-toolchain.env "${IMAGE_DIR}/build-toolchain.env"
+          cp /tmp/rustshare-pilot-evidence/buildkit-metadata.json "${IMAGE_DIR}/buildkit-metadata.json"
+          cp /tmp/rustshare-pilot-evidence/archive-image-identity.json "${IMAGE_DIR}/archive-image-identity.json"
           cat > "${IMAGE_DIR}/tested-image.env" <<EOF
           SOURCE_SHA=${GITHUB_SHA}
           SOURCE_TREE_SHA=${SOURCE_TREE_SHA}
           IMAGE_VERSION=${IMAGE_VERSION}
           IMAGE_REVISION=${IMAGE_REVISION}
           IMAGE_ID=${IMAGE_ID}
+          ARCHIVE_ROOT_DIGEST=$(jq -er '.ARCHIVE_ROOT_DIGEST' /tmp/rustshare-pilot-evidence/archive-image-identity.json)
+          ARCHIVE_MANIFEST_DIGEST=$(jq -er '.ARCHIVE_MANIFEST_DIGEST' /tmp/rustshare-pilot-evidence/archive-image-identity.json)
+          ARCHIVE_CONFIG_DIGEST=$(jq -er '.ARCHIVE_CONFIG_DIGEST' /tmp/rustshare-pilot-evidence/archive-image-identity.json)
           ARCHIVE_SHA256=${ARCHIVE_SHA256}
           FRONTEND_LOCK_SHA256=$(sha256sum frontend/package-lock.json | cut -d' ' -f1)
           RUST_LOCK_SHA256=$(sha256sum Cargo.lock | cut -d' ' -f1)
@@ -1597,6 +1669,8 @@ jobs:
           CARGO_DENY_SHA256=$(sha256sum "${IMAGE_DIR}/cargo-deny-policy.txt" | cut -d' ' -f1)
           CARGO_DENY_VERSION_SHA256=$(sha256sum "${IMAGE_DIR}/cargo-deny-version.txt" | cut -d' ' -f1)
           BUILD_TOOLCHAIN_SHA256=$(sha256sum "${IMAGE_DIR}/build-toolchain.env" | cut -d' ' -f1)
+          BUILDKIT_METADATA_SHA256=$(sha256sum "${IMAGE_DIR}/buildkit-metadata.json" | cut -d' ' -f1)
+          ARCHIVE_IMAGE_IDENTITY_SHA256=$(sha256sum "${IMAGE_DIR}/archive-image-identity.json" | cut -d' ' -f1)
           DOCKERFILE_SHA256=$(sed -n 's/^DOCKERFILE_SHA256=//p' "${IMAGE_DIR}/build-toolchain.env")
           EOF
           cp "${IMAGE_DIR}/tested-image.env" /tmp/rustshare-pilot-evidence/tested-image.env
