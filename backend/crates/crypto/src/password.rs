@@ -13,8 +13,8 @@ pub enum PasswordError {
     InvalidPassword,
 }
 
-/// A valid Argon2id hash of the string `"dummy"`, used for constant-time
-/// credential validation to prevent user enumeration via timing attacks.
+/// A synthetic Argon2id hash for discarded verification when lookup does not
+/// identify exactly one user, never a stored account credential.
 pub const DUMMY_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$B2bkssRGDZyYAFKZZN8tmg$fSTXrWC8C6rlmnN/V2b+9+29LTVwbf4qZAL9CQvnSjw";
 
 /// Password hasher using Argon2id
@@ -77,5 +77,11 @@ mod tests {
     fn test_existing_argon2id_hash_remains_parseable() {
         let hash = PasswordHash::new(DUMMY_HASH).unwrap();
         assert_eq!(hash.algorithm.as_str(), "argon2id");
+    }
+
+    #[test]
+    fn dummy_password_does_not_verify_against_a_real_account_hash() {
+        let account_hash = PasswordHasher::hash("account-password").unwrap();
+        assert!(!PasswordHasher::verify("dummy", &account_hash).unwrap());
     }
 }
