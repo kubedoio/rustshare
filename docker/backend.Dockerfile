@@ -1,7 +1,9 @@
 # =============================================================================
 # Stage 1: Frontend Builder
 # =============================================================================
-FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS frontend-builder
+ARG NODE_BUILDER_IMAGE=node:26-bookworm-slim
+ARG RUST_BUILDER_IMAGE=rust:1.97.1-bookworm
+FROM --platform=$BUILDPLATFORM ${NODE_BUILDER_IMAGE} AS frontend-builder
 
 WORKDIR /app/frontend
 
@@ -32,7 +34,7 @@ RUN npm run build
 # the binary is always built from the actual source code.
 # =============================================================================
 # Compiler pins are checked against rust-toolchain.toml by CI.
-FROM rust:1.97.1-bookworm AS builder
+FROM ${RUST_BUILDER_IMAGE} AS builder
 
 ARG TARGETPLATFORM
 ARG USE_PRECOMPILED=false
