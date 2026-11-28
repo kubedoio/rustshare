@@ -34,6 +34,7 @@ jobs:
         run: |
           python3 scripts/test_redact_pilot_logs.py
           python3 scripts/test_pilot_ui_results.py
+          python3 scripts/test_pilot_image_evidence.py
 
       - name: Build pilot backend image
         run: |
@@ -95,6 +96,7 @@ jobs:
           IMAGE_VERSION="$(docker image inspect rustshare-backend:pilot --format '{{index .Config.Labels "org.opencontainers.image.version"}}')"
           IMAGE_REVISION="$(docker image inspect rustshare-backend:pilot --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
           IMAGE_ID="$(docker image inspect rustshare-backend:pilot --format '{{.Id}}')"
+          SOURCE_TREE_SHA="$(git rev-parse 'HEAD^{tree}')"
           COMPOSE_PROJECT_NAME="rustshare-pilot-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           CLEAN_INSTALL_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           SOURCE_STATUS="$(git status --porcelain)"
@@ -116,6 +118,7 @@ jobs:
           IMAGE_VERSION=${IMAGE_VERSION}
           IMAGE_REVISION=${IMAGE_REVISION}
           IMAGE_ID=${IMAGE_ID}
+          SOURCE_TREE_SHA=${SOURCE_TREE_SHA}
           CONFIG_ID=${CONFIG_ID}
           COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME}
           CLEAN_INSTALL_STARTED_AT=${CLEAN_INSTALL_STARTED_AT}
@@ -127,6 +130,138 @@ jobs:
           echo "PILOT_DEPLOYMENT_ID=github-actions-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
           echo "COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME}" >> "$GITHUB_ENV"
           echo "CLEAN_INSTALL_STARTED_AT=${CLEAN_INSTALL_STARTED_AT}" >> "$GITHUB_ENV"
+
+      - name: Preserve candidate image archive
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/rustshare-pilot-tested-image
+          docker save rustshare-backend:pilot \
+            -o /tmp/rustshare-pilot-tested-image/rustshare-backend-pilot.tar
+          source /tmp/rustshare-pilot-evidence/pilot-identity.env
+          actual_image_id="$(docker image inspect rustshare-backend:pilot --format '{{.Id}}')"
+          actual_revision="$(docker image inspect rustshare-backend:pilot --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+          [[ "${actual_image_id}" == "${IMAGE_ID}" && "${actual_revision}" == "${GITHUB_SHA}" ]] || {
+            echo "Candidate image identity changed before security qualification" >&2
+            exit 1
+          }
+          PILOT_ARCHIVE_SHA256="$(sha256sum /tmp/rustshare-pilot-tested-image/rustshare-backend-pilot.tar | cut -d' ' -f1)"
+          echo "PILOT_ARCHIVE_SHA256=${PILOT_ARCHIVE_SHA256}" >> "$GITHUB_ENV"
+
+      - name: Generate SPDX SBOM for exact candidate archive
+        uses: anchore/sbom-action@v0.24.3
+        with:
+          image: docker-archive:/tmp/rustshare-pilot-tested-image/rustshare-backend-pilot.tar
+          format: spdx-json
+          output-file: /tmp/rustshare-pilot-evidence/pilot-image.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Scan exact candidate archive at all severities
+        env:
+          TRIVY_IMAGE: aquasec/trivy@sha256:e2b22eac59c02003d8749f5b8d9bd073b62e30fefaef5b7c8371204e0a4b0c08
+          JWT_SECRET: ${{ secrets.CI_JWT_SECRET != '' && secrets.CI_JWT_SECRET || steps.pilot-secrets.outputs.jwt_secret }}
+          RUSTSHARE_SECRET_ENCRYPTION_KEY: ${{ secrets.CI_ENCRYPTION_KEY != '' && secrets.CI_ENCRYPTION_KEY || steps.pilot-secrets.outputs.encryption_key }}
+          RUSTSHARE_CHAT_WEBHOOK_SECRET: ${{ steps.pilot-secrets.outputs.chat_webhook_secret }}
+          RUSTSHARE_ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+          RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+          POSTGRES_PASSWORD: ${{ steps.pilot-secrets.outputs.pg_password }}
+          DATABASE_URL: postgres://rustshare:${{ steps.pilot-secrets.outputs.pg_password }}@postgres:5432/rustshare
+          RUSTFS_ROOT_USER: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+          RUSTFS_ROOT_PASSWORD: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+          AWS_ACCESS_KEY_ID: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/trivy-cache
+          set +e
+          docker run --rm \
+            -v /tmp/rustshare-pilot-tested-image/rustshare-backend-pilot.tar:/candidate.tar:ro \
+            -v /tmp/trivy-cache:/root/.cache/trivy \
+            "${TRIVY_IMAGE}" image \
+            --input /candidate.tar \
+            --scanners vuln,secret \
+            --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL \
+            --ignore-unfixed=false \
+            --format json \
+            --no-progress \
+            | python3 scripts/redact_pilot_logs.py --require-all \
+                > /tmp/rustshare-pilot-evidence/trivy-all-severities.json
+          scan_status=$?
+          set -e
+          [[ "${scan_status}" -eq 0 ]] || {
+            echo "All-severity Trivy scan failed or found a configured secret in its report" >&2
+            exit "${scan_status}"
+          }
+          docker run --rm -v /tmp/trivy-cache:/root/.cache/trivy "${TRIVY_IMAGE}" --version \
+            > /tmp/rustshare-pilot-evidence/trivy-version.txt
+          scanned_image_id="$(jq -er '.Metadata.ImageID' /tmp/rustshare-pilot-evidence/trivy-all-severities.json)"
+          expected_image_id="$(sed -n 's/^IMAGE_ID=//p' /tmp/rustshare-pilot-evidence/pilot-identity.env)"
+          [[ "${scanned_image_id}" == "${expected_image_id}" ]] || {
+            echo "Trivy scanned image ${scanned_image_id}, expected ${expected_image_id}" >&2
+            exit 1
+          }
+
+      - name: Enforce exact-image vulnerability policy
+        env:
+          TRIVY_IMAGE: aquasec/trivy@sha256:e2b22eac59c02003d8749f5b8d9bd073b62e30fefaef5b7c8371204e0a4b0c08
+          JWT_SECRET: ${{ secrets.CI_JWT_SECRET != '' && secrets.CI_JWT_SECRET || steps.pilot-secrets.outputs.jwt_secret }}
+          RUSTSHARE_SECRET_ENCRYPTION_KEY: ${{ secrets.CI_ENCRYPTION_KEY != '' && secrets.CI_ENCRYPTION_KEY || steps.pilot-secrets.outputs.encryption_key }}
+          RUSTSHARE_CHAT_WEBHOOK_SECRET: ${{ steps.pilot-secrets.outputs.chat_webhook_secret }}
+          RUSTSHARE_ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+          RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+          POSTGRES_PASSWORD: ${{ steps.pilot-secrets.outputs.pg_password }}
+          DATABASE_URL: postgres://rustshare:${{ steps.pilot-secrets.outputs.pg_password }}@postgres:5432/rustshare
+          RUSTFS_ROOT_USER: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+          RUSTFS_ROOT_PASSWORD: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+          AWS_ACCESS_KEY_ID: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        run: |
+          set -euo pipefail
+          set +e
+          docker run --rm \
+            -v /tmp/rustshare-pilot-tested-image/rustshare-backend-pilot.tar:/candidate.tar:ro \
+            -v /tmp/trivy-cache:/root/.cache/trivy \
+            "${TRIVY_IMAGE}" image \
+            --input /candidate.tar \
+            --skip-db-update \
+            --scanners vuln \
+            --severity CRITICAL,HIGH \
+            --ignore-unfixed=false \
+            --exit-code 1 \
+            --format json \
+            --no-progress \
+            | python3 scripts/redact_pilot_logs.py --require-all \
+                > /tmp/rustshare-pilot-evidence/trivy-policy.json
+          policy_status=$?
+          set -e
+          [[ "${policy_status}" -eq 0 ]] || {
+            echo "Exact-image Trivy policy failed (CRITICAL,HIGH; unfixed findings included) or report contained a configured secret" >&2
+            exit "${policy_status}"
+          }
+          image_id="$(sed -n 's/^IMAGE_ID=//p' /tmp/rustshare-pilot-evidence/pilot-identity.env)"
+          archive_sha="$(sha256sum /tmp/rustshare-pilot-tested-image/rustshare-backend-pilot.tar | cut -d' ' -f1)"
+          policy_image_id="$(jq -er '.Metadata.ImageID' /tmp/rustshare-pilot-evidence/trivy-policy.json)"
+          [[ "${policy_image_id}" == "${image_id}" && "${archive_sha}" == "${PILOT_ARCHIVE_SHA256}" ]] || {
+            echo "Trivy policy report does not match the tested image archive" >&2
+            exit 1
+          }
+          trivy_version="$(sed -n 's/^Version: //p' /tmp/rustshare-pilot-evidence/trivy-version.txt)"
+          trivy_db_updated_at="$(sed -n 's/^  UpdatedAt: //p' /tmp/rustshare-pilot-evidence/trivy-version.txt)"
+          [[ -n "${trivy_version}" && -n "${trivy_db_updated_at}" ]] || {
+            echo "Trivy scanner or vulnerability database identity is missing" >&2
+            exit 1
+          }
+          cat > /tmp/rustshare-pilot-evidence/security-evidence.env <<EOF
+          SCANNER_IMAGE=${TRIVY_IMAGE}
+          TRIVY_VERSION=${trivy_version}
+          VULNERABILITY_DB_UPDATED_AT=${trivy_db_updated_at}
+          SCAN_IMAGE_ID=${image_id}
+          SCAN_ARCHIVE_SHA256=${archive_sha}
+          SCAN_ALL_SEVERITIES=UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          POLICY_SEVERITIES=CRITICAL,HIGH
+          POLICY_STATUS=passed
+          SBOM_FORMAT=SPDX-2.3
+          EOF
 
       - name: Verify clean-install volumes are fresh
         run: |
@@ -405,6 +540,10 @@ jobs:
             npm run test:e2e -- \
             tests/pilot.e2e.ts tests/institutional.e2e.ts tests/organization-admin-scale.e2e.ts \
             tests/calendar-import.e2e.ts --workers=1 --reporter=line,json
+          PLAYWRIGHT_JSON_OUTPUT_NAME=/tmp/rustshare-pilot-evidence/disabled-user-auth-playwright-results.json \
+            npm run test:e2e -- tests/admin.e2e.ts \
+            --grep 'disabling a user blocks their login; re-enabling restores access' \
+            --workers=1 --reporter=line,json
           ui_playwright_status="$(python3 ../scripts/verify_pilot_ui_results.py \
             "${PLAYWRIGHT_JSON_OUTPUT_NAME}")"
           printf 'UI_STATUS=passed\nUI_STATIC_STATUS=passed\nUI_BROWSER_STATUS=passed\nUI_URL=http://127.0.0.1/\nUI_FILE_NAME=%s\nUI_NOTE_ID=%s\nUI_NOTE_TITLE=%s\nUI_NOTE_H1=Beta Smoke H1\nUI_SOURCE_SHA=%s\nUI_BUILD_VERSION=%s\nUI_DEPLOYMENT_ID=%s\nUI_CONFIG_ID=%s\nUI_WORKFLOW_RUN_ID=%s\nUI_WORKFLOW_RUN_ATTEMPT=%s\nUI_STARTED_AT=%s\nUI_FINISHED_AT=%s\n' \
@@ -417,6 +556,7 @@ jobs:
             >> /tmp/rustshare-pilot-evidence/ui.env
           printf 'UI_IMAGE_ID=%s\nUI_INSTITUTIONAL_JOURNEY=passed\n' "${PILOT_IMAGE_ID}" \
             >> /tmp/rustshare-pilot-evidence/ui.env
+          printf 'UI_DISABLED_USER_AUTHENTICATION=passed\n' >> /tmp/rustshare-pilot-evidence/ui.env
 
       - name: Validate separately provisioned runtime database role
         env:
@@ -1284,29 +1424,48 @@ jobs:
       - name: Preserve tested pilot image
         if: success()
         run: |
+          set -euo pipefail
           IMAGE_DIR=/tmp/rustshare-pilot-tested-image
-          mkdir -p "${IMAGE_DIR}"
-          docker save rustshare-backend:pilot -o "${IMAGE_DIR}/rustshare-backend-pilot.tar"
+          source /tmp/rustshare-pilot-evidence/pilot-identity.env
           ARCHIVE_SHA256="$(sha256sum "${IMAGE_DIR}/rustshare-backend-pilot.tar" | cut -d' ' -f1)"
           IMAGE_ID="$(docker image inspect rustshare-backend:pilot --format '{{.Id}}')"
           IMAGE_VERSION="$(docker image inspect rustshare-backend:pilot --format '{{index .Config.Labels "org.opencontainers.image.version"}}')"
           IMAGE_REVISION="$(docker image inspect rustshare-backend:pilot --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
-          RECORDED_IMAGE_ID="$(sed -n 's/^IMAGE_ID=//p' /tmp/rustshare-pilot-evidence/pilot-identity.env)"
-          [[ "${IMAGE_ID}" == "${RECORDED_IMAGE_ID}" ]] || {
-            echo "Tested image ID changed during pilot validation" >&2
+          [[ "${IMAGE_ID}" == "${PILOT_IMAGE_ID}" && "${IMAGE_REVISION}" == "${GITHUB_SHA}" ]] || {
+            echo "Tested image identity changed during pilot validation" >&2
             exit 1
           }
-          [[ "${IMAGE_REVISION}" == "${GITHUB_SHA}" ]] || exit 1
+          [[ "${ARCHIVE_SHA256}" == "${PILOT_ARCHIVE_SHA256}" ]] || {
+            echo "Tested image archive changed after security scanning" >&2
+            exit 1
+          }
+          cp /tmp/rustshare-pilot-evidence/pilot-image.spdx.json "${IMAGE_DIR}/pilot-image.spdx.json"
+          cp /tmp/rustshare-pilot-evidence/trivy-all-severities.json "${IMAGE_DIR}/trivy-all-severities.json"
+          cp /tmp/rustshare-pilot-evidence/trivy-policy.json "${IMAGE_DIR}/trivy-policy.json"
+          cp /tmp/rustshare-pilot-evidence/trivy-version.txt "${IMAGE_DIR}/trivy-version.txt"
+          cp /tmp/rustshare-pilot-evidence/security-evidence.env "${IMAGE_DIR}/security-evidence.env"
           cat > "${IMAGE_DIR}/tested-image.env" <<EOF
           SOURCE_SHA=${GITHUB_SHA}
+          SOURCE_TREE_SHA=${SOURCE_TREE_SHA}
           WORKFLOW_RUN_ID=${GITHUB_RUN_ID}
           WORKFLOW_RUN_ATTEMPT=${GITHUB_RUN_ATTEMPT}
           IMAGE_VERSION=${IMAGE_VERSION}
           IMAGE_REVISION=${IMAGE_REVISION}
           IMAGE_ID=${IMAGE_ID}
           ARCHIVE_SHA256=${ARCHIVE_SHA256}
+          SBOM_SHA256=$(sha256sum "${IMAGE_DIR}/pilot-image.spdx.json" | cut -d' ' -f1)
+          TRIVY_ALL_SHA256=$(sha256sum "${IMAGE_DIR}/trivy-all-severities.json" | cut -d' ' -f1)
+          TRIVY_POLICY_SHA256=$(sha256sum "${IMAGE_DIR}/trivy-policy.json" | cut -d' ' -f1)
+          TRIVY_VERSION_SHA256=$(sha256sum "${IMAGE_DIR}/trivy-version.txt" | cut -d' ' -f1)
+          SECURITY_EVIDENCE_SHA256=$(sha256sum "${IMAGE_DIR}/security-evidence.env" | cut -d' ' -f1)
           EOF
           cp "${IMAGE_DIR}/tested-image.env" /tmp/rustshare-pilot-evidence/tested-image.env
+          python3 scripts/verify_pilot_image_evidence.py \
+            --artifact-dir "${IMAGE_DIR}" \
+            --expected-source-sha "${GITHUB_SHA}" \
+            --expected-source-tree-sha "${SOURCE_TREE_SHA}" \
+            --expected-run-id "${GITHUB_RUN_ID}" \
+            --expected-run-attempt "${GITHUB_RUN_ATTEMPT}"
 
       - name: Upload tested pilot image
         if: success()
@@ -1315,7 +1474,7 @@ jobs:
           name: rustshare-pilot-tested-image-${{ github.sha }}
           path: /tmp/rustshare-pilot-tested-image
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 90
 
       - name: Write pilot workflow summary
         id: write-pilot-summary
@@ -1679,9 +1838,70 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  attest-pilot-image:
+    if: github.ref == 'refs/heads/main' && needs.pilot-compose-smoke.result == 'success'
+    needs: pilot-compose-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Download tested pilot image
+        uses: actions/download-artifact@v8
+        with:
+          name: rustshare-pilot-tested-image-${{ github.sha }}
+          path: pilot-image-artifact
+
+      - name: Verify image and security evidence before attestation
+        run: |
+          python3 scripts/verify_pilot_image_evidence.py \
+            --artifact-dir pilot-image-artifact \
+            --expected-source-sha "${GITHUB_SHA}" \
+            --expected-source-tree-sha "$(git rev-parse 'HEAD^{tree}')" \
+            --expected-run-id "${GITHUB_RUN_ID}" \
+            --expected-run-attempt "${GITHUB_RUN_ATTEMPT}"
+
+      - name: Attest tested pilot image and evidence
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: 'pilot-image-artifact/*'
+
+      - name: Verify repository and workflow provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p pilot-attestation-verification
+          for subject in \
+            pilot-image-artifact/rustshare-backend-pilot.tar \
+            pilot-image-artifact/tested-image.env; do
+            output="pilot-attestation-verification/$(basename "${subject}").json"
+            gh attestation verify "${subject}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/pilot-release.yml" \
+              --source-digest "${GITHUB_SHA}" \
+              --source-ref refs/heads/main \
+              --format json > "${output}"
+          done
+
+      - name: Upload verified pilot attestations
+        uses: actions/upload-artifact@v7
+        with:
+          name: rustshare-pilot-attestation-verification-${{ github.sha }}
+          path: pilot-attestation-verification
+          if-no-files-found: error
+          retention-days: 90
+
   publish-pilot-image:
     if: github.event_name == 'workflow_dispatch' && inputs.publish_image && github.ref == 'refs/heads/main'
-    needs: pilot-compose-smoke
+    needs: [pilot-compose-smoke, attest-pilot-image]
     runs-on: ubuntu-latest
     timeout-minutes: 80
     environment: pilot-image-publication
@@ -1689,7 +1909,13 @@ jobs:
       contents: read
       packages: write
       security-events: write
+      attestations: read
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
       - name: Download tested pilot image
         uses: actions/download-artifact@v8
         with:
@@ -1704,6 +1930,12 @@ jobs:
           EXPECTED_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
+          python3 scripts/verify_pilot_image_evidence.py \
+            --artifact-dir pilot-image-artifact \
+            --expected-source-sha "${GITHUB_SHA}" \
+            --expected-source-tree-sha "$(git rev-parse 'HEAD^{tree}')" \
+            --expected-run-id "${GITHUB_RUN_ID}" \
+            --expected-run-attempt "${GITHUB_RUN_ATTEMPT}"
           source pilot-image-artifact/tested-image.env
 
           # Fail closed, but report exactly which provenance field mismatched:

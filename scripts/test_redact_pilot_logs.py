@@ -872,6 +872,12 @@ RESTORE_DRILL_WORKFLOW_RUN_ATTEMPT={run_attempt}
         scale_e2e = (SCRIPT.parents[1] / "frontend/tests/organization-admin-scale.e2e.ts").read_text(encoding="utf-8")
 
         self.assertIn("npx playwright install --with-deps chromium", ui_step)
+        self.assertIn("tests/admin.e2e.ts", ui_step)
+        self.assertIn(
+            "--grep 'disabling a user blocks their login; re-enabling restores access'",
+            ui_step,
+        )
+        self.assertIn("UI_DISABLED_USER_AUTHENTICATION=passed", ui_step)
         self.assertIn(
             "tests/pilot.e2e.ts tests/institutional.e2e.ts tests/organization-admin-scale.e2e.ts",
             ui_step,
