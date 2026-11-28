@@ -54,8 +54,37 @@ class PilotImageEvidenceTests(unittest.TestCase):
             json.dumps({"metadata": {"vulnerabilities": {"low": 1, "moderate": 0, "high": 0, "critical": 0}}}),
             encoding="utf-8",
         )
-        (self.directory / "cargo-deny-advisories.txt").write_text("advisories ok\n", encoding="utf-8")
+        (self.directory / "cargo-deny-policy.txt").write_text(
+            "advisories ok\nbans ok\nlicenses ok\nsources ok\n", encoding="utf-8"
+        )
         (self.directory / "cargo-deny-version.txt").write_text("cargo-deny 0.18.4\n", encoding="utf-8")
+        runtime_lib = "gcr.io/distroless/cc-debian13:nonroot@sha256:" + "e" * 64
+        runtime = "gcr.io/distroless/base-nossl-debian13:nonroot@sha256:" + "f" * 64
+        dockerfile = (
+            "ARG NODE_BUILDER_IMAGE=node:26-bookworm-slim\n"
+            "ARG RUST_BUILDER_IMAGE=rust:1.97.1-bookworm\n"
+            "FROM --platform=$BUILDPLATFORM ${NODE_BUILDER_IMAGE} AS frontend-builder\n"
+            "FROM ${RUST_BUILDER_IMAGE} AS builder\n"
+            f"FROM {runtime_lib} AS runtime-libraries\n"
+            f"FROM {runtime}\n"
+        )
+        (self.directory / "docker/backend.Dockerfile").parent.mkdir(parents=True)
+        (self.directory / "docker/backend.Dockerfile").write_text(dockerfile, encoding="utf-8")
+        toolchain = {
+            "NODE_BUILDER_IMAGE": "node:26-bookworm-slim@sha256:" + "a" * 64,
+            "RUST_BUILDER_IMAGE": "rust:1.97.1-bookworm@sha256:" + "b" * 64,
+            "RUNTIME_LIBRARIES_BASE_IMAGE": runtime_lib,
+            "RUNTIME_BASE_IMAGE": runtime,
+            "NODE_VERSION": "v26.0.0",
+            "NPM_VERSION": "11.0.0",
+            "RUSTC_VERSION": "rustc 1.97.1",
+            "CARGO_VERSION": "cargo 1.97.1",
+            "DOCKER_VERSION": "28.0.0",
+            "DOCKER_SERVER_VERSION": "28.0.0",
+            "BUILDX_VERSION": "v0.22.0",
+            "DOCKERFILE_SHA256": sha256(self.directory / "docker/backend.Dockerfile"),
+        }
+        write_env(self.directory / "build-toolchain.env", toolchain)
         (self.directory / "frontend/package-lock.json").parent.mkdir(parents=True)
         (self.directory / "frontend/package-lock.json").write_text("{}\n", encoding="utf-8")
         (self.directory / "Cargo.lock").write_text("version = 4\n", encoding="utf-8")
@@ -82,9 +111,10 @@ class PilotImageEvidenceTests(unittest.TestCase):
             "FRONTEND_AUDIT_HIGH_COUNT": "0",
             "FRONTEND_AUDIT_CRITICAL_COUNT": "0",
             "CARGO_DENY_VERSION": "cargo-deny 0.18.4",
+            "BUILD_TOOLCHAIN_SHA256": sha256(self.directory / "build-toolchain.env"),
             "FRONTEND_SBOM_SHA256": sha256(self.directory / "frontend-production.spdx.json"),
             "FRONTEND_AUDIT_SHA256": sha256(self.directory / "frontend-production-audit.json"),
-            "CARGO_DENY_SHA256": sha256(self.directory / "cargo-deny-advisories.txt"),
+            "CARGO_DENY_SHA256": sha256(self.directory / "cargo-deny-policy.txt"),
         }
         write_env(self.directory / "security-evidence.env", security)
         self.manifest = {
@@ -109,8 +139,10 @@ class PilotImageEvidenceTests(unittest.TestCase):
                 "SECURITY_EVIDENCE_SHA256": sha256(self.directory / "security-evidence.env"),
                 "FRONTEND_SBOM_SHA256": sha256(self.directory / "frontend-production.spdx.json"),
                 "FRONTEND_AUDIT_SHA256": sha256(self.directory / "frontend-production-audit.json"),
-                "CARGO_DENY_SHA256": sha256(self.directory / "cargo-deny-advisories.txt"),
+                "CARGO_DENY_SHA256": sha256(self.directory / "cargo-deny-policy.txt"),
                 "CARGO_DENY_VERSION_SHA256": sha256(self.directory / "cargo-deny-version.txt"),
+                "BUILD_TOOLCHAIN_SHA256": sha256(self.directory / "build-toolchain.env"),
+                "DOCKERFILE_SHA256": sha256(self.directory / "docker/backend.Dockerfile"),
                 "FRONTEND_BUNDLE_SHA256": sha256(self.directory / "frontend-production-bundle.tar"),
                 "FRONTEND_LOCK_SHA256": sha256(self.directory / "frontend/package-lock.json"),
                 "RUST_LOCK_SHA256": sha256(self.directory / "Cargo.lock"),
@@ -131,8 +163,9 @@ class PilotImageEvidenceTests(unittest.TestCase):
             "SECURITY_EVIDENCE_SHA256": "security-evidence.env",
             "FRONTEND_SBOM_SHA256": "frontend-production.spdx.json",
             "FRONTEND_AUDIT_SHA256": "frontend-production-audit.json",
-            "CARGO_DENY_SHA256": "cargo-deny-advisories.txt",
+            "CARGO_DENY_SHA256": "cargo-deny-policy.txt",
             "CARGO_DENY_VERSION_SHA256": "cargo-deny-version.txt",
+            "BUILD_TOOLCHAIN_SHA256": "build-toolchain.env",
             "FRONTEND_BUNDLE_SHA256": "frontend-production-bundle.tar",
         }.items():
             if (self.directory / name).is_file():
@@ -214,6 +247,37 @@ class PilotImageEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(EvidenceError, "required evidence file is missing: trivy-policy.json"):
             self.verify_artifact()
 
+    def test_rejects_cargo_policy_report_missing_license_check(self) -> None:
+        (self.directory / "cargo-deny-policy.txt").write_text(
+            "advisories ok\nbans ok\nsources ok\n", encoding="utf-8"
+        )
+        self.refresh_manifest()
+        with self.assertRaisesRegex(EvidenceError, "does not show all policy checks passed"):
+            self.verify_artifact()
+
+    def test_rejects_mutable_builder_image_reference(self) -> None:
+        toolchain_path = self.directory / "build-toolchain.env"
+        toolchain = toolchain_path.read_text(encoding="utf-8").replace(
+            "node:26-bookworm-slim@sha256:" + "a" * 64,
+            "node:26-bookworm-slim",
+        )
+        toolchain_path.write_text(toolchain, encoding="utf-8")
+        security = (self.directory / "security-evidence.env").read_text(encoding="utf-8")
+        security = security.replace(
+            f"BUILD_TOOLCHAIN_SHA256={self.manifest['BUILD_TOOLCHAIN_SHA256']}",
+            f"BUILD_TOOLCHAIN_SHA256={sha256(toolchain_path)}",
+        )
+        (self.directory / "security-evidence.env").write_text(security, encoding="utf-8")
+        self.refresh_manifest()
+        with self.assertRaisesRegex(EvidenceError, "NODE_BUILDER_IMAGE is not an immutable image reference"):
+            self.verify_artifact()
+
+    def test_rejects_dockerfile_substitution(self) -> None:
+        path = self.directory / "docker/backend.Dockerfile"
+        path.write_text(path.read_text(encoding="utf-8") + "# changed after build\n", encoding="utf-8")
+        with self.assertRaisesRegex(EvidenceError, "Dockerfile SHA-256 mismatch"):
+            self.verify_artifact()
+
     def test_rejects_failed_policy_evidence(self) -> None:
         write_env(
             self.directory / "security-evidence.env",
@@ -275,6 +339,11 @@ class PilotImageEvidenceTests(unittest.TestCase):
         self.assertIn("${{ needs.validate-qualified-pilot.outputs.producer_attempt }}", workflow)
         self.assertIn("tested-image-${{ github.sha }}-${{ github.run_attempt }}", workflow)
         self.assertIn(".head_sha == $current_sha", workflow)
+        self.assertIn("docker buildx imagetools inspect", workflow)
+        self.assertIn("--build-arg NODE_BUILDER_IMAGE=", workflow)
+        self.assertIn("--build-arg RUST_BUILDER_IMAGE=", workflow)
+        self.assertIn("cargo deny --manifest-path Cargo.toml --all-features check", workflow)
+        self.assertIn("cargo-deny-policy.txt", workflow)
         self.assertIn("needs: validate-qualified-pilot", workflow)
         publish_job = workflow.split("\n  publish-pilot-image:", 1)[1]
         self.assertNotIn("docker build", publish_job)

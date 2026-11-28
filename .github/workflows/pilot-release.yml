@@ -43,7 +43,46 @@ jobs:
 
       - name: Build pilot backend image
         run: |
+          set -euo pipefail
+          IMAGE_EVIDENCE_DIR=/tmp/rustshare-pilot-evidence
+          mkdir -p "${IMAGE_EVIDENCE_DIR}"
+          resolve_image_digest() {
+            local image="$1" digest
+            digest="$(docker buildx imagetools inspect "${image}" | awk '$1 == "Digest:" { print $2; exit }')"
+            [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+              echo "Could not resolve immutable digest for ${image}" >&2
+              exit 1
+            }
+            printf '%s@%s\n' "${image}" "${digest}"
+          }
+          NODE_BUILDER_IMAGE="$(resolve_image_digest node:26-bookworm-slim)"
+          RUST_BUILDER_IMAGE="$(resolve_image_digest rust:1.97.1-bookworm)"
+          NODE_VERSION="$(docker run --rm "${NODE_BUILDER_IMAGE}" node --version)"
+          NPM_VERSION="$(docker run --rm "${NODE_BUILDER_IMAGE}" npm --version)"
+          RUSTC_VERSION="$(docker run --rm "${RUST_BUILDER_IMAGE}" rustc --version)"
+          CARGO_VERSION="$(docker run --rm "${RUST_BUILDER_IMAGE}" cargo --version)"
+          RUNTIME_LIBRARIES_BASE_IMAGE="$(awk '$1 == "FROM" && $NF == "runtime-libraries" { print $2 }' docker/backend.Dockerfile)"
+          RUNTIME_BASE_IMAGE="$(awk '$1 == "FROM" && NF == 2 { print $2 }' docker/backend.Dockerfile | tail -n1)"
+          DOCKER_VERSION="$(docker version --format '{{.Client.Version}}')"
+          DOCKER_SERVER_VERSION="$(docker version --format '{{.Server.Version}}')"
+          BUILDX_VERSION="$(docker buildx version | awk '{print $2}')"
+          cat > "${IMAGE_EVIDENCE_DIR}/build-toolchain.env" <<EOF
+          NODE_BUILDER_IMAGE=${NODE_BUILDER_IMAGE}
+          RUST_BUILDER_IMAGE=${RUST_BUILDER_IMAGE}
+          RUNTIME_LIBRARIES_BASE_IMAGE=${RUNTIME_LIBRARIES_BASE_IMAGE}
+          RUNTIME_BASE_IMAGE=${RUNTIME_BASE_IMAGE}
+          NODE_VERSION=${NODE_VERSION}
+          NPM_VERSION=${NPM_VERSION}
+          RUSTC_VERSION=${RUSTC_VERSION}
+          CARGO_VERSION=${CARGO_VERSION}
+          DOCKER_VERSION=${DOCKER_VERSION}
+          DOCKER_SERVER_VERSION=${DOCKER_SERVER_VERSION}
+          BUILDX_VERSION=${BUILDX_VERSION}
+          DOCKERFILE_SHA256=$(sha256sum docker/backend.Dockerfile | cut -d' ' -f1)
+          EOF
           docker build -f docker/backend.Dockerfile \
+            --build-arg NODE_BUILDER_IMAGE="${NODE_BUILDER_IMAGE}" \
+            --build-arg RUST_BUILDER_IMAGE="${RUST_BUILDER_IMAGE}" \
             --build-arg VERSION="pilot-${GITHUB_SHA:0:12}" \
             --build-arg REVISION="${GITHUB_SHA}" \
             -t rustshare-backend:pilot .
@@ -295,6 +334,7 @@ jobs:
           CARGO_DENY_STATUS=pending
           CARGO_DENY_VERSION=pending
           CARGO_DENY_SHA256=pending
+          BUILD_TOOLCHAIN_SHA256=pending
           SBOM_FORMAT=SPDX-2.3
           EOF
 
@@ -324,18 +364,21 @@ jobs:
             -e 's/^FRONTEND_AUDIT_STATUS=pending$/FRONTEND_AUDIT_STATUS=passed/' \
             /tmp/rustshare-pilot-evidence/security-evidence.env
 
-      - name: Record Cargo Deny advisories for candidate source
+      - name: Record full Cargo Deny policy for candidate source
         run: |
           set -euo pipefail
           cargo install cargo-deny --locked
           cargo deny --version > /tmp/rustshare-pilot-evidence/cargo-deny-version.txt
-          cargo deny --manifest-path Cargo.toml --all-features check advisories \
-            > /tmp/rustshare-pilot-evidence/cargo-deny-advisories.txt
+          cargo deny --manifest-path Cargo.toml --all-features check \
+            > /tmp/rustshare-pilot-evidence/cargo-deny-policy.txt 2>&1
+          cat /tmp/rustshare-pilot-evidence/cargo-deny-policy.txt
           cargo_deny_version="$(cat /tmp/rustshare-pilot-evidence/cargo-deny-version.txt)"
-          cargo_deny_sha="$(sha256sum /tmp/rustshare-pilot-evidence/cargo-deny-advisories.txt | cut -d' ' -f1)"
+          cargo_deny_sha="$(sha256sum /tmp/rustshare-pilot-evidence/cargo-deny-policy.txt | cut -d' ' -f1)"
+          build_toolchain_sha="$(sha256sum /tmp/rustshare-pilot-evidence/build-toolchain.env | cut -d' ' -f1)"
           sed -i \
             -e "s/^CARGO_DENY_VERSION=.*/CARGO_DENY_VERSION=${cargo_deny_version}/" \
             -e "s/^CARGO_DENY_SHA256=.*/CARGO_DENY_SHA256=${cargo_deny_sha}/" \
+            -e "s/^BUILD_TOOLCHAIN_SHA256=.*/BUILD_TOOLCHAIN_SHA256=${build_toolchain_sha}/" \
             -e 's/^CARGO_DENY_STATUS=pending$/CARGO_DENY_STATUS=passed/' \
             /tmp/rustshare-pilot-evidence/security-evidence.env
           cat >> /tmp/rustshare-pilot-evidence/security-evidence.env <<EOF
@@ -1526,8 +1569,9 @@ jobs:
           cp /tmp/rustshare-pilot-evidence/security-evidence.env "${IMAGE_DIR}/security-evidence.env"
           cp /tmp/rustshare-pilot-evidence/frontend-production.spdx.json "${IMAGE_DIR}/frontend-production.spdx.json"
           cp /tmp/rustshare-pilot-evidence/frontend-production-audit.json "${IMAGE_DIR}/frontend-production-audit.json"
-          cp /tmp/rustshare-pilot-evidence/cargo-deny-advisories.txt "${IMAGE_DIR}/cargo-deny-advisories.txt"
+          cp /tmp/rustshare-pilot-evidence/cargo-deny-policy.txt "${IMAGE_DIR}/cargo-deny-policy.txt"
           cp /tmp/rustshare-pilot-evidence/cargo-deny-version.txt "${IMAGE_DIR}/cargo-deny-version.txt"
+          cp /tmp/rustshare-pilot-evidence/build-toolchain.env "${IMAGE_DIR}/build-toolchain.env"
           cat > "${IMAGE_DIR}/tested-image.env" <<EOF
           SOURCE_SHA=${GITHUB_SHA}
           SOURCE_TREE_SHA=${SOURCE_TREE_SHA}
@@ -1550,8 +1594,10 @@ jobs:
           SECURITY_EVIDENCE_SHA256=$(sha256sum "${IMAGE_DIR}/security-evidence.env" | cut -d' ' -f1)
           FRONTEND_SBOM_SHA256=$(sha256sum "${IMAGE_DIR}/frontend-production.spdx.json" | cut -d' ' -f1)
           FRONTEND_AUDIT_SHA256=$(sha256sum "${IMAGE_DIR}/frontend-production-audit.json" | cut -d' ' -f1)
-          CARGO_DENY_SHA256=$(sha256sum "${IMAGE_DIR}/cargo-deny-advisories.txt" | cut -d' ' -f1)
+          CARGO_DENY_SHA256=$(sha256sum "${IMAGE_DIR}/cargo-deny-policy.txt" | cut -d' ' -f1)
           CARGO_DENY_VERSION_SHA256=$(sha256sum "${IMAGE_DIR}/cargo-deny-version.txt" | cut -d' ' -f1)
+          BUILD_TOOLCHAIN_SHA256=$(sha256sum "${IMAGE_DIR}/build-toolchain.env" | cut -d' ' -f1)
+          DOCKERFILE_SHA256=$(sed -n 's/^DOCKERFILE_SHA256=//p' "${IMAGE_DIR}/build-toolchain.env")
           EOF
           cp "${IMAGE_DIR}/tested-image.env" /tmp/rustshare-pilot-evidence/tested-image.env
           python3 scripts/verify_pilot_image_evidence.py \

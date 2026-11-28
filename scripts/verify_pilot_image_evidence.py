@@ -72,6 +72,8 @@ def verify(
         "FRONTEND_AUDIT_SHA256",
         "CARGO_DENY_SHA256",
         "CARGO_DENY_VERSION_SHA256",
+        "BUILD_TOOLCHAIN_SHA256",
+        "DOCKERFILE_SHA256",
         "FRONTEND_BUNDLE_SHA256",
         "FRONTEND_LOCK_SHA256",
         "RUST_LOCK_SHA256",
@@ -108,8 +110,9 @@ def verify(
         "SECURITY_EVIDENCE_SHA256": "security-evidence.env",
         "FRONTEND_SBOM_SHA256": "frontend-production.spdx.json",
         "FRONTEND_AUDIT_SHA256": "frontend-production-audit.json",
-        "CARGO_DENY_SHA256": "cargo-deny-advisories.txt",
+        "CARGO_DENY_SHA256": "cargo-deny-policy.txt",
         "CARGO_DENY_VERSION_SHA256": "cargo-deny-version.txt",
+        "BUILD_TOOLCHAIN_SHA256": "build-toolchain.env",
         "FRONTEND_BUNDLE_SHA256": "frontend-production-bundle.tar",
     }
     for field, name in files.items():
@@ -141,9 +144,69 @@ def verify(
         vulnerabilities["high"] == 0 and vulnerabilities["critical"] == 0,
         "frontend production audit has a HIGH or CRITICAL finding",
     )
-    require((artifact_dir / "cargo-deny-advisories.txt").stat().st_size > 0, "Cargo Deny advisory evidence is empty")
+    cargo_policy = (artifact_dir / "cargo-deny-policy.txt").read_text(encoding="utf-8").lower()
+    require(
+        all(f"{check} ok" in cargo_policy for check in ("advisories", "bans", "licenses", "sources")),
+        "Cargo Deny policy report does not show all policy checks passed",
+    )
     cargo_deny_version = (artifact_dir / "cargo-deny-version.txt").read_text(encoding="utf-8")
     require(bool(cargo_deny_version.strip()), "Cargo Deny version is missing")
+    toolchain = read_env(artifact_dir / "build-toolchain.env")
+    required_toolchain_fields = {
+        "NODE_BUILDER_IMAGE",
+        "RUST_BUILDER_IMAGE",
+        "RUNTIME_LIBRARIES_BASE_IMAGE",
+        "RUNTIME_BASE_IMAGE",
+        "NODE_VERSION",
+        "NPM_VERSION",
+        "RUSTC_VERSION",
+        "CARGO_VERSION",
+        "DOCKER_VERSION",
+        "DOCKER_SERVER_VERSION",
+        "BUILDX_VERSION",
+        "DOCKERFILE_SHA256",
+    }
+    require(required_toolchain_fields <= toolchain.keys(), "build toolchain evidence is incomplete")
+    image_fields = {
+        "NODE_BUILDER_IMAGE",
+        "RUST_BUILDER_IMAGE",
+        "RUNTIME_LIBRARIES_BASE_IMAGE",
+        "RUNTIME_BASE_IMAGE",
+    }
+    for field in image_fields:
+        require(
+            re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", toolchain[field]) is not None,
+            f"{field} is not an immutable image reference",
+        )
+    for field in required_toolchain_fields - image_fields - {"DOCKERFILE_SHA256"}:
+        require(bool(toolchain[field].strip()), f"{field} is missing from build toolchain evidence")
+    dockerfile_path = source_root / "docker/backend.Dockerfile"
+    dockerfile = dockerfile_path.read_text(encoding="utf-8")
+    require(re.fullmatch(r"[0-9a-f]{64}", metadata["DOCKERFILE_SHA256"]) is not None, "Dockerfile SHA-256 is invalid")
+    require(sha256(dockerfile_path) == metadata["DOCKERFILE_SHA256"], "Dockerfile SHA-256 mismatch")
+    require(toolchain["DOCKERFILE_SHA256"] == metadata["DOCKERFILE_SHA256"], "toolchain Dockerfile hash mismatch")
+    require(
+        re.search(r"(?m)^ARG NODE_BUILDER_IMAGE=", dockerfile) is not None
+        and re.search(r"(?m)^FROM --platform=\$BUILDPLATFORM \$\{NODE_BUILDER_IMAGE\} AS frontend-builder$", dockerfile)
+        is not None,
+        "Dockerfile does not use the recorded Node builder image argument",
+    )
+    require(
+        re.search(r"(?m)^ARG RUST_BUILDER_IMAGE=", dockerfile) is not None
+        and re.search(r"(?m)^FROM \$\{RUST_BUILDER_IMAGE\} AS builder$", dockerfile) is not None,
+        "Dockerfile does not use the recorded Rust builder image argument",
+    )
+    runtime_libraries_match = re.search(
+        r"(?m)^FROM\s+(\S+)\s+AS\s+runtime-libraries\s*$", dockerfile
+    )
+    runtime_matches = re.findall(r"(?m)^FROM\s+(\S+)\s*$", dockerfile)
+    require(runtime_libraries_match is not None, "runtime libraries base is missing from Dockerfile")
+    require(
+        toolchain["RUNTIME_LIBRARIES_BASE_IMAGE"] == runtime_libraries_match.group(1),
+        "runtime libraries base image differs from source Dockerfile",
+    )
+    require(bool(runtime_matches), "runtime base is missing from Dockerfile")
+    require(toolchain["RUNTIME_BASE_IMAGE"] == runtime_matches[-1], "runtime base image differs from source Dockerfile")
     for lock_name, field in (
         ("frontend/package-lock.json", "FRONTEND_LOCK_SHA256"),
         ("Cargo.lock", "RUST_LOCK_SHA256"),
@@ -176,13 +239,17 @@ def verify(
     require(security.get("FRONTEND_SBOM_SHA256") == metadata["FRONTEND_SBOM_SHA256"], "frontend SBOM identity mismatch")
     require(security.get("FRONTEND_AUDIT_SHA256") == metadata["FRONTEND_AUDIT_SHA256"], "frontend audit identity mismatch")
     require(security.get("CARGO_DENY_SHA256") == metadata["CARGO_DENY_SHA256"], "Cargo Deny report identity mismatch")
+    require(security.get("BUILD_TOOLCHAIN_SHA256") == metadata["BUILD_TOOLCHAIN_SHA256"], "build toolchain evidence identity mismatch")
     for severity in ("low", "moderate", "high", "critical"):
         require(
             security.get(f"FRONTEND_AUDIT_{severity.upper()}_COUNT") == str(vulnerabilities[severity]),
             f"frontend {severity} audit count mismatch",
         )
     require(security.get("FRONTEND_AUDIT_SEVERITY_THRESHOLD") == "high", "frontend audit blocking threshold mismatch")
-    require(bool(security.get("CARGO_DENY_VERSION")), "Cargo Deny version is missing from security evidence")
+    require(
+        security.get("CARGO_DENY_VERSION") == cargo_deny_version.strip(),
+        "Cargo Deny version identity mismatch",
+    )
     return metadata
 
 
