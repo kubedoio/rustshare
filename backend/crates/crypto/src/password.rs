@@ -81,6 +81,8 @@ mod tests {
 
     #[test]
     fn dummy_password_does_not_verify_against_a_real_account_hash() {
+        assert!(PasswordHasher::verify("dummy", DUMMY_HASH).unwrap());
+
         let account_hash = PasswordHasher::hash("account-password").unwrap();
         assert!(!PasswordHasher::verify("dummy", &account_hash).unwrap());
     }

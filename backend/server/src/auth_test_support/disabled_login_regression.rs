@@ -28,7 +28,7 @@ async fn login_does_not_reveal_disabled_or_unknown_accounts() {
     };
     let unknown_user = super::LoginRequest {
         email: format!("unknown_{}@example.com", uuid::Uuid::new_v4()),
-        password: password.to_string(),
+        password: "dummy".to_string(),
         tenant_id: Some(tenant_id),
     };
     let ip = format!("192.0.2.{}", uuid::Uuid::new_v4().as_bytes()[0]);
