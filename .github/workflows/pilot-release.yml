@@ -55,8 +55,8 @@ jobs:
             }
             printf '%s@%s\n' "${image}" "${digest}"
           }
-          NODE_BUILDER_IMAGE="$(resolve_image_digest node:26-bookworm-slim)"
-          RUST_BUILDER_IMAGE="$(resolve_image_digest rust:1.97.1-bookworm)"
+          NODE_BUILDER_IMAGE="$(resolve_image_digest 'node:26-bookworm-slim')"
+          RUST_BUILDER_IMAGE="$(resolve_image_digest 'rust:1.97.1-bookworm')"
           NODE_VERSION="$(docker run --rm "${NODE_BUILDER_IMAGE}" node --version)"
           NPM_VERSION="$(docker run --rm "${NODE_BUILDER_IMAGE}" npm --version)"
           RUSTC_VERSION="$(docker run --rm "${RUST_BUILDER_IMAGE}" rustc --version)"
