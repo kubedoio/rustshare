@@ -195,8 +195,8 @@ jobs:
           }
           PILOT_ARCHIVE_SHA256="$(sha256sum /tmp/rustshare-pilot-tested-image/rustshare-backend-pilot.tar | cut -d' ' -f1)"
           echo "PILOT_ARCHIVE_SHA256=${PILOT_ARCHIVE_SHA256}" >> "$GITHUB_ENV"
+          umask 077
           docker_inspect="/tmp/rustshare-pilot-docker-inspect-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
-          trap 'rm -f -- "${docker_inspect}"' EXIT
           docker image inspect rustshare-backend:pilot > "${docker_inspect}"
           python3 scripts/inspect_pilot_image_archive.py \
             --archive /tmp/rustshare-pilot-tested-image/rustshare-backend-pilot.tar \
@@ -1588,6 +1588,7 @@ jobs:
             --binding-status "${{ steps.archive-identity.outcome }}" \
             --all-scan-status "${{ steps.scan-all-severity.outcome }}" \
             --policy-status "${{ steps.scan-policy.outcome }}" \
+            --docker-inspect "/tmp/rustshare-pilot-docker-inspect-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json" \
             && python3 scripts/redact_pilot_logs.py --require-all --check-tree "${output_dir}"; then
             safe=true
           else
@@ -1603,6 +1604,10 @@ jobs:
           path: /tmp/rustshare-pilot-scan-diagnostics
           if-no-files-found: error
           retention-days: 30
+
+      - name: Remove temporary image inspect metadata
+        if: always()
+        run: rm -f -- "/tmp/rustshare-pilot-docker-inspect-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
 
       - name: Tear down pilot stack
         if: always()

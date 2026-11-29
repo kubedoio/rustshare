@@ -141,10 +141,23 @@ def verify(
         require(archive_identity.get(field) == metadata[field], f"{field} differs from archive identity")
     targets = archive_identity.get("ARCHIVE_TARGET_DIGESTS")
     require(isinstance(targets, list) and metadata["IMAGE_ID"] in targets, "Docker engine image ID is not bound to the archive graph")
-    require(archive_identity.get("ARCHIVE_CONFIG_DIGEST") == archive_identity.get("BUILDKIT_CONFIG_DIGEST"), "BuildKit and archive config digests differ")
+    require(
+        archive_identity.get("BUILDKIT_CONFIG_DIGEST_SOURCE") in ("buildkit-metadata", "archive-graph"),
+        "BuildKit config digest evidence source is invalid",
+    )
+    direct_config_digest = archive_identity.get("BUILDKIT_CONFIG_DIGEST")
+    if direct_config_digest:
+        require(direct_config_digest == metadata["ARCHIVE_CONFIG_DIGEST"], "BuildKit and archive config digests differ")
+        require(archive_identity.get("BUILDKIT_CONFIG_DIGEST_SOURCE") == "buildkit-metadata", "direct BuildKit config digest source mismatch")
+    else:
+        require(archive_identity.get("BUILDKIT_CONFIG_DIGEST_SOURCE") == "archive-graph", "missing BuildKit config digest is not graph-bound")
     require(archive_identity.get("BUILDKIT_IMAGE_DIGEST") in targets, "BuildKit image digest is not in the archive graph")
     buildkit = json.loads((artifact_dir / "buildkit-metadata.json").read_text(encoding="utf-8"))
-    require(buildkit.get("containerimage.config.digest") == metadata["ARCHIVE_CONFIG_DIGEST"], "BuildKit metadata config identity mismatch")
+    buildkit_config_digest = buildkit.get("containerimage.config.digest")
+    if buildkit_config_digest is not None:
+        require(buildkit_config_digest == metadata["ARCHIVE_CONFIG_DIGEST"], "BuildKit metadata config identity mismatch")
+    else:
+        require(archive_identity.get("BUILDKIT_CONFIG_DIGEST_SOURCE") == "archive-graph", "BuildKit config digest is missing without graph binding")
     require(buildkit.get("containerimage.digest") == archive_identity.get("BUILDKIT_IMAGE_DIGEST"), "BuildKit metadata image identity mismatch")
     require(archive_identity.get("DOCKER_IMAGE_ID_KIND") in ("index", "manifest", "config"), "Docker image ID kind is invalid")
 

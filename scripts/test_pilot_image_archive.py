@@ -122,8 +122,19 @@ class ArchiveTests(unittest.TestCase):
                 verified = ARCHIVE.verify_archive(path, "rustshare-backend:pilot", root, inspect_path, metadata_path)
                 self.assertEqual(verified["DOCKER_IMAGE_ID_KIND"], "index")
                 self.assertEqual(verified["ARCHIVE_CONFIG_DIGEST"], config_digest)
+                self.assertEqual(verified["BUILDKIT_CONFIG_DIGEST_SOURCE"], "buildkit-metadata")
+                metadata_path.write_text(json.dumps({"containerimage.digest": root}), encoding="utf-8")
+                graph_verified = ARCHIVE.verify_archive(path, "rustshare-backend:pilot", root, inspect_path, metadata_path)
+                self.assertEqual(graph_verified["BUILDKIT_CONFIG_DIGEST"], "")
+                self.assertEqual(graph_verified["BUILDKIT_CONFIG_DIGEST_SOURCE"], "archive-graph")
                 with self.assertRaisesRegex(ARCHIVE.ArchiveError, "not bound"):
                     ARCHIVE.verify_archive(path, "rustshare-backend:pilot", "sha256:" + "f" * 64, inspect_path, metadata_path)
+                metadata_path.write_text(json.dumps({
+                    "containerimage.config.digest": "invalid",
+                    "containerimage.digest": root,
+                }), encoding="utf-8")
+                with self.assertRaisesRegex(ARCHIVE.ArchiveError, "invalid BuildKit config digest"):
+                    ARCHIVE.verify_archive(path, "rustshare-backend:pilot", root, inspect_path, metadata_path)
                 metadata_path.write_text(json.dumps({
                     "containerimage.config.digest": "sha256:" + "f" * 64,
                     "containerimage.digest": root,
