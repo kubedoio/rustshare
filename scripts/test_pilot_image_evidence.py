@@ -30,6 +30,10 @@ def write_env(path: Path, values: dict[str, str]) -> None:
 
 
 class PilotImageEvidenceTests(unittest.TestCase):
+    def test_frontend_audit_uses_lockfile_without_install_tree_peer_validation(self) -> None:
+        workflow = Path(__file__).parents[1] / ".github/workflows/pilot-release.yml"
+        self.assertIn("npm audit --package-lock-only --omit=dev", workflow.read_text(encoding="utf-8"))
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.directory = Path(self.temp.name)
@@ -49,7 +53,12 @@ class PilotImageEvidenceTests(unittest.TestCase):
             (self.directory / name).write_text(json.dumps(report), encoding="utf-8")
         (self.directory / "frontend-production-bundle.tar").write_bytes(b"exact frontend build from image")
         (self.directory / "frontend-production.spdx.json").write_text(
-            json.dumps({"spdxVersion": "SPDX-2.3", "packages": [{"name": "svelte"}]}),
+            json.dumps(
+                {
+                    "spdxVersion": "SPDX-2.3",
+                    "packages": [{"name": "react", "versionInfo": "19.3.1"}],
+                }
+            ),
             encoding="utf-8",
         )
         (self.directory / "frontend-production-audit.json").write_text(
@@ -125,6 +134,9 @@ class PilotImageEvidenceTests(unittest.TestCase):
             "FRONTEND_LOCK_SHA256": sha256(self.directory / "frontend/package-lock.json"),
             "RUST_LOCK_SHA256": sha256(self.directory / "Cargo.lock"),
             "FRONTEND_BUNDLE_SHA256": sha256(self.directory / "frontend-production-bundle.tar"),
+            "FRONTEND_SBOM_SOURCE": "frontend/package-lock.json",
+            "FRONTEND_SBOM_TOOL": "syft",
+            "FRONTEND_SBOM_TOOL_VERSION": "1.40.0",
             "FRONTEND_AUDIT_STATUS": "passed",
             "CARGO_DENY_STATUS": "passed",
             "TRIVY_SECRET_FINDING_COUNT": "0",
@@ -219,6 +231,31 @@ class PilotImageEvidenceTests(unittest.TestCase):
             self.verify_artifact()["IMAGE_ID"],
             IMAGE_ID,
         )
+
+    def test_rejects_frontend_sbom_with_development_dependency(self) -> None:
+        path = self.directory / "frontend-production.spdx.json"
+        sbom = json.loads(path.read_text(encoding="utf-8"))
+        sbom["packages"].append({"name": "vitest", "versionInfo": "5.1.1"})
+        path.write_text(json.dumps(sbom), encoding="utf-8")
+        security_path = self.directory / "security-evidence.env"
+        security = {
+            line.split("=", 1)[0]: line.split("=", 1)[1]
+            for line in security_path.read_text(encoding="utf-8").splitlines()
+        }
+        security["FRONTEND_SBOM_SHA256"] = sha256(path)
+        write_env(security_path, security)
+        self.refresh_manifest()
+        with self.assertRaisesRegex(EvidenceError, "frontend SBOM includes development dependencies"):
+            self.verify_artifact()
+
+    def test_workflow_generates_production_sbom_from_lockfile(self) -> None:
+        repository = Path(__file__).parents[1]
+        workflow = (repository / ".github/workflows/pilot-release.yml").read_text(encoding="utf-8")
+        config = (repository / ".github/syft-frontend-production.yaml").read_text(encoding="utf-8")
+        self.assertIn("path: /tmp/rustshare-pilot-evidence/frontend-production-lock-input", workflow)
+        self.assertIn("syft-version: v1.40.0", workflow)
+        self.assertIn("npm audit --package-lock-only --omit=dev --audit-level=high", workflow)
+        self.assertIn("include-dev-dependencies: false", config)
 
     def test_rejects_source_lockfile_substitution(self) -> None:
         (self.directory / "Cargo.lock").write_text("tampered lockfile\n", encoding="utf-8")

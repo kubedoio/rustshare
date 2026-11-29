@@ -350,6 +350,9 @@ jobs:
           FRONTEND_LOCK_SHA256=$(sha256sum frontend/package-lock.json | cut -d' ' -f1)
           RUST_LOCK_SHA256=$(sha256sum Cargo.lock | cut -d' ' -f1)
           FRONTEND_BUNDLE_SHA256=${frontend_bundle_sha}
+          FRONTEND_SBOM_SOURCE=frontend/package-lock.json
+          FRONTEND_SBOM_TOOL=pending
+          FRONTEND_SBOM_TOOL_VERSION=pending
           FRONTEND_AUDIT_STATUS=pending
           FRONTEND_AUDIT_SEVERITY_THRESHOLD=high
           FRONTEND_AUDIT_LOW_COUNT=pending
@@ -363,14 +366,43 @@ jobs:
           SBOM_FORMAT=SPDX-2.3
           EOF
 
-      - name: Record production frontend SBOM and audit
+      - name: Prepare production frontend lockfile SBOM input
         working-directory: frontend
         run: |
           set -euo pipefail
-          npm sbom --package-lock-only --omit=dev --sbom-format=spdx \
-            > /tmp/rustshare-pilot-evidence/frontend-production.spdx.json
+          input_dir=/tmp/rustshare-pilot-evidence/frontend-production-lock-input
+          mkdir -p "${input_dir}"
+          cp package-lock.json "${input_dir}/package-lock.json"
+          actual_lock_sha256="$(sha256sum package-lock.json | cut -d' ' -f1)"
+          expected_lock_sha256="$(sed -n 's/^FRONTEND_LOCK_SHA256=//p' \
+            /tmp/rustshare-pilot-evidence/security-evidence.env)"
+          [[ "${actual_lock_sha256}" == "${expected_lock_sha256}" ]] || {
+            echo "Frontend SBOM input does not match the recorded lockfile" >&2
+            exit 1
+          }
+
+      - name: Generate production frontend lockfile SBOM
+        uses: anchore/sbom-action@v0.24.3
+        with:
+          path: /tmp/rustshare-pilot-evidence/frontend-production-lock-input
+          format: spdx-json
+          output-file: /tmp/rustshare-pilot-evidence/frontend-production.spdx.json
+          syft-version: v1.40.0
+          config: .github/syft-frontend-production.yaml
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Record production frontend audit
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          jq --exit-status \
+            '.spdxVersion == "SPDX-2.3" and
+             any(.packages[]; .name == "react") and
+             (all(.packages[]; .name != "vitest"))' \
+            /tmp/rustshare-pilot-evidence/frontend-production.spdx.json >/dev/null
           set +e
-          npm audit --omit=dev --audit-level=high --json \
+          npm audit --package-lock-only --omit=dev --audit-level=high --json \
             > /tmp/rustshare-pilot-evidence/frontend-production-audit.json
           audit_status=$?
           set -e
@@ -387,6 +419,8 @@ jobs:
             -e "s/^FRONTEND_AUDIT_HIGH_COUNT=.*/FRONTEND_AUDIT_HIGH_COUNT=$(jq -r '.metadata.vulnerabilities.high' /tmp/rustshare-pilot-evidence/frontend-production-audit.json)/" \
             -e "s/^FRONTEND_AUDIT_CRITICAL_COUNT=.*/FRONTEND_AUDIT_CRITICAL_COUNT=$(jq -r '.metadata.vulnerabilities.critical' /tmp/rustshare-pilot-evidence/frontend-production-audit.json)/" \
             -e 's/^FRONTEND_AUDIT_STATUS=pending$/FRONTEND_AUDIT_STATUS=passed/' \
+            -e 's/^FRONTEND_SBOM_TOOL=pending$/FRONTEND_SBOM_TOOL=syft/' \
+            -e 's/^FRONTEND_SBOM_TOOL_VERSION=pending$/FRONTEND_SBOM_TOOL_VERSION=1.40.0/' \
             /tmp/rustshare-pilot-evidence/security-evidence.env
 
       - name: Record full Cargo Deny policy for candidate source

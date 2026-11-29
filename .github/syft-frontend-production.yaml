@@ -1,0 +1,4 @@
+javascript:
+  include-dev-dependencies: false
+source:
+  name: rustshare-frontend-production-lockfile
