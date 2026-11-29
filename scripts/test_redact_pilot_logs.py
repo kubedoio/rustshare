@@ -20,6 +20,7 @@ from redact_pilot_logs import (
     main,
     redact_bytes,
     secret_values,
+    sensitive_match_kinds,
     tree_contains_secret,
 )
 
@@ -122,14 +123,18 @@ class PilotLogRedactionTests(unittest.TestCase):
         self.assertEqual(redacted, b"\xff[REDACTED]\xfe")
 
     def test_redacts_bearer_cookie_and_jwt_patterns(self) -> None:
-        redacted, found = redact_bytes(
+        diagnostic = (
             b"Authorization: Bearer opaque-token\n"
             b"Set-Cookie: session=opaque; HttpOnly\n"
-            b"token=eyJabcdefghijk.abcdefghijk.abcdefghijk",
-            (),
+            b"token=eyJabcdefghijk.abcdefghijk.abcdefghijk"
         )
+        redacted, found = redact_bytes(diagnostic, ())
 
         self.assertTrue(found)
+        self.assertEqual(
+            sensitive_match_kinds(diagnostic, {}),
+            ("authorization_header", "cookie_header", "jwt"),
+        )
         self.assertEqual(
             redacted,
             b"Authorization: Bearer [REDACTED]\n"
@@ -157,6 +162,7 @@ class PilotLogRedactionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 10)
         self.assertEqual(result.stdout, b"failure contains [REDACTED]")
         self.assertNotIn(secret, result.stderr)
+        self.assertIn(b"match types: JWT_SECRET", result.stderr)
 
     def test_cli_check_tree_fails_closed_on_unredacted_artifact(self) -> None:
         values = {name: f"secret-{name}" for name in SECRET_ENV_VARS}
