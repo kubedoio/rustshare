@@ -33,6 +33,7 @@ SENSITIVE_PATTERNS = (
     re.compile(rb"(?im)((?:set-cookie|cookie)\s*[:=]\s*)(?!\s*\[REDACTED\])[^\r\n]+"),
     re.compile(rb"(?i)\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
 )
+SENSITIVE_PATTERN_NAMES = ("authorization_header", "cookie_header", "jwt")
 
 
 def secret_values(environ: Mapping[str, str]) -> tuple[bytes, ...]:
@@ -51,6 +52,22 @@ def secret_values(environ: Mapping[str, str]) -> tuple[bytes, ...]:
 
 def missing_secret_names(environ: Mapping[str, str]) -> tuple[str, ...]:
     return tuple(name for name in SECRET_ENV_VARS if not environ.get(name))
+
+
+def sensitive_match_kinds(data: bytes, environ: Mapping[str, str]) -> tuple[str, ...]:
+    """Identify matching credential kinds without returning their values."""
+    matches = [
+        name
+        for name in SECRET_ENV_VARS + OPTIONAL_SECRET_ENV_VARS
+        if (value := environ.get(name))
+        and value.encode("utf-8", errors="surrogateescape") in data
+    ]
+    matches.extend(
+        name
+        for name, pattern in zip(SENSITIVE_PATTERN_NAMES, SENSITIVE_PATTERNS)
+        if pattern.search(data)
+    )
+    return tuple(matches)
 
 
 def redact_bytes(data: bytes, secrets: Sequence[bytes]) -> tuple[bytes, bool]:
@@ -109,8 +126,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.check_tree is not None:
             found = tree_contains_secret(args.check_tree, secrets)
+            match_kinds = ("evidence_tree_credential",) if found else ()
         else:
-            data, found = redact_bytes(sys.stdin.buffer.read(), secrets)
+            data = sys.stdin.buffer.read()
+            match_kinds = sensitive_match_kinds(data, environ)
+            data, found = redact_bytes(data, secrets)
             sys.stdout.buffer.write(data)
     except Exception:
         # Exception details may contain input data, including the secret itself.
@@ -118,7 +138,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     if found:
-        print("A configured secret was found and redacted from diagnostics.", file=sys.stderr)
+        kinds = ", ".join(match_kinds) or "credential_pattern"
+        print(
+            "Sensitive log content was redacted (match types: " + kinds + ").",
+            file=sys.stderr,
+        )
         return SECRET_FOUND
     return 0
 
