@@ -386,6 +386,20 @@ class PilotImageEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(EvidenceError, "missing required fields"):
             self.verify_artifact()
 
+    def test_scan_secret_count_is_preserved_between_steps(self) -> None:
+        workflow = (Path(__file__).parents[1] / ".github/workflows/pilot-release.yml").read_text(
+            encoding="utf-8"
+        )
+        all_severity_scan = workflow.split(
+            "- name: Scan exact candidate archive at all severities", 1
+        )[1].split("- name: Enforce exact-image vulnerability policy", 1)[0]
+        policy_scan = workflow.split("- name: Enforce exact-image vulnerability policy", 1)[1]
+        self.assertIn(
+            'echo "TRIVY_SECRET_COUNT=${trivy_secret_count}" >> "$GITHUB_ENV"',
+            all_severity_scan,
+        )
+        self.assertIn("TRIVY_SECRET_FINDING_COUNT=${TRIVY_SECRET_COUNT}", policy_scan)
+
     def test_promotion_downloads_prior_run_and_never_rebuilds(self) -> None:
         workflow = (Path(__file__).parents[1] / ".github/workflows/pilot-release.yml").read_text(
             encoding="utf-8"

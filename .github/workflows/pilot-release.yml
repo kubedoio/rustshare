@@ -268,6 +268,7 @@ jobs:
             echo "Exact-image Trivy secret scan found ${trivy_secret_count} potential embedded secret(s); refusing acceptance" >&2
             exit 1
           }
+          echo "TRIVY_SECRET_COUNT=${trivy_secret_count}" >> "$GITHUB_ENV"
 
       - name: Enforce exact-image vulnerability policy
         id: scan-policy
@@ -343,7 +344,7 @@ jobs:
           SCAN_ALL_SEVERITIES=UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           POLICY_SEVERITIES=CRITICAL,HIGH
           POLICY_STATUS=passed
-          TRIVY_SECRET_FINDING_COUNT=${trivy_secret_count}
+          TRIVY_SECRET_FINDING_COUNT=${TRIVY_SECRET_COUNT}
           SBOM_SOURCE_ARCHIVE=rustshare-backend-pilot.tar
           SBOM_SOURCE_ARCHIVE_SHA256=${archive_sha}
           FRONTEND_LOCK_SHA256=$(sha256sum frontend/package-lock.json | cut -d' ' -f1)
