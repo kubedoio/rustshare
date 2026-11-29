@@ -107,6 +107,7 @@ class PilotImageEvidenceTests(unittest.TestCase):
             "DOCKER_ENGINE_IMAGE_ID": IMAGE_ID,
             "DOCKER_IMAGE_ID_KIND": "index",
             "BUILDKIT_CONFIG_DIGEST": IMAGE_ID,
+            "BUILDKIT_CONFIG_DIGEST_SOURCE": "buildkit-metadata",
             "BUILDKIT_IMAGE_DIGEST": ROOT_ID,
         }
         (self.directory / "archive-image-identity.json").write_text(json.dumps(archive_identity), encoding="utf-8")
@@ -193,6 +194,8 @@ class PilotImageEvidenceTests(unittest.TestCase):
             "CARGO_DENY_SHA256": "cargo-deny-policy.txt",
             "CARGO_DENY_VERSION_SHA256": "cargo-deny-version.txt",
             "BUILD_TOOLCHAIN_SHA256": "build-toolchain.env",
+            "BUILDKIT_METADATA_SHA256": "buildkit-metadata.json",
+            "ARCHIVE_IMAGE_IDENTITY_SHA256": "archive-image-identity.json",
             "FRONTEND_BUNDLE_SHA256": "frontend-production-bundle.tar",
         }.items():
             if (self.directory / name).is_file():
@@ -347,6 +350,28 @@ class PilotImageEvidenceTests(unittest.TestCase):
         self.manifest["IMAGE_ID"] = "sha256:" + "d" * 64
         write_env(self.directory / "tested-image.env", self.manifest)
         with self.assertRaisesRegex(EvidenceError, "Docker engine image identity mismatch"):
+            self.verify_artifact()
+
+    def test_accepts_buildkit_image_digest_bound_through_archive_graph(self) -> None:
+        identity_path = self.directory / "archive-image-identity.json"
+        identity = json.loads(identity_path.read_text(encoding="utf-8"))
+        identity["BUILDKIT_CONFIG_DIGEST"] = ""
+        identity["BUILDKIT_CONFIG_DIGEST_SOURCE"] = "archive-graph"
+        identity_path.write_text(json.dumps(identity), encoding="utf-8")
+        metadata_path = self.directory / "buildkit-metadata.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        del metadata["containerimage.config.digest"]
+        metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+        self.refresh_manifest()
+        self.assertEqual(self.verify_artifact()["ARCHIVE_CONFIG_DIGEST"], IMAGE_ID)
+
+    def test_rejects_invalid_present_buildkit_config_digest(self) -> None:
+        metadata_path = self.directory / "buildkit-metadata.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        metadata["containerimage.config.digest"] = "invalid"
+        metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+        self.refresh_manifest()
+        with self.assertRaisesRegex(EvidenceError, "BuildKit metadata config identity mismatch"):
             self.verify_artifact()
 
     def test_rejects_archive_digest_mismatch(self) -> None:

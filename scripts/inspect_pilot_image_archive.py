@@ -378,9 +378,35 @@ def verify_archive(
         inspect = docker_inspect[0]
         require(isinstance(inspect, dict) and inspect.get("Id") == docker_engine_image_id, "Docker inspect image ID mismatch")
         require(isinstance(buildkit, dict), "BuildKit metadata is invalid")
-        buildkit_config = digest_value(buildkit.get("containerimage.config.digest"), "BuildKit config")
+        has_buildkit_config = "containerimage.config.digest" in buildkit
+        raw_buildkit_config = buildkit.get("containerimage.config.digest")
+        # Buildx metadata normally includes the config digest. Some `--load`
+        # exporters omit it; in that case the required image digest below must
+        # bind to the archive graph, whose manifest binds the unique config blob.
+        if has_buildkit_config:
+            try:
+                buildkit_config = digest_value(raw_buildkit_config, "BuildKit config")
+            except ArchiveError as error:
+                safe_value = (
+                    repr(raw_buildkit_config)
+                    if isinstance(raw_buildkit_config, str)
+                    and re.fullmatch(r"sha256:[0-9a-f]{0,64}", raw_buildkit_config)
+                    else "<noncanonical value>"
+                )
+                safe_keys = sorted(
+                    key for key in buildkit
+                    if isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,80}", key)
+                )
+                raise ArchiveError(
+                    f"invalid BuildKit config digest {safe_value}; metadata keys: {safe_keys}"
+                ) from error
+        else:
+            buildkit_config = ""
         buildkit_digest = digest_value(buildkit.get("containerimage.digest"), "BuildKit image")
-        require(buildkit_config == result["ARCHIVE_CONFIG_DIGEST"], "BuildKit config digest differs from archive config")
+        require(
+            not buildkit_config or buildkit_config == result["ARCHIVE_CONFIG_DIGEST"],
+            "BuildKit config digest differs from archive config",
+        )
         require(buildkit_digest in result["ARCHIVE_TARGET_DIGESTS"], "BuildKit image digest is not present in archive graph")
         require(docker_engine_image_id in result["ARCHIVE_TARGET_DIGESTS"], "Docker engine image ID is not bound to archive graph")
         require(inspect.get("Os") == config.get("os"), "Docker inspect OS differs from archive config")
@@ -397,6 +423,7 @@ def verify_archive(
             else "config"
         )
         result["BUILDKIT_CONFIG_DIGEST"] = buildkit_config
+        result["BUILDKIT_CONFIG_DIGEST_SOURCE"] = "buildkit-metadata" if buildkit_config else "archive-graph"
         result["BUILDKIT_IMAGE_DIGEST"] = buildkit_digest
         return result
     finally:
