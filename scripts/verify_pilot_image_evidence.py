@@ -272,10 +272,27 @@ def verify(
     require(security.get("FRONTEND_LOCK_SHA256") == metadata["FRONTEND_LOCK_SHA256"], "frontend lockfile identity mismatch")
     require(security.get("RUST_LOCK_SHA256") == metadata["RUST_LOCK_SHA256"], "Rust lockfile identity mismatch")
     require(security.get("FRONTEND_BUNDLE_SHA256") == metadata["FRONTEND_BUNDLE_SHA256"], "frontend bundle identity mismatch")
+    require(
+        security.get("FRONTEND_SBOM_SOURCE") == "frontend/package-lock.json",
+        "frontend SBOM source mismatch",
+    )
+    require(security.get("FRONTEND_SBOM_TOOL") == "syft", "frontend SBOM tool mismatch")
+    require(security.get("FRONTEND_SBOM_TOOL_VERSION") == "1.40.0", "frontend SBOM tool version mismatch")
     require(security.get("FRONTEND_AUDIT_STATUS") == "passed", "frontend production audit policy did not pass")
     require(security.get("CARGO_DENY_STATUS") == "passed", "Cargo Deny advisories check did not pass")
     require(security.get("FRONTEND_SBOM_SHA256") == metadata["FRONTEND_SBOM_SHA256"], "frontend SBOM identity mismatch")
     require(security.get("FRONTEND_AUDIT_SHA256") == metadata["FRONTEND_AUDIT_SHA256"], "frontend audit identity mismatch")
+    frontend_sbom = json.loads((artifact_dir / "frontend-production.spdx.json").read_text(encoding="utf-8"))
+    frontend_packages = frontend_sbom.get("packages", [])
+    require(frontend_sbom.get("spdxVersion") == "SPDX-2.3", "frontend SBOM is not SPDX-2.3")
+    require(
+        any(package.get("name") == "react" for package in frontend_packages),
+        "frontend SBOM lacks production packages",
+    )
+    require(
+        not any(package.get("name") == "vitest" for package in frontend_packages),
+        "frontend SBOM includes development dependencies",
+    )
     require(security.get("CARGO_DENY_SHA256") == metadata["CARGO_DENY_SHA256"], "Cargo Deny report identity mismatch")
     require(security.get("BUILD_TOOLCHAIN_SHA256") == metadata["BUILD_TOOLCHAIN_SHA256"], "build toolchain evidence identity mismatch")
     for severity in ("low", "moderate", "high", "critical"):
