@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from redact_pilot_logs import (
+    PILOT_LOG_SERVICES,
     SECRET_ENV_VARS,
     main,
     redact_bytes,
@@ -141,6 +142,77 @@ class PilotLogRedactionTests(unittest.TestCase):
             b"Set-Cookie: [REDACTED]\n"
             b"token=[REDACTED]",
         )
+
+    def test_safe_service_summary_contains_only_allowlisted_categories_and_counts(self) -> None:
+        values = {name: f"configured-{name}" for name in SECRET_ENV_VARS}
+        secret = values["JWT_SECRET"]
+        diagnostic = (
+            f"secret={secret}\nAuthorization: Bearer bearer-value\n"
+            "Cookie: session=cookie-value\n"
+            "jwt=eyJabcdefghijk.abcdefghijk.abcdefghijk\n"
+        ).encode()
+        stdout = io.BytesIO()
+        stderr = io.StringIO()
+        stdin = SimpleNamespace(buffer=io.BytesIO(diagnostic))
+
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / "summary.md"
+            with (
+                mock.patch.dict(os.environ, values, clear=False),
+                mock.patch("redact_pilot_logs.sys.stdin", stdin),
+                mock.patch("redact_pilot_logs.sys.stdout", SimpleNamespace(buffer=stdout)),
+                mock.patch("redact_pilot_logs.sys.stderr", stderr),
+            ):
+                result = main(
+                    [
+                        "--require-all",
+                        "--match-summary",
+                        str(summary),
+                        "--service",
+                        "backend",
+                        "--phase",
+                        "compose-evidence-collection",
+                    ]
+                )
+
+            safe_summary = summary.read_text(encoding="utf-8")
+
+        self.assertEqual(result, 10)
+        self.assertNotIn(secret.encode(), stdout.getvalue())
+        self.assertNotIn(b"bearer-value", stdout.getvalue())
+        self.assertNotIn(b"cookie-value", stdout.getvalue())
+        for sensitive_value in (secret, "bearer-value", "cookie-value", "eyJabcdefghijk"):
+            self.assertNotIn(sensitive_value, safe_summary)
+            self.assertNotIn(sensitive_value, stderr.getvalue())
+        for category in (
+            "JWT_SECRET",
+            "authorization_header",
+            "cookie_header",
+            "jwt",
+            "backend",
+            "compose-evidence-collection",
+        ):
+            self.assertIn(category, safe_summary)
+        self.assertIn("JWT_SECRET` (1)", safe_summary)
+        self.assertNotIn("postgres://", safe_summary)
+
+    def test_safe_service_summary_rejects_unallowlisted_attribution(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            stderr = io.StringIO()
+            with mock.patch("redact_pilot_logs.sys.stderr", stderr):
+                result = main(
+                    [
+                        "--match-summary",
+                        str(Path(directory) / "summary.md"),
+                        "--service",
+                        "untrusted-service",
+                        "--phase",
+                        "compose-evidence-collection",
+                    ]
+                )
+
+        self.assertEqual(result, 2)
+        self.assertIn("allowlisted service and phase", stderr.getvalue())
 
     def test_ignores_empty_values_and_detects_no_false_match(self) -> None:
         secrets = secret_values({name: "" for name in SECRET_ENV_VARS})
@@ -1015,6 +1087,24 @@ RESTORE_DRILL_WORKFLOW_RUN_ATTEMPT={run_attempt}
         self.assertIn('"${collection_status}" -eq 0', upload_gate)
         self.assertIn('"${secret_log_leak}" -eq 0', upload_gate)
         self.assertLess(gate_end, collect_step.index("safe_to_upload=true", gate_end))
+        self.assertIn("steps.collect-evidence.outputs.safe_to_upload == 'true'", upload_step)
+
+    def test_service_attribution_is_safe_and_does_not_change_evidence_gate(self) -> None:
+        collect_step = workflow_step("Collect pilot evidence and diagnostics")
+        upload_step = workflow_step("Upload pilot evidence")
+        gate_start = collect_step.index('if [[ "${artifact_scan_status}"')
+        gate_end = collect_step.index("then", gate_start)
+        upload_gate = collect_step[gate_start:gate_end]
+
+        self.assertIn('elif [[ "${redact_status}" -eq 10 ]]; then', collect_step)
+        self.assertIn('--match-summary "$GITHUB_STEP_SUMMARY"', collect_step)
+        self.assertIn('--service "${service}" --phase compose-evidence-collection', collect_step)
+        self.assertIn(
+            "for service in " + " ".join(PILOT_LOG_SERVICES) + "; do", collect_step
+        )
+        self.assertIn('2>/dev/null', collect_step)
+        self.assertIn('>/dev/null', collect_step)
+        self.assertIn('"${secret_log_leak}" -eq 0', upload_gate)
         self.assertIn("steps.collect-evidence.outputs.safe_to_upload == 'true'", upload_step)
 
     def test_summary_failure_is_recorded_before_evidence_upload(self) -> None:
