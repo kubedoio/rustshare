@@ -1551,14 +1551,17 @@ jobs:
           python3 scripts/redact_pilot_logs.py --require-all \
             < "${raw_log}" > "${safe_log}.tmp"
           redact_status=$?
+          combined_log_scan_result=no_match
           if [[ "${redact_status}" -eq 0 ]]; then
             mv -- "${safe_log}.tmp" "${safe_log}" || collection_status=1
           elif [[ "${redact_status}" -eq 10 ]]; then
+            combined_log_scan_result=sensitive_match
             secret_log_leak=1
             mv -- "${safe_log}.tmp" "${safe_log}" || collection_status=1
             printf '\n### Safe Compose log match attribution\n\n| Phase | Service | Match categories and counts |\n| --- | --- | --- |\n' \
               >> "$GITHUB_STEP_SUMMARY"
           else
+            combined_log_scan_result=failed
             collection_status=1
             rm -f -- "${safe_log}.tmp" "${safe_log}"
           fi
@@ -1586,6 +1589,7 @@ jobs:
             --source-sha "${GITHUB_SHA}" --run-id "${GITHUB_RUN_ID}" \
             --attempt "${GITHUB_RUN_ATTEMPT}" \
             --status "${diagnostic_collection_status}" \
+            --combined-scan-result "${combined_log_scan_result}" \
             --rows "${diagnostic_jsonl}" \
             --output /tmp/rustshare-pilot-safe-log-attribution/report.json; then
             printf 'diagnostic_ready=true\n' >> "$GITHUB_OUTPUT"

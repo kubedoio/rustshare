@@ -19,7 +19,10 @@ CATEGORIES = {
     "cookie_header", "jwt", "no_match",
 }
 ROW_FIELDS = {"service", "phase", "category", "count", "redaction_result"}
-REPORT_FIELDS = {"source_sha", "run_id", "attempt", "matches", "diagnostic_collection_status"}
+REPORT_FIELDS = {
+    "source_sha", "run_id", "attempt", "combined_log_scan_result", "matches",
+    "diagnostic_collection_status",
+}
 
 
 def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -31,13 +34,18 @@ def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def build_report(source_sha: str, run_id: str, attempt: str, status: str, jsonl: str) -> dict[str, Any]:
+def build_report(
+    source_sha: str, run_id: str, attempt: str, status: str,
+    combined_result: str, jsonl: str,
+) -> dict[str, Any]:
     if not re.fullmatch(r"[0-9a-f]{40}", source_sha):
         raise ValueError("invalid source SHA")
     if not re.fullmatch(r"[1-9][0-9]*", run_id) or not re.fullmatch(r"[1-9][0-9]*", attempt):
         raise ValueError("invalid run identity")
-    if status not in {"complete", "failed"}:
+    if status not in {"complete", "failed", "unresolved"}:
         raise ValueError("invalid diagnostic status")
+    if combined_result not in {"no_match", "sensitive_match", "failed"}:
+        raise ValueError("invalid combined scan result")
     rows = []
     for line in jsonl.splitlines():
         row = json.loads(line, object_pairs_hook=reject_duplicate_keys)
@@ -54,10 +62,17 @@ def build_report(source_sha: str, run_id: str, attempt: str, status: str, jsonl:
         rows.append(row)
     if not rows and status == "complete":
         raise ValueError("missing attribution rows")
+    if (
+        status == "complete"
+        and combined_result == "sensitive_match"
+        and not any(row["category"] != "no_match" for row in rows)
+    ):
+        status = "unresolved"
     report = {
         "source_sha": source_sha,
         "run_id": int(run_id),
         "attempt": int(attempt),
+        "combined_log_scan_result": combined_result,
         "matches": [dict(row, diagnostic_collection_status=status) for row in rows],
         "diagnostic_collection_status": status,
     }
@@ -72,7 +87,9 @@ def validate_report(report: Any) -> None:
         raise ValueError("invalid source SHA")
     if type(report["run_id"]) is not int or report["run_id"] < 1 or type(report["attempt"]) is not int or report["attempt"] < 1:
         raise ValueError("invalid run identity")
-    if report["diagnostic_collection_status"] not in {"complete", "failed"}:
+    if report["combined_log_scan_result"] not in {"no_match", "sensitive_match", "failed"}:
+        raise ValueError("invalid combined scan result")
+    if report["diagnostic_collection_status"] not in {"complete", "failed", "unresolved"}:
         raise ValueError("invalid diagnostic status")
     if not isinstance(report["matches"], list) or (
         not report["matches"] and report["diagnostic_collection_status"] == "complete"
@@ -91,6 +108,12 @@ def validate_report(report: Any) -> None:
             raise ValueError("inconsistent match result")
         if row["diagnostic_collection_status"] != report["diagnostic_collection_status"]:
             raise ValueError("inconsistent diagnostic status")
+    if (
+        report["diagnostic_collection_status"] == "complete"
+        and report["combined_log_scan_result"] == "sensitive_match"
+        and not any(row["category"] != "no_match" for row in report["matches"])
+    ):
+        raise ValueError("combined match attribution is unresolved")
 
 
 def main() -> int:
@@ -99,11 +122,15 @@ def main() -> int:
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--attempt", required=True)
     parser.add_argument("--status", choices=("complete", "failed"), required=True)
+    parser.add_argument("--combined-scan-result", choices=("no_match", "sensitive_match", "failed"), required=True)
     parser.add_argument("--rows", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
-        report = build_report(args.source_sha, args.run_id, args.attempt, args.status, args.rows.read_text(encoding="utf-8"))
+        report = build_report(
+            args.source_sha, args.run_id, args.attempt, args.status,
+            args.combined_scan_result, args.rows.read_text(encoding="utf-8"),
+        )
         args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     except Exception:
         print("Safe pilot log diagnostic validation failed.")
