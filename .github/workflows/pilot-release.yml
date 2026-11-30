@@ -38,6 +38,8 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           python3 scripts/test_redact_pilot_logs.py
+          python3 scripts/test_build_pilot_log_diagnostic.py
+          python3 scripts/test_pilot_log_scan_gate.py
           python3 scripts/test_pilot_ui_results.py
           python3 scripts/test_pilot_image_evidence.py
           python3 scripts/test_pilot_image_archive.py
@@ -1533,17 +1535,23 @@ jobs:
           collection_status=0
           secret_log_leak=0
           safe_to_upload=false
+          diagnostic_jsonl=/tmp/rustshare-pilot-safe-log-attribution-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.jsonl
+          diagnostic_markdown=/tmp/rustshare-pilot-safe-log-attribution-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.md
+          : > "${diagnostic_jsonl}"
+          : > "${diagnostic_markdown}"
           evidence_dir=/tmp/rustshare-pilot-evidence
           raw_log="/tmp/rustshare-pilot-compose-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.raw.log"
           safe_log="${evidence_dir}/compose-logs.txt"
-          trap 'rm -f -- "${raw_log}" "${safe_log}.tmp"' EXIT
+          trap 'rm -f -- "${raw_log}" "${safe_log}.tmp" "${diagnostic_jsonl}" "${diagnostic_markdown}"' EXIT
           mkdir -p "${evidence_dir}" || collection_status=1
           git rev-parse HEAD > "${evidence_dir}/source-sha.txt" || collection_status=1
           git status --short > "${evidence_dir}/source-status.txt" || collection_status=1
           docker compose -f docker-compose.yml -f docker-compose.pilot.yml ps \
             > "${evidence_dir}/compose-ps.txt" 2>&1 || collection_status=1
           docker compose -f docker-compose.yml -f docker-compose.pilot.yml logs \
-            --no-color --tail=400 > "${raw_log}" 2>&1 || collection_status=1
+            --no-color --tail=400 > "${raw_log}" 2>&1
+          combined_producer_status=$?
+          [[ "${combined_producer_status}" -eq 0 ]] || collection_status=1
           python3 scripts/redact_pilot_logs.py --require-all \
             < "${raw_log}" > "${safe_log}.tmp"
           redact_status=$?
@@ -1552,26 +1560,62 @@ jobs:
           elif [[ "${redact_status}" -eq 10 ]]; then
             secret_log_leak=1
             mv -- "${safe_log}.tmp" "${safe_log}" || collection_status=1
-            printf '\n### Safe Compose log match attribution\n\n| Phase | Service | Match categories and counts |\n| --- | --- | --- |\n' \
-              >> "$GITHUB_STEP_SUMMARY"
-            for service in postgres rustfs backend nginx chat-observer chat-bootstrap; do
-              set -o pipefail
-              docker compose -f docker-compose.yml -f docker-compose.pilot.yml logs \
-                --no-color --tail=400 "${service}" 2>/dev/null \
-                | python3 scripts/redact_pilot_logs.py --require-all \
-                    --match-summary "$GITHUB_STEP_SUMMARY" \
-                    --service "${service}" --phase compose-evidence-collection >/dev/null
-              service_redact_status=$?
-              set +o pipefail
-              if [[ "${service_redact_status}" -ne 0 \
-                    && "${service_redact_status}" -ne 10 ]]; then
-                printf 'Safe per-service redaction diagnostic failed for an allowlisted service.\n' \
-                  >> "$GITHUB_STEP_SUMMARY"
-              fi
-            done
           else
             collection_status=1
             rm -f -- "${safe_log}.tmp" "${safe_log}"
+          fi
+          per_service_gate_args=()
+          for service in postgres rustfs backend nginx chat-observer chat-bootstrap; do
+            set -o pipefail
+            attribution_args=(--require-all --jsonl-summary "${diagnostic_jsonl}" \
+              --service "${service}" --phase compose-evidence-collection)
+            attribution_args+=(--match-summary "${diagnostic_markdown}")
+            docker compose -f docker-compose.yml -f docker-compose.pilot.yml logs \
+              --no-color --tail=400 "${service}" 2>/dev/null \
+              | python3 scripts/redact_pilot_logs.py "${attribution_args[@]}" >/dev/null
+            service_pipeline_status=("${PIPESTATUS[@]}")
+            set +o pipefail
+            service_producer_status="${service_pipeline_status[0]}"
+            service_redactor_status="${service_pipeline_status[1]}"
+            per_service_gate_args+=(--service-result "${service}" \
+              "${service_producer_status}" "${service_redactor_status}")
+            [[ "${service_producer_status}" -eq 0 ]] || collection_status=1
+            if [[ "${service_redactor_status}" -eq 10 ]]; then
+              secret_log_leak=1
+            elif [[ "${service_redactor_status}" -ne 0 ]]; then
+              collection_status=1
+            fi
+          done
+          gate_result="$(python3 scripts/pilot_log_scan_gate.py \
+            --combined-status "${combined_producer_status}" "${redact_status}" \
+            "${per_service_gate_args[@]}")"
+          gate_status=$?
+          if [[ "${gate_status}" -eq 0 ]]; then
+            combined_log_scan_result="$(jq -r '.combined_log_scan_result' <<<"${gate_result}")"
+            diagnostic_collection_status="$(jq -r '.diagnostic_collection_status' <<<"${gate_result}")"
+            gate_sensitive_match="$(jq -r '.sensitive_match' <<<"${gate_result}")"
+            qualification_safe="$(jq -r '.qualification_safe' <<<"${gate_result}")"
+            [[ "${gate_sensitive_match}" == "true" ]] && secret_log_leak=1
+            [[ "${qualification_safe}" == "true" ]] || collection_status=1
+          else
+            combined_log_scan_result=failed
+            diagnostic_collection_status=failed
+            collection_status=1
+          fi
+          if [[ -s "${diagnostic_markdown}" ]]; then
+            printf '\n### Safe Compose log match attribution\n\n| Phase | Service | Match categories and counts |\n| --- | --- | --- |\n' \
+              >> "$GITHUB_STEP_SUMMARY"
+            cat "${diagnostic_markdown}" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          mkdir -p /tmp/rustshare-pilot-safe-log-attribution
+          if python3 scripts/build_pilot_log_diagnostic.py \
+            --source-sha "${GITHUB_SHA}" --run-id "${GITHUB_RUN_ID}" \
+            --attempt "${GITHUB_RUN_ATTEMPT}" \
+            --status "${diagnostic_collection_status}" \
+            --combined-scan-result "${combined_log_scan_result}" \
+            --rows "${diagnostic_jsonl}" \
+            --output /tmp/rustshare-pilot-safe-log-attribution/report.json; then
+            printf 'diagnostic_ready=true\n' >> "$GITHUB_OUTPUT"
           fi
           curl --silent --show-error http://127.0.0.1/health \
             > "${evidence_dir}/health-live.json" 2>&1 || collection_status=1
@@ -2111,6 +2155,15 @@ jobs:
           path: /tmp/rustshare-pilot-evidence
           if-no-files-found: error
           retention-days: 90
+
+      - name: Upload failure-only safe log attribution
+        if: always() && steps.collect-evidence.outcome == 'failure' && steps.collect-evidence.outputs.diagnostic_ready == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: rustshare-pilot-safe-log-attribution-${{ github.sha }}-${{ github.run_attempt }}
+          path: /tmp/rustshare-pilot-safe-log-attribution/report.json
+          if-no-files-found: error
+          retention-days: 30
 
   attest-pilot-image:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.pilot-compose-smoke.result == 'success'

@@ -214,6 +214,29 @@ class PilotLogRedactionTests(unittest.TestCase):
         self.assertEqual(result, 2)
         self.assertIn("allowlisted service and phase", stderr.getvalue())
 
+    def test_jsonl_attribution_contains_only_static_categories_and_counts(self) -> None:
+        values = {name: f"configured-{name}" for name in SECRET_ENV_VARS}
+        secret = values["JWT_SECRET"]
+        stdout = io.BytesIO()
+        stdin = SimpleNamespace(buffer=io.BytesIO(f"secret={secret}".encode()))
+        with tempfile.TemporaryDirectory() as directory:
+            rows = Path(directory) / "rows.jsonl"
+            with (
+                mock.patch.dict(os.environ, values, clear=False),
+                mock.patch("redact_pilot_logs.sys.stdin", stdin),
+                mock.patch("redact_pilot_logs.sys.stdout", SimpleNamespace(buffer=stdout)),
+            ):
+                result = main([
+                    "--jsonl-summary", str(rows), "--service", "backend",
+                    "--phase", "compose-evidence-collection",
+                ])
+            safe_rows = rows.read_text(encoding="utf-8")
+
+        self.assertEqual(result, 10)
+        self.assertNotIn(secret, safe_rows)
+        self.assertIn('"category": "JWT_SECRET"', safe_rows)
+        self.assertIn('"count": 1', safe_rows)
+
     def test_ignores_empty_values_and_detects_no_false_match(self) -> None:
         secrets = secret_values({name: "" for name in SECRET_ENV_VARS})
 
@@ -1092,12 +1115,17 @@ RESTORE_DRILL_WORKFLOW_RUN_ATTEMPT={run_attempt}
     def test_service_attribution_is_safe_and_does_not_change_evidence_gate(self) -> None:
         collect_step = workflow_step("Collect pilot evidence and diagnostics")
         upload_step = workflow_step("Upload pilot evidence")
+        diagnostic_upload = workflow_step("Upload failure-only safe log attribution")
         gate_start = collect_step.index('if [[ "${artifact_scan_status}"')
         gate_end = collect_step.index("then", gate_start)
         upload_gate = collect_step[gate_start:gate_end]
 
         self.assertIn('elif [[ "${redact_status}" -eq 10 ]]; then', collect_step)
-        self.assertIn('--match-summary "$GITHUB_STEP_SUMMARY"', collect_step)
+        self.assertIn('--match-summary "${diagnostic_markdown}"', collect_step)
+        self.assertIn('--combined-scan-result "${combined_log_scan_result}"', collect_step)
+        self.assertIn("scripts/pilot_log_scan_gate.py", collect_step)
+        self.assertIn('service_pipeline_status=("${PIPESTATUS[@]}")', collect_step)
+        self.assertIn('if [[ "${service_redactor_status}" -eq 10 ]]; then', collect_step)
         self.assertIn('--service "${service}" --phase compose-evidence-collection', collect_step)
         self.assertIn(
             "for service in " + " ".join(PILOT_LOG_SERVICES) + "; do", collect_step
@@ -1106,6 +1134,11 @@ RESTORE_DRILL_WORKFLOW_RUN_ATTEMPT={run_attempt}
         self.assertIn('>/dev/null', collect_step)
         self.assertIn('"${secret_log_leak}" -eq 0', upload_gate)
         self.assertIn("steps.collect-evidence.outputs.safe_to_upload == 'true'", upload_step)
+        self.assertIn('steps.collect-evidence.outcome == \'failure\'', diagnostic_upload)
+        self.assertIn("steps.collect-evidence.outputs.diagnostic_ready == 'true'", diagnostic_upload)
+        self.assertIn("rustshare-pilot-safe-log-attribution-${{ github.sha }}-${{ github.run_attempt }}", diagnostic_upload)
+        self.assertNotIn("safe_to_upload", diagnostic_upload)
+        self.assertNotIn("steps.collect-evidence.outcome == 'success'", diagnostic_upload)
 
     def test_summary_failure_is_recorded_before_evidence_upload(self) -> None:
         summary = workflow_step("Write pilot workflow summary")
