@@ -9,7 +9,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-SERVICES = {"postgres", "rustfs", "backend", "nginx", "chat-observer", "chat-bootstrap"}
+from pilot_log_scan_gate import SERVICES
+
+SERVICES = set(SERVICES)
 PHASES = {"compose-evidence-collection"}
 CATEGORIES = {
     "JWT_SECRET", "RUSTSHARE_SECRET_ENCRYPTION_KEY", "RUSTSHARE_CHAT_WEBHOOK_SECRET",
@@ -23,6 +25,7 @@ REPORT_FIELDS = {
     "source_sha", "run_id", "attempt", "combined_log_scan_result", "matches",
     "diagnostic_collection_status",
 }
+SENSITIVE_CATEGORIES = CATEGORIES - {"no_match"}
 
 
 def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -34,6 +37,50 @@ def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def validate_rows(rows: list[dict[str, Any]], *, require_complete: bool) -> None:
+    groups: dict[tuple[str, str], list[str]] = {}
+    seen: set[tuple[str, str, str]] = set()
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != ROW_FIELDS:
+            raise ValueError("invalid attribution row")
+        if (
+            not isinstance(row["service"], str)
+            or row["service"] not in SERVICES
+            or not isinstance(row["phase"], str)
+            or row["phase"] not in PHASES
+        ):
+            raise ValueError("unknown attribution service or phase")
+        category = row["category"]
+        if not isinstance(category, str) or category not in CATEGORIES:
+            raise ValueError("unknown attribution category")
+        if type(row["count"]) is not int or row["count"] < 0:
+            raise ValueError("invalid match count")
+        if not isinstance(row["redaction_result"], str):
+            raise ValueError("invalid redaction result")
+        if category == "no_match":
+            if row["count"] != 0 or row["redaction_result"] != "no_match":
+                raise ValueError("inconsistent no-match result")
+        elif category in SENSITIVE_CATEGORIES:
+            if row["count"] <= 0 or row["redaction_result"] != "redacted":
+                raise ValueError("inconsistent sensitive-match result")
+        else:
+            raise ValueError("unknown attribution category")
+        key = (row["service"], row["phase"], category)
+        if key in seen:
+            raise ValueError("duplicate attribution category")
+        seen.add(key)
+        groups.setdefault(key[:2], []).append(category)
+
+    for categories in groups.values():
+        if "no_match" in categories and len(categories) != 1:
+            raise ValueError("contradictory attribution rows")
+
+    if require_complete:
+        expected = {(service, phase) for service in SERVICES for phase in PHASES}
+        if set(groups) != expected:
+            raise ValueError("incomplete service coverage")
+
+
 def build_report(
     source_sha: str, run_id: str, attempt: str, status: str,
     combined_result: str, jsonl: str,
@@ -42,31 +89,21 @@ def build_report(
         raise ValueError("invalid source SHA")
     if not re.fullmatch(r"[1-9][0-9]*", run_id) or not re.fullmatch(r"[1-9][0-9]*", attempt):
         raise ValueError("invalid run identity")
-    if status not in {"complete", "failed", "unresolved"}:
+    if not isinstance(status, str) or status not in {"complete", "incomplete", "failed", "unresolved"}:
         raise ValueError("invalid diagnostic status")
-    if combined_result not in {"no_match", "sensitive_match", "failed"}:
+    if not isinstance(combined_result, str) or combined_result not in {"no_match", "sensitive_match", "failed"}:
         raise ValueError("invalid combined scan result")
-    rows = []
+    rows: list[dict[str, Any]] = []
     for line in jsonl.splitlines():
         row = json.loads(line, object_pairs_hook=reject_duplicate_keys)
-        if not isinstance(row, dict) or set(row) != ROW_FIELDS:
-            raise ValueError("invalid attribution row")
-        if row["service"] not in SERVICES or row["phase"] not in PHASES or row["category"] not in CATEGORIES:
-            raise ValueError("unknown attribution value")
-        if type(row["count"]) is not int or row["count"] < 0:
-            raise ValueError("invalid match count")
-        if row["redaction_result"] not in {"redacted", "no_match"}:
-            raise ValueError("invalid redaction result")
-        if (row["category"] == "no_match") != (row["count"] == 0 and row["redaction_result"] == "no_match"):
-            raise ValueError("inconsistent match result")
         rows.append(row)
+    validate_rows(rows, require_complete=status == "complete")
     if not rows and status == "complete":
         raise ValueError("missing attribution rows")
-    if (
-        status == "complete"
-        and combined_result == "sensitive_match"
-        and not any(row["category"] != "no_match" for row in rows)
-    ):
+    service_match = any(row["category"] != "no_match" for row in rows)
+    if combined_result == "failed" and status == "complete":
+        raise ValueError("combined scan failed")
+    if combined_result != "failed" and ((combined_result == "sensitive_match") != service_match):
         status = "unresolved"
     report = {
         "source_sha": source_sha,
@@ -87,33 +124,30 @@ def validate_report(report: Any) -> None:
         raise ValueError("invalid source SHA")
     if type(report["run_id"]) is not int or report["run_id"] < 1 or type(report["attempt"]) is not int or report["attempt"] < 1:
         raise ValueError("invalid run identity")
-    if report["combined_log_scan_result"] not in {"no_match", "sensitive_match", "failed"}:
+    if not isinstance(report["combined_log_scan_result"], str) or report["combined_log_scan_result"] not in {"no_match", "sensitive_match", "failed"}:
         raise ValueError("invalid combined scan result")
-    if report["diagnostic_collection_status"] not in {"complete", "failed", "unresolved"}:
+    if not isinstance(report["diagnostic_collection_status"], str) or report["diagnostic_collection_status"] not in {"complete", "incomplete", "failed", "unresolved"}:
         raise ValueError("invalid diagnostic status")
-    if not isinstance(report["matches"], list) or (
-        not report["matches"] and report["diagnostic_collection_status"] == "complete"
-    ):
-        raise ValueError("missing attribution rows")
+    if not isinstance(report["matches"], list):
+        raise ValueError("invalid attribution rows")
+    rows = []
     for row in report["matches"]:
         if not isinstance(row, dict) or set(row) != ROW_FIELDS | {"diagnostic_collection_status"}:
             raise ValueError("invalid attribution fields")
-        if row["service"] not in SERVICES or row["phase"] not in PHASES or row["category"] not in CATEGORIES:
-            raise ValueError("unknown attribution value")
-        if type(row["count"]) is not int or row["count"] < 0:
-            raise ValueError("invalid match count")
-        if row["redaction_result"] not in {"redacted", "no_match"}:
-            raise ValueError("invalid redaction result")
-        if (row["category"] == "no_match") != (row["count"] == 0 and row["redaction_result"] == "no_match"):
-            raise ValueError("inconsistent match result")
         if row["diagnostic_collection_status"] != report["diagnostic_collection_status"]:
             raise ValueError("inconsistent diagnostic status")
+        rows.append({key: value for key, value in row.items() if key != "diagnostic_collection_status"})
+    status = report["diagnostic_collection_status"]
+    validate_rows(rows, require_complete=status == "complete")
+    if status == "complete" and report["combined_log_scan_result"] == "failed":
+        raise ValueError("combined scan failed")
+    service_match = any(row["category"] != "no_match" for row in rows)
     if (
-        report["diagnostic_collection_status"] == "complete"
-        and report["combined_log_scan_result"] == "sensitive_match"
-        and not any(row["category"] != "no_match" for row in report["matches"])
+        report["combined_log_scan_result"] != "failed"
+        and ((report["combined_log_scan_result"] == "sensitive_match") != service_match)
+        and status != "unresolved"
     ):
-        raise ValueError("combined match attribution is unresolved")
+        raise ValueError("contradictory scan results must be unresolved")
 
 
 def main() -> int:
@@ -121,7 +155,7 @@ def main() -> int:
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--attempt", required=True)
-    parser.add_argument("--status", choices=("complete", "failed"), required=True)
+    parser.add_argument("--status", choices=("complete", "incomplete", "failed", "unresolved"), required=True)
     parser.add_argument("--combined-scan-result", choices=("no_match", "sensitive_match", "failed"), required=True)
     parser.add_argument("--rows", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)

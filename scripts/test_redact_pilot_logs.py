@@ -1121,9 +1121,11 @@ RESTORE_DRILL_WORKFLOW_RUN_ATTEMPT={run_attempt}
         upload_gate = collect_step[gate_start:gate_end]
 
         self.assertIn('elif [[ "${redact_status}" -eq 10 ]]; then', collect_step)
-        self.assertIn('--match-summary "$GITHUB_STEP_SUMMARY"', collect_step)
+        self.assertIn('--match-summary "${diagnostic_markdown}"', collect_step)
         self.assertIn('--combined-scan-result "${combined_log_scan_result}"', collect_step)
-        self.assertIn('combined_log_scan_result=sensitive_match', collect_step)
+        self.assertIn("scripts/pilot_log_scan_gate.py", collect_step)
+        self.assertIn('service_pipeline_status=("${PIPESTATUS[@]}")', collect_step)
+        self.assertIn('if [[ "${service_redactor_status}" -eq 10 ]]; then', collect_step)
         self.assertIn('--service "${service}" --phase compose-evidence-collection', collect_step)
         self.assertIn(
             "for service in " + " ".join(PILOT_LOG_SERVICES) + "; do", collect_step
