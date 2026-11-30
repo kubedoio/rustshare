@@ -108,6 +108,10 @@ class PilotLogRedactionTests(unittest.TestCase):
             }]),
             self._frontend_sbom([{
                 "referenceType": "cpe23Type",
+                "referenceLocator": "cpe:2.3:x:vendor:tough-cookie:1.0:*:*:*:*:*:*:*",
+            }]),
+            self._frontend_sbom([{
+                "referenceType": "cpe23Type",
                 "referenceLocator": "cpe:2.3:a:vendor\\:alias:tough-cookie:1.0:*:*:*:*:*:*:*",
             }]),
             b'{"packages":[{"externalRefs":[{"referenceType":"cpe23Type","referenceLocator":"cpe:2.3:a:vendor:tough-cook\\u0069e:1.0:*:*:*:*:*:*:*"}]}],"comment":"cpe:2.3:a:vendor:tough-cookie:1.0:*:*:*:*:*:*:*"}',

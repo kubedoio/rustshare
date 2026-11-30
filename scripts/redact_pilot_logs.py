@@ -202,7 +202,12 @@ def _cpe_cookie_match_offsets(data: bytes) -> set[int]:
             if escaped:
                 continue
             components.append("".join(component))
-            if len(components) != 11:
+            if (
+                len(components) != 11
+                or components[0] not in {"a", "o", "h"}
+                or not components[1]
+                or not components[2]
+            ):
                 continue
             product = components[2]
             suffix = next(
