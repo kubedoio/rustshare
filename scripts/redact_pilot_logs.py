@@ -161,10 +161,114 @@ def tree_contains_secret(root: Path, secrets: Sequence[bytes]) -> bool:
     return False
 
 
+EVIDENCE_FILE_IDS = {
+    "archive-image-identity.json": "archive_image_identity",
+    "buildkit-metadata.json": "buildkit_metadata",
+    "pilot-image.spdx.json": "runtime_sbom",
+    "trivy-all-severities.json": "trivy_all_report",
+    "trivy-policy.json": "trivy_policy_report",
+    "trivy-version.txt": "trivy_version",
+    "frontend-production.spdx.json": "frontend_sbom",
+    "frontend-production-audit.json": "frontend_audit",
+    "cargo-deny-policy.txt": "cargo_deny_report",
+    "cargo-deny-version.txt": "cargo_deny_version",
+    "pilot-identity.env": "pilot_identity",
+    "source-sha.txt": "source_metadata",
+    "source-status.txt": "source_metadata",
+    "security-evidence.env": "security_metadata",
+    "security-sanity.env": "security_sanity",
+    "evidence-collection.env": "evidence_collection_metadata",
+    "evidence-collection-status.env": "evidence_collection_metadata",
+    "compose-logs.txt": "compose_logs",
+    "compose-ps.txt": "compose_status",
+    "health-live.json": "health_live",
+    "health-ready-final.json": "readiness_final",
+    "compose-config.sha256": "compose_checksum",
+    "canonical-smoke.env": "canonical_acceptance",
+    "clean-install.env": "canonical_acceptance",
+    "restore-persistence.env": "backup_restore",
+    "ui-playwright-results.json": "browser_acceptance",
+    "ui-index.html": "browser_acceptance",
+    "disabled-user-auth-playwright-results.json": "browser_acceptance",
+    "ui.env": "browser_acceptance",
+    "runtime-db-negative.txt": "runtime_database",
+    "backup.env": "backup_restore",
+    "backup.log": "backup_restore",
+    "restore.env": "backup_restore",
+    "restore.log": "backup_restore",
+    "rollback-restore.env": "upgrade_rollback",
+    "upgrade.env": "upgrade_rollback",
+    "upgrade-backup.env": "upgrade_rollback",
+    "rollback.env": "upgrade_rollback",
+    "migration.env": "upgrade_rollback",
+    "migration.log": "upgrade_rollback",
+    "migration-failure.env": "upgrade_rollback",
+    "migration-failure.log": "upgrade_rollback",
+    "frontend-production-lock-input": "frontend_lock_input",
+}
+EVIDENCE_MATCH_CATEGORIES = {
+    *SECRET_ENV_VARS,
+    *OPTIONAL_SECRET_ENV_VARS,
+    *SENSITIVE_PATTERN_NAMES,
+}
+
+
+def evidence_file_id(relative_path: Path) -> str:
+    if relative_path.parts and relative_path.parts[0] == "frontend-production-lock-input":
+        return "frontend_lock_input"
+    return EVIDENCE_FILE_IDS.get(relative_path.name, "unknown_file")
+
+
+def scan_evidence_tree(root: Path, environ: Mapping[str, str]) -> dict[str, object]:
+    """Return only static filesystem classifications and safe match counts."""
+    if missing_secret_names(environ):
+        return {"outcome": "MISSING_REQUIRED_CONFIGURATION", "matches": []}
+    if root.is_symlink():
+        return {"outcome": "SYMBOLIC_LINK", "matches": []}
+    if not root.exists() or not root.is_dir():
+        return {"outcome": "MISSING_DIRECTORY", "matches": []}
+
+    counts_by_id_and_category: dict[tuple[str, str], int] = {}
+    try:
+        for directory, subdirectories, filenames in os.walk(
+            root, onerror=lambda _: (_ for _ in ()).throw(OSError()), followlinks=False
+        ):
+            directory_path = Path(directory)
+            for name in subdirectories + filenames:
+                path = directory_path / name
+                if path.is_symlink():
+                    return {"outcome": "SYMBOLIC_LINK", "matches": []}
+            for name in filenames:
+                path = directory_path / name
+                if not path.is_file():
+                    return {"outcome": "UNSAFE_FILE_TYPE", "matches": []}
+                data = path.read_bytes()
+                counts = sensitive_match_counts(data, environ)
+                for category, count in sorted(counts.items()):
+                    if category not in EVIDENCE_MATCH_CATEGORIES:
+                        return {"outcome": "VALIDATION_ERROR", "matches": []}
+                    key = (evidence_file_id(path.relative_to(root)), category)
+                    counts_by_id_and_category[key] = counts_by_id_and_category.get(key, 0) + count
+    except PermissionError:
+        return {"outcome": "READ_ERROR", "matches": []}
+    except FileNotFoundError:
+        return {"outcome": "READ_ERROR", "matches": []}
+    except OSError:
+        return {"outcome": "READ_ERROR", "matches": []}
+    except Exception:
+        return {"outcome": "OTHER_FAILURE", "matches": []}
+    matches = [
+        {"file_id": file_id, "category": category, "count": count}
+        for (file_id, category), count in sorted(counts_by_id_and_category.items())
+    ]
+    return {"outcome": "SENSITIVE_MATCH" if matches else "CLEAN", "matches": matches}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--require-all", action="store_true")
     parser.add_argument("--check-tree", type=Path)
+    parser.add_argument("--check-tree-diagnostic-json", type=Path)
     parser.add_argument("--match-summary", type=Path)
     parser.add_argument("--jsonl-summary", type=Path)
     parser.add_argument("--service")
@@ -180,13 +284,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     environ = os.environ
     secrets = secret_values(environ)
     if args.require_all and missing_secret_names(environ):
+        if args.check_tree_diagnostic_json is not None:
+            args.check_tree_diagnostic_json.write_text(
+                json.dumps({"outcome": "MISSING_REQUIRED_CONFIGURATION", "matches": []}) + "\n",
+                encoding="utf-8",
+            )
         print("Pilot evidence redaction is missing required secret values.", file=sys.stderr)
         return 2
 
     try:
         if args.check_tree is not None:
-            found = tree_contains_secret(args.check_tree, secrets)
-            match_kinds = ("evidence_tree_credential",) if found else ()
+            if args.check_tree_diagnostic_json is not None:
+                tree_result = scan_evidence_tree(args.check_tree, environ)
+                args.check_tree_diagnostic_json.write_text(
+                    json.dumps(tree_result, sort_keys=True) + "\n", encoding="utf-8"
+                )
+                found = tree_result["outcome"] == "SENSITIVE_MATCH"
+                if not found and tree_result["outcome"] != "CLEAN":
+                    raise OSError("evidence tree diagnostic classification failed")
+                match_kinds = ("evidence_tree_credential",) if found else ()
+            else:
+                found = tree_contains_secret(args.check_tree, secrets)
+                match_kinds = ("evidence_tree_credential",) if found else ()
         else:
             data = sys.stdin.buffer.read()
             match_kinds = sensitive_match_kinds(data, environ)
