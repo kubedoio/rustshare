@@ -1552,6 +1552,23 @@ jobs:
           elif [[ "${redact_status}" -eq 10 ]]; then
             secret_log_leak=1
             mv -- "${safe_log}.tmp" "${safe_log}" || collection_status=1
+            printf '\n### Safe Compose log match attribution\n\n| Phase | Service | Match categories and counts |\n| --- | --- | --- |\n' \
+              >> "$GITHUB_STEP_SUMMARY"
+            for service in postgres rustfs backend nginx chat-observer chat-bootstrap; do
+              set -o pipefail
+              docker compose -f docker-compose.yml -f docker-compose.pilot.yml logs \
+                --no-color --tail=400 "${service}" 2>/dev/null \
+                | python3 scripts/redact_pilot_logs.py --require-all \
+                    --match-summary "$GITHUB_STEP_SUMMARY" \
+                    --service "${service}" --phase compose-evidence-collection >/dev/null
+              service_redact_status=$?
+              set +o pipefail
+              if [[ "${service_redact_status}" -ne 0 \
+                    && "${service_redact_status}" -ne 10 ]]; then
+                printf 'Safe per-service redaction diagnostic failed for an allowlisted service.\n' \
+                  >> "$GITHUB_STEP_SUMMARY"
+              fi
+            done
           else
             collection_status=1
             rm -f -- "${safe_log}.tmp" "${safe_log}"
