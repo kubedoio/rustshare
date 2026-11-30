@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import subprocess
@@ -20,6 +21,7 @@ from redact_pilot_logs import (
     SECRET_ENV_VARS,
     main,
     redact_bytes,
+    scan_evidence_tree,
     secret_values,
     sensitive_match_kinds,
     tree_contains_secret,
@@ -287,6 +289,58 @@ class PilotLogRedactionTests(unittest.TestCase):
             self.assertTrue(found)
             artifact.write_bytes(sanitized)
             self.assertFalse(tree_contains_secret(Path(directory), ()))
+
+    def test_safe_tree_diagnostics_classify_matches_and_clean_metadata(self) -> None:
+        values = {name: f"secret-{name}" for name in SECRET_ENV_VARS}
+        jwt = b"eyJabcdefghijk.eyJabcdefghijk.eyJabcdefghijk"
+        cases = (
+            (b"release metadata: authentication=disabled\nPOSTGRES_PASSWORD_LENGTH=32\nDATABASE_URL=postgres://redacted@localhost/db\n", "CLEAN", None),
+            (values["DATABASE_URL"].encode(), "SENSITIVE_MATCH", "DATABASE_URL"),
+            (b"Authorization: Bearer opaque-token\n", "SENSITIVE_MATCH", "authorization_header"),
+            (b"Cookie: sid=synthetic-cookie\n", "SENSITIVE_MATCH", "cookie_header"),
+            (jwt, "SENSITIVE_MATCH", "jwt"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory)
+            for index, (contents, expected, category) in enumerate(cases):
+                path = evidence / f"case-{index}.json"
+                path.write_bytes(contents)
+                result = scan_evidence_tree(evidence, values)
+                self.assertEqual(result["outcome"], expected)
+                if category is not None:
+                    self.assertIn(category, {row["category"] for row in result["matches"]})
+                path.unlink()
+
+    def test_safe_tree_diagnostics_classify_missing_config_and_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "evidence"
+            values = {name: f"secret-{name}" for name in SECRET_ENV_VARS}
+            self.assertEqual(scan_evidence_tree(root, values)["outcome"], "MISSING_DIRECTORY")
+            self.assertEqual(scan_evidence_tree(root, {})["outcome"], "MISSING_REQUIRED_CONFIGURATION")
+            root.mkdir()
+            link = Path(directory) / "linked"
+            link.symlink_to(root, target_is_directory=True)
+            self.assertEqual(scan_evidence_tree(link, values)["outcome"], "SYMBOLIC_LINK")
+
+    def test_safe_tree_diagnostics_classify_unexpected_files_and_read_errors(self) -> None:
+        values = {name: f"secret-{name}" for name in SECRET_ENV_VARS}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            unexpected = root / "attacker-controlled-name"
+            unexpected.write_text("Authorization: Bearer token", encoding="utf-8")
+            match = scan_evidence_tree(root, values)
+            self.assertEqual(match["matches"][0]["file_id"], "unknown_file")
+            self.assertNotIn("attacker-controlled-name", json.dumps(match))
+            with mock.patch.object(Path, "read_bytes", side_effect=PermissionError):
+                self.assertEqual(scan_evidence_tree(root, values)["outcome"], "READ_ERROR")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires named pipes")
+    def test_safe_tree_diagnostics_reject_special_files(self) -> None:
+        values = {name: f"secret-{name}" for name in SECRET_ENV_VARS}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            os.mkfifo(root / "unexpected-pipe")
+            self.assertEqual(scan_evidence_tree(root, values)["outcome"], "UNSAFE_FILE_TYPE")
 
 
 class PilotEvidenceWorkflowTests(unittest.TestCase):
@@ -1135,7 +1189,8 @@ RESTORE_DRILL_WORKFLOW_RUN_ATTEMPT={run_attempt}
         self.assertIn('"${secret_log_leak}" -eq 0', upload_gate)
         self.assertIn("steps.collect-evidence.outputs.safe_to_upload == 'true'", upload_step)
         self.assertIn('steps.collect-evidence.outcome == \'failure\'', diagnostic_upload)
-        self.assertIn("steps.collect-evidence.outputs.diagnostic_ready == 'true'", diagnostic_upload)
+        self.assertNotIn("diagnostic_ready", diagnostic_upload)
+        self.assertIn("if-no-files-found: ignore", diagnostic_upload)
         self.assertIn("rustshare-pilot-safe-log-attribution-${{ github.sha }}-${{ github.run_attempt }}", diagnostic_upload)
         self.assertNotIn("safe_to_upload", diagnostic_upload)
         self.assertNotIn("steps.collect-evidence.outcome == 'success'", diagnostic_upload)
