@@ -22,6 +22,15 @@ ROW_FIELDS = {"service", "phase", "category", "count", "redaction_result"}
 REPORT_FIELDS = {"source_sha", "run_id", "attempt", "matches", "diagnostic_collection_status"}
 
 
+def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
 def build_report(source_sha: str, run_id: str, attempt: str, status: str, jsonl: str) -> dict[str, Any]:
     if not re.fullmatch(r"[0-9a-f]{40}", source_sha):
         raise ValueError("invalid source SHA")
@@ -31,7 +40,7 @@ def build_report(source_sha: str, run_id: str, attempt: str, status: str, jsonl:
         raise ValueError("invalid diagnostic status")
     rows = []
     for line in jsonl.splitlines():
-        row = json.loads(line)
+        row = json.loads(line, object_pairs_hook=reject_duplicate_keys)
         if not isinstance(row, dict) or set(row) != ROW_FIELDS:
             raise ValueError("invalid attribution row")
         if row["service"] not in SERVICES or row["phase"] not in PHASES or row["category"] not in CATEGORIES:
@@ -43,7 +52,7 @@ def build_report(source_sha: str, run_id: str, attempt: str, status: str, jsonl:
         if (row["category"] == "no_match") != (row["count"] == 0 and row["redaction_result"] == "no_match"):
             raise ValueError("inconsistent match result")
         rows.append(row)
-    if not rows:
+    if not rows and status == "complete":
         raise ValueError("missing attribution rows")
     report = {
         "source_sha": source_sha,
@@ -65,7 +74,9 @@ def validate_report(report: Any) -> None:
         raise ValueError("invalid run identity")
     if report["diagnostic_collection_status"] not in {"complete", "failed"}:
         raise ValueError("invalid diagnostic status")
-    if not isinstance(report["matches"], list) or not report["matches"]:
+    if not isinstance(report["matches"], list) or (
+        not report["matches"] and report["diagnostic_collection_status"] == "complete"
+    ):
         raise ValueError("missing attribution rows")
     for row in report["matches"]:
         if not isinstance(row, dict) or set(row) != ROW_FIELDS | {"diagnostic_collection_status"}:

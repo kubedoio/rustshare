@@ -38,6 +38,15 @@ class PilotLogDiagnosticTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_report(report)
 
+    def test_rejects_duplicate_json_fields(self) -> None:
+        with self.assertRaises(ValueError):
+            build_report(SHA, "12", "1", "complete", '{"service":"backend","service":"nginx"}')
+
+    def test_failed_diagnostic_can_be_retrieved_without_attribution_rows(self) -> None:
+        report = build_report(SHA, "12", "1", "failed", "")
+        self.assertEqual(report["matches"], [])
+        self.assertEqual(report["diagnostic_collection_status"], "failed")
+
     def test_no_match_is_explicit_and_numeric(self) -> None:
         row = {"service": "postgres", "phase": "compose-evidence-collection", "category": "no_match", "count": 0, "redaction_result": "no_match"}
         self.assertEqual(build_report(SHA, "12", "1", "complete", json.dumps(row))["matches"][0]["count"], 0)

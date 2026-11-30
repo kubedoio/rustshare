@@ -38,6 +38,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           python3 scripts/test_redact_pilot_logs.py
+          python3 scripts/test_build_pilot_log_diagnostic.py
           python3 scripts/test_pilot_ui_results.py
           python3 scripts/test_pilot_image_evidence.py
           python3 scripts/test_pilot_image_archive.py
@@ -1557,36 +1558,37 @@ jobs:
             mv -- "${safe_log}.tmp" "${safe_log}" || collection_status=1
             printf '\n### Safe Compose log match attribution\n\n| Phase | Service | Match categories and counts |\n| --- | --- | --- |\n' \
               >> "$GITHUB_STEP_SUMMARY"
-            for service in postgres rustfs backend nginx chat-observer chat-bootstrap; do
-              set -o pipefail
-              docker compose -f docker-compose.yml -f docker-compose.pilot.yml logs \
-                --no-color --tail=400 "${service}" 2>/dev/null \
-                | python3 scripts/redact_pilot_logs.py --require-all \
-                    --match-summary "$GITHUB_STEP_SUMMARY" \
-                    --jsonl-summary "${diagnostic_jsonl}" \
-                    --service "${service}" --phase compose-evidence-collection >/dev/null
-              service_redact_status=$?
-              set +o pipefail
-              if [[ "${service_redact_status}" -ne 0 \
-                    && "${service_redact_status}" -ne 10 ]]; then
-                diagnostic_collection_status=failed
-                printf 'Safe per-service redaction diagnostic failed for an allowlisted service.\n' \
-                  >> "$GITHUB_STEP_SUMMARY"
-              fi
-            done
-            if [[ -s "${diagnostic_jsonl}" ]]; then
-              mkdir -p /tmp/rustshare-pilot-safe-log-attribution
-              python3 scripts/build_pilot_log_diagnostic.py \
-                --source-sha "${GITHUB_SHA}" --run-id "${GITHUB_RUN_ID}" \
-                --attempt "${GITHUB_RUN_ATTEMPT}" \
-                --status "${diagnostic_collection_status}" \
-                --rows "${diagnostic_jsonl}" \
-                --output /tmp/rustshare-pilot-safe-log-attribution/report.json && \
-                printf 'diagnostic_ready=true\n' >> "$GITHUB_OUTPUT"
-            fi
           else
             collection_status=1
             rm -f -- "${safe_log}.tmp" "${safe_log}"
+          fi
+          for service in postgres rustfs backend nginx chat-observer chat-bootstrap; do
+            set -o pipefail
+            attribution_args=(--require-all --jsonl-summary "${diagnostic_jsonl}" \
+              --service "${service}" --phase compose-evidence-collection)
+            if [[ "${secret_log_leak}" -ne 0 ]]; then
+              attribution_args+=(--match-summary "$GITHUB_STEP_SUMMARY")
+            fi
+            docker compose -f docker-compose.yml -f docker-compose.pilot.yml logs \
+              --no-color --tail=400 "${service}" 2>/dev/null \
+              | python3 scripts/redact_pilot_logs.py "${attribution_args[@]}" >/dev/null
+            service_redact_status=$?
+            set +o pipefail
+            if [[ "${service_redact_status}" -ne 0 \
+                  && "${service_redact_status}" -ne 10 ]]; then
+              diagnostic_collection_status=failed
+              printf 'Safe per-service redaction diagnostic failed for an allowlisted service.\n' \
+                >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          mkdir -p /tmp/rustshare-pilot-safe-log-attribution
+          if python3 scripts/build_pilot_log_diagnostic.py \
+            --source-sha "${GITHUB_SHA}" --run-id "${GITHUB_RUN_ID}" \
+            --attempt "${GITHUB_RUN_ATTEMPT}" \
+            --status "${diagnostic_collection_status}" \
+            --rows "${diagnostic_jsonl}" \
+            --output /tmp/rustshare-pilot-safe-log-attribution/report.json; then
+            printf 'diagnostic_ready=true\n' >> "$GITHUB_OUTPUT"
           fi
           curl --silent --show-error http://127.0.0.1/health \
             > "${evidence_dir}/health-live.json" 2>&1 || collection_status=1
