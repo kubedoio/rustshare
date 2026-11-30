@@ -51,6 +51,72 @@ def workflow_run(name: str) -> str:
 
 
 class PilotLogRedactionTests(unittest.TestCase):
+    def _frontend_sbom(self, external_refs: list[dict[str, str]], extra: dict | None = None) -> bytes:
+        package = {"externalRefs": external_refs}
+        document = {"packages": [package], **(extra or {})}
+        return json.dumps(document, separators=(",", ":")).encode()
+
+    def _tree_scan(self, contents: bytes, values: dict[str, str] | None = None) -> dict:
+        environment = values or {name: f"synthetic-{name}" for name in SECRET_ENV_VARS}
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "frontend-production.spdx.json").write_bytes(contents)
+            return scan_evidence_tree(Path(directory), environment)
+
+    def test_frontend_sbom_cpe_cookie_product_false_positive_is_suppressed(self) -> None:
+        for product in ("tough-cookie", "tough-set-cookie"):
+            sbom = self._frontend_sbom([{
+                "referenceType": "cpe23Type",
+                "referenceLocator": f"cpe:2.3:a:vendor:{product}:1.0:*:*:*:*:*:*:*",
+            }])
+            with self.subTest(product=product):
+                self.assertEqual(self._tree_scan(sbom), {"outcome": "CLEAN", "matches": []})
+                with tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory) / "frontend-production.spdx.json"
+                    path.write_bytes(sbom)
+                    self.assertFalse(tree_contains_secret(path.parent, ()))
+
+    def test_frontend_sbom_cpe_exception_does_not_hide_real_credentials(self) -> None:
+        cpe = {
+            "referenceType": "cpe23Type",
+            "referenceLocator": "cpe:2.3:a:vendor:tough-cookie:1.0:*:*:*:*:*:*:*",
+        }
+        cases = (
+            self._frontend_sbom([cpe], {"comment": "Cookie: session=synthetic"}),
+            self._frontend_sbom([cpe], {"comment": "Authorization: Bearer opaque"}),
+            self._frontend_sbom([cpe], {"comment": "jwt=eyJabcdefghijk.abcdefghijk.abcdefghijk"}),
+            self._frontend_sbom([cpe], {"comment": "synthetic-JWT_SECRET"}),
+        )
+        for sbom in cases:
+            with self.subTest(sbom=sbom[-32:]):
+                self.assertEqual(self._tree_scan(sbom)["outcome"], "SENSITIVE_MATCH")
+
+    def test_frontend_sbom_cpe_exception_is_fail_closed_when_ambiguous(self) -> None:
+        cpe = {
+            "referenceType": "cpe23Type",
+            "referenceLocator": "cpe:2.3:a:vendor:tough-cookie:1.0:*:*:*:*:*:*:*",
+        }
+        cases = (
+            self._frontend_sbom([cpe, dict(cpe)]),
+            b'{"packages":[{"externalRefs":[],"externalRefs":[]}],"comment":"tough-cookie:1"}',
+            self._frontend_sbom([{
+                "referenceType": "other",
+                "referenceLocator": cpe["referenceLocator"],
+            }]),
+            self._frontend_sbom([{
+                "referenceType": "cpe23Type",
+                "referenceLocator": "cpe:2.3:a:vendor:tough-cookie:1.0:*",
+            }]),
+            self._frontend_sbom([{
+                "referenceType": "cpe23Type",
+                "referenceLocator": "cpe:2.3:a:vendor\\:alias:tough-cookie:1.0:*:*:*:*:*:*:*",
+            }]),
+        )
+        for sbom in cases:
+            with self.subTest(sbom=sbom[-40:]):
+                result = self._tree_scan(sbom)
+                self.assertEqual(result["outcome"], "SENSITIVE_MATCH")
+                self.assertEqual(result["matches"][0]["category"], "cookie_header")
+
     def test_runtime_probe_password_is_redacted_when_present(self) -> None:
         secrets = secret_values({"PILOT_RUNTIME_DB_PASSWORD": "ephemeral-role-secret"})
         redacted, found = redact_bytes(b"postgres://role:ephemeral-role-secret@host/db", secrets)
