@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -104,6 +105,21 @@ def append_safe_match_summary(
         summary.write(f"| `{phase}` | `{service}` | {categories} |\n")
 
 
+def append_safe_jsonl_summary(
+    path: Path, service: str, phase: str, counts: Mapping[str, int]
+) -> None:
+    rows = counts or {"no_match": 0}
+    with path.open("a", encoding="utf-8") as summary:
+        for category, count in sorted(rows.items()):
+            summary.write(json.dumps({
+                "service": service,
+                "phase": phase,
+                "category": category,
+                "count": count,
+                "redaction_result": "redacted" if counts else "no_match",
+            }, sort_keys=True) + "\n")
+
+
 def redact_bytes(data: bytes, secrets: Sequence[bytes]) -> tuple[bytes, bool]:
     """Return redacted bytes and whether any configured secret was present."""
     # bytes.replace treats the secret literally (including regex/sed syntax,
@@ -150,11 +166,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--require-all", action="store_true")
     parser.add_argument("--check-tree", type=Path)
     parser.add_argument("--match-summary", type=Path)
+    parser.add_argument("--jsonl-summary", type=Path)
     parser.add_argument("--service")
     parser.add_argument("--phase")
     args = parser.parse_args(argv)
 
-    if args.match_summary is not None and (
+    if (args.match_summary is not None or args.jsonl_summary is not None) and (
         args.service not in PILOT_LOG_SERVICES or args.phase not in PILOT_LOG_PHASES
     ):
         print("Pilot match summary requires an allowlisted service and phase.", file=sys.stderr)
@@ -176,6 +193,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             match_counts = sensitive_match_counts(data, environ)
             data, found = redact_bytes(data, secrets)
             sys.stdout.buffer.write(data)
+            if args.jsonl_summary is not None:
+                append_safe_jsonl_summary(
+                    args.jsonl_summary, args.service, args.phase, match_counts
+                )
             if found and args.match_summary is not None:
                 append_safe_match_summary(
                     args.match_summary, args.service, args.phase, match_counts

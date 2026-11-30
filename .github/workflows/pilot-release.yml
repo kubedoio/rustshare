@@ -1533,6 +1533,9 @@ jobs:
           collection_status=0
           secret_log_leak=0
           safe_to_upload=false
+          diagnostic_collection_status=complete
+          diagnostic_jsonl=/tmp/rustshare-pilot-safe-log-attribution-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.jsonl
+          : > "${diagnostic_jsonl}"
           evidence_dir=/tmp/rustshare-pilot-evidence
           raw_log="/tmp/rustshare-pilot-compose-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.raw.log"
           safe_log="${evidence_dir}/compose-logs.txt"
@@ -1560,15 +1563,27 @@ jobs:
                 --no-color --tail=400 "${service}" 2>/dev/null \
                 | python3 scripts/redact_pilot_logs.py --require-all \
                     --match-summary "$GITHUB_STEP_SUMMARY" \
+                    --jsonl-summary "${diagnostic_jsonl}" \
                     --service "${service}" --phase compose-evidence-collection >/dev/null
               service_redact_status=$?
               set +o pipefail
               if [[ "${service_redact_status}" -ne 0 \
                     && "${service_redact_status}" -ne 10 ]]; then
+                diagnostic_collection_status=failed
                 printf 'Safe per-service redaction diagnostic failed for an allowlisted service.\n' \
                   >> "$GITHUB_STEP_SUMMARY"
               fi
             done
+            if [[ -s "${diagnostic_jsonl}" ]]; then
+              mkdir -p /tmp/rustshare-pilot-safe-log-attribution
+              python3 scripts/build_pilot_log_diagnostic.py \
+                --source-sha "${GITHUB_SHA}" --run-id "${GITHUB_RUN_ID}" \
+                --attempt "${GITHUB_RUN_ATTEMPT}" \
+                --status "${diagnostic_collection_status}" \
+                --rows "${diagnostic_jsonl}" \
+                --output /tmp/rustshare-pilot-safe-log-attribution/report.json && \
+                printf 'diagnostic_ready=true\n' >> "$GITHUB_OUTPUT"
+            fi
           else
             collection_status=1
             rm -f -- "${safe_log}.tmp" "${safe_log}"
@@ -2111,6 +2126,15 @@ jobs:
           path: /tmp/rustshare-pilot-evidence
           if-no-files-found: error
           retention-days: 90
+
+      - name: Upload failure-only safe log attribution
+        if: always() && steps.collect-evidence.outcome == 'failure' && steps.collect-evidence.outputs.diagnostic_ready == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: rustshare-pilot-safe-log-attribution-${{ github.sha }}-${{ github.run_attempt }}
+          path: /tmp/rustshare-pilot-safe-log-attribution/report.json
+          if-no-files-found: error
+          retention-days: 30
 
   attest-pilot-image:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.pilot-compose-smoke.result == 'success'
