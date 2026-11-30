@@ -106,22 +106,73 @@ def _json_object_without_duplicates(pairs: list[tuple[str, object]]) -> dict[str
     return result
 
 
+def _json_string_spans(text: str) -> dict[tuple[object, ...], tuple[str, int, int]]:
+    decoder = json.JSONDecoder(parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
+    spans: dict[tuple[object, ...], tuple[str, int, int]] = {}
+
+    def whitespace(position: int) -> int:
+        while position < len(text) and text[position] in " \t\r\n":
+            position += 1
+        return position
+
+    def value(position: int, path: tuple[object, ...]) -> int:
+        position = whitespace(position)
+        if text[position] == "{":
+            position = whitespace(position + 1)
+            if text[position] == "}":
+                return position + 1
+            while True:
+                key, key_end = decoder.raw_decode(text, position)
+                position = whitespace(key_end)
+                if text[position] != ":":
+                    raise ValueError("invalid JSON object")
+                position = value(position + 1, path + (key,))
+                position = whitespace(position)
+                if text[position] == "}":
+                    return position + 1
+                if text[position] != ",":
+                    raise ValueError("invalid JSON object")
+                position = whitespace(position + 1)
+        if text[position] == "[":
+            position = whitespace(position + 1)
+            index = 0
+            if text[position] == "]":
+                return position + 1
+            while True:
+                position = value(position, path + (index,))
+                index += 1
+                position = whitespace(position)
+                if text[position] == "]":
+                    return position + 1
+                if text[position] != ",":
+                    raise ValueError("invalid JSON array")
+                position = whitespace(position + 1)
+        parsed, end = decoder.raw_decode(text, position)
+        if isinstance(parsed, str):
+            spans[path] = (parsed, position, end)
+        return end
+
+    if whitespace(value(0, ())) != len(text):
+        raise ValueError("trailing JSON data")
+    return spans
+
+
 def _cpe_cookie_match_offsets(data: bytes) -> set[int]:
     """Find only unambiguous cookie-pattern spans in SPDX CPE product names."""
     try:
-        document = json.loads(
-            data.decode("utf-8"), object_pairs_hook=_json_object_without_duplicates
-        )
+        text = data.decode("utf-8")
+        document = json.loads(text, object_pairs_hook=_json_object_without_duplicates)
+        string_spans = _json_string_spans(text)
     except (UnicodeDecodeError, ValueError):
         return set()
     if not isinstance(document, dict) or not isinstance(document.get("packages"), list):
         return set()
 
     offsets: set[int] = set()
-    for package in document["packages"]:
+    for package_index, package in enumerate(document["packages"]):
         if not isinstance(package, dict) or not isinstance(package.get("externalRefs"), list):
             continue
-        for reference in package["externalRefs"]:
+        for reference_index, reference in enumerate(package["externalRefs"]):
             if not isinstance(reference, dict) or reference.get("referenceType") != "cpe23Type":
                 continue
             locator = reference.get("referenceLocator")
@@ -161,13 +212,17 @@ def _cpe_cookie_match_offsets(data: bytes) -> set[int]:
             if suffix is None:
                 continue
 
-            token = json.dumps(locator, ensure_ascii=False).encode("utf-8")
-            token_offset = data.find(token)
-            if token_offset < 0 or data.find(token, token_offset + len(token)) >= 0:
+            span = string_spans.get(("packages", package_index, "externalRefs", reference_index, "referenceLocator"))
+            if span is None or span[0] != locator or "\\" in text[span[1] : span[2]]:
+                continue
+            token = text[span[1] : span[2]].encode("utf-8")
+            token_offset = len(text[: span[1]].encode("utf-8"))
+            if data.count(token) != 1:
                 continue
             pattern_offset = (
                 token_offset
-                + len(b'"cpe:2.3:')
+                + 1
+                + len("cpe:2.3:".encode())
                 + sum(len(item.encode("utf-8")) + 1 for item in components[:2])
                 + len(product[: -len(suffix)].encode("utf-8"))
                 + suffix.index("cookie")
