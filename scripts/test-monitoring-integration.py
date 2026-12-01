@@ -150,7 +150,7 @@ def test_blackbox_failure_injection() -> None:
     if "backend:7447" not in (MONITORING / "chat-relay-targets.yml").read_text():
         raise AssertionError("relay probe must target its backend namespace alias")
 
-    http_server = http.server.ThreadingHTTPServer(("0.0.0.0", 0), FixtureHandler)
+    http_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler)
     http_thread = threading.Thread(target=http_server.serve_forever, daemon=True)
     http_thread.start()
     tcp = TcpFixture()
@@ -191,7 +191,7 @@ def test_blackbox_failure_injection() -> None:
 
 
 def test_alertmanager_delivery() -> None:
-    webhook = http.server.ThreadingHTTPServer(("0.0.0.0", 0), WebhookHandler)
+    webhook = http.server.ThreadingHTTPServer(("127.0.0.1", 0), WebhookHandler)
     webhook_thread = threading.Thread(target=webhook.serve_forever, daemon=True)
     webhook_thread.start()
     api_port = free_port()
