@@ -9,7 +9,7 @@ This directory contains the CI/CD workflows for RustShare.
 | CI | `ci.yml` | PR/merge queue/push to `main`; manual dispatch | Format, clippy, Cargo Deny, and compose checks, plus the OpenAPI Contract freshness gate on every PR; tests, release build, SQLx prepare, and coverage on merge-queue candidates, push, and manual dispatch |
 | Frontend CI | `frontend-ci.yml` | PR/merge queue/push to `main` | Typecheck, lint, tests, production build |
 | Integration Tests | `integration-tests.yml` | PR/merge queue/push to `main`; manual dispatch | End-to-end tests with PostgreSQL + RustFS, Buzz live conformance, and chat product acceptance |
-| DCO | `dco.yml` | PR/merge queue/push to `main` | Every non-merge commit must carry a `Signed-off-by:` trailer |
+| DCO | `dco.yml` | PR/merge queue/push to `main` | Requires a `Signed-off-by:` trailer; permits one author-matched attestation only for historical commit `c97a778fce6eea8687f817514bc36ba63b8d8d30`; tests merge-commit/rebase handling |
 | Vault Sync Compliance | `vault-sync-compliance.yml` | PR/merge queue/push to `main` and `support-third-party-vault-v1` | Terminology/trademark scan, retired-Module doc guard, and Obsidian plugin disclaimers, unit tests, and build |
 | Dependencies | `dependencies.yml` | Weekly + frontend package changes | Outdated npm dependency report, npm security audit (Rust advisories covered by `cargo deny` in `ci.yml`) |
 | CodeQL | `codeql.yml` | PR/push to `main`; weekly; manual dispatch (no merge queue: not a required check) | Static security analysis of the Rust workspace and frontend TypeScript (beta readiness item S-1) |
