@@ -90,6 +90,7 @@
 		"nanoid": "^3.3.17",
 		"sass": "1.106.1",
 		"uuid": "^14.0.0",
+		"cross-spawn": "^7.1.0",
 		"@excalidraw/excalidraw": {
 			"nanoid": "^3.3.17"
 		},
