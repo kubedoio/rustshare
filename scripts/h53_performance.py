@@ -38,6 +38,13 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
+class RejectRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Keep requests inside the explicitly approved origin."""
+
+    def redirect_request(self, req, fp, code, msg, headers, new_url):
+        return None
+
+
 def require_disposable_environment(environ: dict[str, str] | None = None) -> None:
     env = os.environ if environ is None else environ
     if env.get("H53_DISPOSABLE_ENVIRONMENT") != "true":
@@ -191,7 +198,9 @@ class ApiUser:
         self.measurements = measurements
         self.timeout = timeout
         self.cookies = http.cookiejar.CookieJar()
-        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cookies))
+        self.opener = urllib.request.build_opener(
+            RejectRedirectHandler(), urllib.request.HTTPCookieProcessor(self.cookies)
+        )
         self.user_id = ""
         self.csrf = ""
         self.created_resources: dict[str, set[str]] = {"notes": set(), "files": set()}
@@ -540,7 +549,8 @@ def prometheus_snapshot(base_url: str | None, token: str | None) -> dict[str, An
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         req = urllib.request.Request(base_url.rstrip("/") + "/api/v1/query?" + encoded, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=5) as response:
+            opener = urllib.request.build_opener(RejectRedirectHandler())
+            with opener.open(req, timeout=5) as response:
                 payload = json.loads(response.read())
             samples = payload.get("data", {}).get("result", [])
             values = [float(sample["value"][1]) for sample in samples]

@@ -97,6 +97,40 @@ class FakeRustShare(http.server.BaseHTTPRequestHandler):
             self._send(403, {})
 
 
+class RedirectReceiver(http.server.BaseHTTPRequestHandler):
+    requests = []
+
+    def log_message(self, *_args):
+        pass
+
+    def _record(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        type(self).requests.append((self.command, self.path, dict(self.headers), body))
+        self.send_response(200)
+        self.end_headers()
+
+    do_GET = _record
+    do_POST = _record
+
+
+class RedirectSource(http.server.BaseHTTPRequestHandler):
+    receiver_url = ""
+
+    def log_message(self, *_args):
+        pass
+
+    def _redirect(self):
+        if self.command == "POST":
+            self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        self.send_response(307)
+        self.send_header("Location", self.receiver_url)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    do_GET = _redirect
+    do_POST = _redirect
+
+
 class HarnessTests(unittest.TestCase):
     def test_disposable_guard(self):
         with self.assertRaises(ValueError):
@@ -219,6 +253,60 @@ class HarnessTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
+
+    def test_api_redirect_does_not_forward_synthetic_credentials(self):
+        RedirectReceiver.requests = []
+        receiver = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RedirectReceiver)
+        receiver_thread = threading.Thread(target=receiver.serve_forever, daemon=True)
+        receiver_thread.start()
+        RedirectSource.receiver_url = f"http://127.0.0.1:{receiver.server_port}/collect"
+        source = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RedirectSource)
+        source_thread = threading.Thread(target=source.serve_forever, daemon=True)
+        source_thread.start()
+        try:
+            api = perf.ApiUser(
+                f"http://127.0.0.1:{source.server_port}",
+                {"email": "h53-perf-one@tenant.test", "password": "synthetic-secret",
+                 "tenant_id": str(uuid.uuid4())},
+                "h53-perf-run-", perf.Measurements(), 2,
+            )
+            body = b'{"email":"h53-perf-one@tenant.test","password":"synthetic-secret"}'
+            ok, _ = api.request(
+                "auth_login", "POST", "/api/v1/auth/login", body=body,
+                content_type="application/json", expected=(200,),
+            )
+            self.assertFalse(ok)
+            self.assertEqual(RedirectReceiver.requests, [])
+        finally:
+            source.shutdown()
+            source.server_close()
+            source_thread.join(timeout=2)
+            receiver.shutdown()
+            receiver.server_close()
+            receiver_thread.join(timeout=2)
+
+    def test_prometheus_redirect_does_not_forward_bearer_token(self):
+        RedirectReceiver.requests = []
+        receiver = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RedirectReceiver)
+        receiver_thread = threading.Thread(target=receiver.serve_forever, daemon=True)
+        receiver_thread.start()
+        RedirectSource.receiver_url = f"http://127.0.0.1:{receiver.server_port}/collect"
+        source = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RedirectSource)
+        source_thread = threading.Thread(target=source.serve_forever, daemon=True)
+        source_thread.start()
+        try:
+            result = perf.prometheus_snapshot(
+                f"http://127.0.0.1:{source.server_port}", "synthetic-bearer-token"
+            )
+            self.assertEqual(result["status"], "PARTIAL")
+            self.assertEqual(RedirectReceiver.requests, [])
+        finally:
+            source.shutdown()
+            source.server_close()
+            source_thread.join(timeout=2)
+            receiver.shutdown()
+            receiver.server_close()
+            receiver_thread.join(timeout=2)
 
     def test_percentiles(self):
         values = [1.0, 2.0, 3.0, 4.0, 5.0]
