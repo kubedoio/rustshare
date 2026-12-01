@@ -55,7 +55,7 @@ class DcoCommitRangeTests(unittest.TestCase):
     def clone_with_c97(self, name: str) -> Path:
         clone = Path(self.temp.name) / name
         subprocess.run(
-            ["git", "clone", "--shared", "--no-checkout", str(REPOSITORY), str(clone)],
+            ["git", "-c", "maintenance.auto=false", "clone", "--shared", "--no-checkout", str(REPOSITORY), str(clone)],
             check=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
