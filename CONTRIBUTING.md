@@ -172,6 +172,23 @@ git commit -s
 
 This certifies that you have the right to submit the code under the Apache-2.0 license, in accordance with the [Developer Certificate of Origin](https://developercertificate.org/). Pull requests containing unsigned commits will be rejected.
 
+Merge reviewed PRs with GitHub's merge-commit or rebase method. Squash merge
+is disabled because it creates a new single-parent commit without preserving
+the signed-off source commit trailers. Repository owners must keep squash
+merge disabled in GitHub settings; the read-only `GITHUB_TOKEN` used by DCO
+cannot inspect that setting. DCO regression tests verify that signed-off
+source commits survive supported merge methods and an unsigned squash commit
+fails the required check.
+
+A one-time append-only attestation is permitted only for the historical
+commit `c97a778fce6eea8687f817514bc36ba63b8d8d30`, whose author is
+`Zoorpha <aaron@kubedo.com>`. It must be added by a PR authored by GitHub user
+`zoorpha`; the attestation commit must also have that exact author identity,
+a matching `Signed-off-by` trailer, and exactly one
+`DCO-Attestation: c97a778fce6eea8687f817514bc36ba63b8d8d30` trailer. The DCO
+check rejects retroactive attestations for every other commit. The original
+commit remains unchanged in protected history.
+
 If you have already made commits without signing, you can amend them:
 
 ```bash
