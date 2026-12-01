@@ -54,6 +54,7 @@ use axum::{
 use std::path::PathBuf;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tower::ServiceBuilder;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use tracing::info;
@@ -79,6 +80,9 @@ async fn main() -> Result<()> {
     }
 
     let state = bootstrap::init_app().await?;
+    let frontend = ServiceBuilder::new()
+        .layer(axum::middleware::from_fn(middleware::metrics_middleware))
+        .service(frontend_service());
 
     // Build router.
     //
@@ -163,7 +167,7 @@ async fn main() -> Result<()> {
         // Request-scoped tracing with correlation IDs (outermost layer)
         .layer(axum::middleware::from_fn(middleware::trace_middleware))
         // All non-API requests are served by the compiled SPA bundle.
-        .fallback_service(frontend_service());
+        .fallback_service(frontend);
 
     // Start server
     let host = std::env::var("SERVER_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());

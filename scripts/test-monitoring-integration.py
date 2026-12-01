@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import http.server
 import json
+import os
 import pathlib
 import re
 import socket
@@ -80,7 +81,18 @@ class WebhookHandler(http.server.BaseHTTPRequestHandler):
         self.send_response(receiver_status["code"])
         self.end_headers()
         if receiver_status["code"] == 200:
-            received_webhooks.append(notice)
+            delivered_at = time.time()
+            for alert in notice.get("alerts", []):
+                status = alert.get("status", notice.get("status"))
+                received_webhooks.append(
+                    {
+                        "alertname": alert.get("labels", {}).get("alertname"),
+                        "status": status,
+                        "firing_at": alert.get("startsAt"),
+                        "delivered_at": delivered_at,
+                        "resolved_at": alert.get("endsAt") if status == "resolved" else None,
+                    }
+                )
 
     def log_message(self, *_: object) -> None:
         return
@@ -214,15 +226,18 @@ receivers:
                 mounts=(mount,),
             )
             wait_http(f"{base}/-/ready")
-            def send_alert(name: str) -> None:
+            starts_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+            def send_alert(name: str, ends_at: str | None = None) -> None:
+                alert = {
+                    "labels": {"alertname": name, "severity": "warning"},
+                    "annotations": {"summary": "isolated delivery test"},
+                    "startsAt": starts_at,
+                }
+                if ends_at is not None:
+                    alert["endsAt"] = ends_at
                 payload = json.dumps(
-                    [
-                        {
-                            "labels": {"alertname": name, "severity": "warning"},
-                            "annotations": {"summary": "isolated delivery test"},
-                            "startsAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                        }
-                    ]
+                    [alert]
                 ).encode()
                 request = urllib.request.Request(
                     f"{base}/api/v2/alerts", data=payload,
@@ -253,14 +268,36 @@ receivers:
                 time.sleep(0.2)
             if not received_webhooks:
                 raise AssertionError("isolated webhook receiver did not receive a successful alert")
-            names = {
-                alert.get("labels", {}).get("alertname")
-                for notice in received_webhooks
-                for alert in notice.get("alerts", [])
-            }
-            if "ElembraIsolatedDeliveryTest" not in names:
-                raise AssertionError("webhook payload did not contain the injected alert")
-            print("PASS: Alertmanager detects receiver failure and delivers after recovery")
+            firing = [
+                record
+                for record in received_webhooks
+                if record["alertname"] == "ElembraIsolatedDeliveryTest"
+                and record["status"] == "firing"
+            ]
+            if not firing or not firing[0]["firing_at"] or not firing[0]["delivered_at"]:
+                raise AssertionError("webhook omitted firing or delivery timestamp")
+
+            resolved_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            send_alert("ElembraIsolatedDeliveryTest", ends_at=resolved_at)
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline and not any(
+                record["alertname"] == "ElembraIsolatedDeliveryTest"
+                and record["status"] == "resolved"
+                for record in received_webhooks
+            ):
+                time.sleep(0.2)
+            resolved = next(
+                (
+                    record
+                    for record in received_webhooks
+                    if record["alertname"] == "ElembraIsolatedDeliveryTest"
+                    and record["status"] == "resolved"
+                ),
+                None,
+            )
+            if not resolved or not resolved["resolved_at"] or not resolved["delivered_at"]:
+                raise AssertionError("webhook omitted resolution or delivery timestamp")
+            print("PASS: isolated receiver failure, delivery, recovery and resolution verified")
         finally:
             container_stop(name)
             webhook.shutdown()
@@ -268,5 +305,7 @@ receivers:
 
 
 if __name__ == "__main__":
+    if os.environ.get("H53_DISPOSABLE_ENVIRONMENT") != "true":
+        raise SystemExit("set H53_DISPOSABLE_ENVIRONMENT=true only on an isolated disposable host")
     test_blackbox_failure_injection()
     test_alertmanager_delivery()
