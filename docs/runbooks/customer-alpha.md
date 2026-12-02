@@ -77,6 +77,10 @@ revokes access but retains the account and its data; it is not data erasure.
 Admin hard deletion is not a supported erasure procedure and may fail with
 HTTP 500 for users with file-version history (tracked in issue #623). Do not
 report erasure as complete or rely on hard deletion for a privacy request.
+There is no user-level retention timer or individual erasure workflow; disabled
+account data remains until a broader deployment lifecycle removes it. Do not
+onboard users whose terms require individual erasure until a supported workflow
+is available.
 
 ## Health, logs, and support
 
