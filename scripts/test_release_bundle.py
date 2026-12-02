@@ -33,6 +33,10 @@ class ReleaseBundleTest(unittest.TestCase):
                 }
             prefix = "rustshare-v0.8.0-alpha.8-deployment-bundle/"
             self.assertIn(prefix + "docker-compose.prod.yml", files)
+            launcher = files[prefix + "scripts/elembra.sh"].decode()
+            self.assertIn('files+=(-f docker-compose.prod.yml)', launcher)
+            self.assertIn('ELEMBRA_DEPLOYMENT_PROFILE:-source', launcher)
+            self.assertIn(b'"127.0.0.1:8080:80"', files[prefix + "docker-compose.prod.yml"])
             self.assertIn(prefix + "LICENSE", files)
             self.assertIn(prefix + "scripts/elembra.sh", files)
             self.assertIn(prefix + "docs/runbooks/customer-alpha.md", files)
