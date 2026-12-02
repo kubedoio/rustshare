@@ -318,6 +318,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The release deployment profile now keeps the production loopback-only nginx
+  bind and digest-pinned images after the Alpha overlays, without requiring
+  local application builds.
 - Self-service security-event responses no longer expose free-form session
   revocation descriptions or user-agent strings; share-access logs retain the
   actor label and IP address used by the UI but omit user-agent and

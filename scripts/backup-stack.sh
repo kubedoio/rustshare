@@ -140,14 +140,19 @@ compose() {
 	else
 		files=(-f docker-compose.yml)
 		if [[ "${ELEMBRA_DEPLOYMENT_PROFILE:-source}" == "release" ]]; then
-			files+=(-f docker-compose.pilot.yml)
+			files+=(-f docker-compose.prod.yml)
 		fi
 	fi
 	if [[ "${WITH_CHAT}" == true ]]; then
 		files+=(-f docker-compose.alpha.yml -f docker-compose.dogfood.yml)
-		if [[ -n "${ELEMBRA_COMPOSE_EXTRA_FILE:-}" ]]; then
-			files+=(-f "${ELEMBRA_COMPOSE_EXTRA_FILE}")
-		fi
+	fi
+	if [[ -z "${COMPOSE_FILE:-}" && "${ELEMBRA_DEPLOYMENT_PROFILE:-source}" == "release" ]]; then
+		files+=(-f docker-compose.pilot.yml)
+	fi
+	if [[ "${WITH_CHAT}" == true && -n "${ELEMBRA_COMPOSE_EXTRA_FILE:-}" ]]; then
+		files+=(-f "${ELEMBRA_COMPOSE_EXTRA_FILE}")
+	fi
+	if [[ "${WITH_CHAT}" == true ]]; then
 		docker compose "${files[@]}" --profile chat "$@"
 	else
 		docker compose "${files[@]}" "$@"

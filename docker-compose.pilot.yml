@@ -5,12 +5,14 @@ services:
     # Pilot Release workflow explicitly sets this to never for its local smoke
     # image, which remains a deliberate CI-only override.
     pull_policy: ${RUSTSHARE_BACKEND_PULL_POLICY:-always}
-    build: null
+    build: !reset null
 
   chat-observer:
     image: ${ELEMBRA_CHAT_OBSERVER_IMAGE:-chat-observer:source}
     pull_policy: always
+    build: !reset null
 
   chat-bootstrap:
     image: ${ELEMBRA_CHAT_OBSERVER_IMAGE:-chat-observer:source}
     pull_policy: always
+    build: !reset null

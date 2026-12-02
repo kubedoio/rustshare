@@ -53,9 +53,12 @@ load_env() {
 compose() {
 	local files=(-f docker-compose.yml)
 	if [[ "${ELEMBRA_DEPLOYMENT_PROFILE:-source}" == "release" ]]; then
-		files+=(-f docker-compose.pilot.yml)
+		files+=(-f docker-compose.prod.yml)
 	fi
 	files+=(-f docker-compose.alpha.yml -f docker-compose.dogfood.yml)
+	if [[ "${ELEMBRA_DEPLOYMENT_PROFILE:-source}" == "release" ]]; then
+		files+=(-f docker-compose.pilot.yml)
+	fi
 	if [[ -n "${ELEMBRA_COMPOSE_EXTRA_FILE:-}" ]]; then
 		files+=(-f "${ELEMBRA_COMPOSE_EXTRA_FILE}")
 	fi

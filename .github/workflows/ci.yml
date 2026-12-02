@@ -68,8 +68,9 @@ jobs:
           POSTGRES_PASSWORD: compose-validation-only
           RUSTFS_ROOT_USER: compose-validation-only
           RUSTFS_ROOT_PASSWORD: compose-validation-only
-          RUSTSHARE_BACKEND_IMAGE: rustshare-backend:compose-validation
+          RUSTSHARE_BACKEND_IMAGE: ghcr.io/kubedoio/rustshare-backend@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
           RUSTSHARE_BACKEND_PULL_POLICY: never
+          ELEMBRA_CHAT_OBSERVER_IMAGE: ghcr.io/kubedoio/rustshare-chat-observer@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
           FWS_PRIVATE_BIND_ADDRESS: 10.0.0.10
         run: |
           docker compose -f docker-compose.yml -f docker-compose.prod.yml config --format json > /tmp/production-compose.json
@@ -97,6 +98,20 @@ jobs:
             '.services.nginx.ports == [{"mode":"ingress","host_ip":$ip,"target":80,"published":"80","protocol":"tcp"}]' \
             /tmp/fws-candidate-compose.json
           jq -e '([.services.postgres.ports[]?, .services.rustfs.ports[]?] | all(.[]; .host_ip == "127.0.0.1"))' /tmp/fws-candidate-compose.json
+          set -a
+          . config/buzz-compatibility.env
+          set +a
+          RUSTSHARE_BACKEND_PULL_POLICY=always docker compose --profile chat --profile chat-init -p rustshare-release-compose-contract \
+            -f docker-compose.yml \
+            -f docker-compose.prod.yml \
+            -f docker-compose.alpha.yml \
+            -f docker-compose.dogfood.yml \
+            -f docker-compose.pilot.yml \
+            config --format json > /tmp/release-compose.json
+          jq -e 'all([.services.backend, .services."chat-observer", .services."chat-bootstrap"][]; .build == null)' /tmp/release-compose.json
+          jq -e --arg image "$RUSTSHARE_BACKEND_IMAGE" '.services.backend.image == $image and .services.backend.pull_policy == "always" and (.services.backend.image | test("@sha256:[0-9a-f]{64}$"))' /tmp/release-compose.json
+          jq -e --arg image "$ELEMBRA_CHAT_OBSERVER_IMAGE" 'all([.services."chat-observer", .services."chat-bootstrap"][]; .image == $image and (.image | test("@sha256:[0-9a-f]{64}$")))' /tmp/release-compose.json
+          jq -e '.services.nginx.ports == [{"mode":"ingress","host_ip":"127.0.0.1","target":80,"published":"8080","protocol":"tcp"}]' /tmp/release-compose.json
           grep -q 'proxy_set_header X-Forwarded-Proto \$forwarded_proto;' docker/nginx.conf
           docker run --rm --add-host backend:127.0.0.1 --add-host rustfs:127.0.0.1 -v "$PWD/docker/nginx.conf:/etc/nginx/nginx.conf:ro" nginx:alpine nginx -t
 
