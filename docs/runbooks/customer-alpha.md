@@ -72,6 +72,12 @@ for normal administration. Disabling a Principal must revoke Elembra access
 and enqueue Buzz membership revocation; verify that reads and publishes fail
 closed immediately.
 
+For Early Access offboarding, use the supported disable/deprovision flow. It
+revokes access but retains the account and its data; it is not data erasure.
+Admin hard deletion is not a supported erasure procedure and may fail with
+HTTP 500 for users with file-version history (tracked in issue #623). Do not
+report erasure as complete or rely on hard deletion for a privacy request.
+
 ## Health, logs, and support
 
 ```bash
