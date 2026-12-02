@@ -9,13 +9,16 @@ cd "${ROOT}"
 
 usage() {
 	cat <<'EOF'
-Usage: ./scripts/elembra.sh <init|up|status|down|reset|rotate-chat-keys|support-bundle>
+Usage: ./scripts/elembra.sh <init|up|status|down|admin-recover-sole-enabled|reset|rotate-chat-keys|support-bundle>
 
   init [--with-chat]       create .env and, when requested, bootstrap Chat identities
       [--release]          use the immutable published Elembra image from RUSTSHARE_BACKEND_IMAGE
   up                       start the supported Elembra + bundled Buzz stack
   status                   show service and Chat observer health
+  resources                show host, container, and PostgreSQL resource use
   down                     stop services without deleting data
+  admin-recover-sole-enabled <password-file>
+                           reset the sole enabled admin; restarts backend afterward
   reset --yes              destroy Compose volumes and generated Chat state
   rotate-chat-keys --yes   deliberately replace the deployment identities
   support-bundle [dir]     collect secret-safe diagnostics for support
@@ -63,6 +66,98 @@ compose() {
 		files+=(-f "${ELEMBRA_COMPOSE_EXTRA_FILE}")
 	fi
 	docker compose "${files[@]}" "$@"
+}
+
+prepare_running_compose() {
+	local backend_id project working_dir config_files compose_file
+	local -a backend_ids compose_files image_ids
+	mapfile -t backend_ids < <(
+		docker ps -q \
+			--filter "label=com.docker.compose.project.working_dir=${ROOT}" \
+			--filter "label=com.docker.compose.service=backend"
+	)
+	if [[ "${#backend_ids[@]}" -ne 1 ]]; then
+		echo "Expected exactly one running backend owned by '${ROOT}'; refusing operation." >&2
+		return 1
+	fi
+	backend_id="${backend_ids[0]}"
+	read -r project working_dir config_files < <(
+		docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.project.working_dir"}} {{index .Config.Labels "com.docker.compose.project.config_files"}}' "${backend_id}"
+	)
+	if [[ -z "${project}" || "${working_dir}" != "${ROOT}" || -z "${config_files}" ]]; then
+		echo "Backend Compose ownership metadata is incomplete; refusing operation." >&2
+		return 1
+	fi
+	IFS=',' read -r -a compose_files <<<"${config_files}"
+	RUNNING_COMPOSE=(docker compose --project-directory "${working_dir}" --project-name "${project}")
+	for compose_file in "${compose_files[@]}"; do
+		if [[ "${compose_file}" != "${ROOT}"/* || ! -f "${compose_file}" ]]; then
+			echo "Backend Compose configuration is outside '${ROOT}'; refusing operation." >&2
+			return 1
+		fi
+		RUNNING_COMPOSE+=(-f "${compose_file}")
+	done
+	local compose_backend_id
+	compose_backend_id="$("${RUNNING_COMPOSE[@]}" ps -q backend)"
+	if [[ "${compose_backend_id}" != "${backend_id}" ]]; then
+		echo "Compose does not resolve to the inspected backend; refusing operation." >&2
+		return 1
+	fi
+	RUNNING_BACKEND_ID="${backend_id}"
+	RUNNING_PROJECT="${project}"
+	RUNNING_BACKEND_IMAGE_ID="$(docker inspect --format '{{.Image}}' "${backend_id}")"
+	mapfile -t image_ids < <("${RUNNING_COMPOSE[@]}" images -q backend)
+	if [[ "${#image_ids[@]}" -ne 1 || "${image_ids[0]}" != "${RUNNING_BACKEND_IMAGE_ID}" ]]; then
+		echo "Compose image does not match the running backend image; refusing operation." >&2
+		return 1
+	fi
+	RUNNING_COMPOSE_CONFIG_HASH="$("${RUNNING_COMPOSE[@]}" config | sha256sum)"
+	RUNNING_COMPOSE_CONFIG_HASH="${RUNNING_COMPOSE_CONFIG_HASH%% *}"
+}
+
+compose_running() {
+	"${RUNNING_COMPOSE[@]}" "$@"
+}
+
+verify_running_compose() {
+	local require_running_backend="${1:-true}"
+	local config_hash current_backend_id
+	local -a image_ids
+	config_hash="$("${RUNNING_COMPOSE[@]}" config | sha256sum)"
+	config_hash="${config_hash%% *}"
+	mapfile -t image_ids < <("${RUNNING_COMPOSE[@]}" images -q backend)
+	if [[ "${config_hash}" != "${RUNNING_COMPOSE_CONFIG_HASH}" || "${#image_ids[@]}" -ne 1 || "${image_ids[0]}" != "${RUNNING_BACKEND_IMAGE_ID}" ]]; then
+		echo "Compose configuration or backend image changed; refusing operation." >&2
+		return 1
+	fi
+	if [[ "${require_running_backend}" == "true" ]]; then
+		current_backend_id="$("${RUNNING_COMPOSE[@]}" ps -q backend)"
+		if [[ "${current_backend_id}" != "${RUNNING_BACKEND_ID}" ]]; then
+			echo "Backend container changed; refusing operation." >&2
+			return 1
+		fi
+	fi
+}
+
+verify_backend_stopped() {
+	local running_ids all_ids running
+	local -a containers
+	running_ids="$(docker ps -q \
+		--filter "label=com.docker.compose.project=${RUNNING_PROJECT}" \
+		--filter 'label=com.docker.compose.service=backend')"
+	all_ids="$(docker ps -aq \
+		--filter "label=com.docker.compose.project=${RUNNING_PROJECT}" \
+		--filter 'label=com.docker.compose.service=backend')"
+	mapfile -t containers <<<"${all_ids}"
+	if [[ -n "${running_ids}" || "${#containers[@]}" -ne 1 || "${containers[0]}" != "${RUNNING_BACKEND_ID}" ]]; then
+		echo "The verified backend is not the sole stopped backend for this Compose project; refusing recovery." >&2
+		return 1
+	fi
+	running="$(docker inspect --format '{{.State.Running}}' "${RUNNING_BACKEND_ID}")"
+	if [[ "${running}" != "false" ]]; then
+		echo "The verified backend is still running; refusing recovery." >&2
+		return 1
+	fi
 }
 
 wait_for_chat() {
@@ -172,9 +267,56 @@ case "${1:-}" in
 			echo "Chat observer health is unavailable" >&2
 		fi
 		;;
+	resources)
+		load_env
+		prepare_running_compose
+		verify_running_compose
+		printf 'Host resources at %s\n' "$(date --iso-8601=seconds)"
+		printf 'CPU cores: '
+		nproc
+		free -h
+		df -h "${ROOT}"
+		mapfile -t project_containers < <(compose_running --profile chat ps -q)
+		if [[ "${#project_containers[@]}" -eq 0 ]]; then
+			echo "No running containers found for the verified Compose project." >&2
+			exit 1
+		fi
+		docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}' "${project_containers[@]}"
+		compose_running --profile chat exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT current_database() AS database, pg_size_pretty(pg_database_size(current_database())) AS database_size, (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()) AS connections;"'
+		;;
 	down)
 		load_env
 		compose --profile chat down --remove-orphans
+		;;
+	admin-recover-sole-enabled)
+		[[ $# -eq 2 && -f "${2:-}" ]] || {
+			echo "Recovery requires one password file with mode 0600." >&2
+			usage
+			exit 2
+		}
+		[[ "$(stat -c '%a' "$2")" == 600 ]] || {
+			echo "Recovery requires one password file with mode 0600." >&2
+			exit 2
+		}
+		load_env
+		prepare_running_compose
+		restart_backend() {
+			local status=$?
+			trap - EXIT
+			if ! compose_running start backend; then
+				echo "Administrator recovery ended, but the backend did not restart." >&2
+				status=1
+			fi
+			exit "${status}"
+		}
+		trap restart_backend EXIT
+		verify_running_compose
+		compose_running stop backend
+		verify_running_compose false
+		verify_backend_stopped
+		compose_running run --pull never --rm --no-deps -T backend rustshare-server admin-recover-sole-enabled <"$2"
+		compose_running start backend
+		trap - EXIT
 		;;
 	reset)
 		[[ "${2:-}" == "--yes" ]] || { echo "reset requires --yes" >&2; exit 2; }

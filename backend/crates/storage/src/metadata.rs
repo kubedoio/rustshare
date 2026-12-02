@@ -97,6 +97,15 @@ pub struct BlobReferenceSummary {
     pub replication_jobs: i64,
 }
 
+fn require_sole_enabled_admin(admin_ids: &[Uuid]) -> Result<Uuid> {
+    match admin_ids {
+        [admin_id] => Ok(*admin_id),
+        _ => anyhow::bail!(
+            "admin recovery requires exactly one enabled administrator; no changes made"
+        ),
+    }
+}
+
 impl BlobReferenceSummary {
     pub fn total(&self) -> i64 {
         self.files
@@ -2421,6 +2430,49 @@ impl MetadataStore {
         .execute(&self.pool)
         .await?;
 
+        Ok(())
+    }
+
+    /// Reset credentials only when there is exactly one enabled administrator.
+    ///
+    /// This is for offline operator recovery when no authenticated administrator
+    /// remains available. The operation is atomic and revokes existing sessions
+    /// and device tokens along with changing the password.
+    pub async fn recover_sole_enabled_admin_password_hash(
+        &self,
+        password_hash: &str,
+    ) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE")
+            .execute(&mut *tx)
+            .await?;
+        let admin_ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM users WHERE is_admin = TRUE AND disabled_at IS NULL FOR UPDATE",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let admin_id = require_sole_enabled_admin(&admin_ids)?;
+        let updated = sqlx::query(
+            "UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1 AND is_admin = TRUE AND disabled_at IS NULL",
+        )
+        .bind(admin_id)
+        .bind(password_hash)
+        .execute(&mut *tx)
+        .await?;
+        if updated.rows_affected() != 1 {
+            anyhow::bail!("admin recovery target changed; no changes made");
+        }
+        sqlx::query("DELETE FROM user_sessions WHERE user_id = $1")
+            .bind(admin_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE device_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(admin_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -9263,6 +9315,14 @@ impl rustshare_core::services::VaultStore for MetadataStore {
 mod tests {
     use super::*;
     use rustshare_core::domain::{File, FileVersion, Folder, Share, SharePermissions, User};
+
+    #[test]
+    fn admin_recovery_requires_exactly_one_enabled_admin() {
+        let admin_id = Uuid::new_v4();
+        assert_eq!(require_sole_enabled_admin(&[admin_id]).unwrap(), admin_id);
+        assert!(require_sole_enabled_admin(&[]).is_err());
+        assert!(require_sole_enabled_admin(&[admin_id, Uuid::new_v4()]).is_err());
+    }
 
     const TEST_DATABASE_URL: &str = "postgres://rustshare:changeme@localhost:5432/rustshare";
 

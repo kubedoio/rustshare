@@ -76,8 +76,13 @@ closed immediately.
 
 ```bash
 ./scripts/elembra.sh status
+./scripts/elembra.sh resources
 ./scripts/elembra.sh support-bundle /secure/support-output
 ```
+
+`resources` reports host CPU and memory, the filesystem containing the deployment,
+per-container CPU and memory, and PostgreSQL database size and active connection
+count. It is an on-demand snapshot; it does not retain historical resource trends.
 
 The support bundle contains sanitized Compose state, health responses, pinned
 compatibility metadata, disk information, and bounded logs. It does not include
