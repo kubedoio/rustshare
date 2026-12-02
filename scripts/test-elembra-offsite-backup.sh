@@ -22,24 +22,33 @@ cleanup() {
 	local status=$?
 	trap - EXIT
 	local cleanup_failed=0
+	local container_cleanup_failed=0
 	if [[ -n "${S3_CONTAINER_ID}" ]]; then
 		local container_identity
 		container_identity="$(docker inspect --format '{{.Id}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "org.rustshare.owner"}}' "${S3_CONTAINER_ID}" 2>/dev/null || true)"
 		if [[ "${container_identity}" == "${S3_CONTAINER_ID} ${PROJECT} rustshare-offsite-backup-test" ]]; then
-			docker rm --force "${S3_CONTAINER_ID}" >/dev/null || cleanup_failed=1
+			docker rm --force "${S3_CONTAINER_ID}" >/dev/null || {
+				cleanup_failed=1
+				container_cleanup_failed=1
+			}
 		else
 			echo "Refusing to remove unverified S3 test container '${S3_CONTAINER_ID}'." >&2
 			cleanup_failed=1
+			container_cleanup_failed=1
 		fi
 	fi
 	if [[ -n "${S3_VOLUME_NAME}" ]]; then
-		local volume_identity
-		volume_identity="$(docker volume inspect --format '{{.Name}} {{index .Labels "com.docker.compose.project"}} {{index .Labels "org.rustshare.owner"}}' "${S3_VOLUME_NAME}" 2>/dev/null || true)"
-		if [[ "${volume_identity}" == "${S3_VOLUME_NAME} ${PROJECT} rustshare-offsite-backup-test" ]]; then
-			docker volume rm "${S3_VOLUME_NAME}" >/dev/null || cleanup_failed=1
+		if (( container_cleanup_failed == 0 )); then
+			local volume_identity
+			volume_identity="$(docker volume inspect --format '{{.Name}} {{index .Labels "com.docker.compose.project"}} {{index .Labels "org.rustshare.owner"}}' "${S3_VOLUME_NAME}" 2>/dev/null || true)"
+			if [[ "${volume_identity}" == "${S3_VOLUME_NAME} ${PROJECT} rustshare-offsite-backup-test" ]]; then
+				docker volume rm "${S3_VOLUME_NAME}" >/dev/null || cleanup_failed=1
+			else
+				echo "Refusing to remove unverified S3 test volume '${S3_VOLUME_NAME}'." >&2
+				cleanup_failed=1
+			fi
 		else
-			echo "Refusing to remove unverified S3 test volume '${S3_VOLUME_NAME}'." >&2
-			cleanup_failed=1
+			echo "Skipping S3 volume cleanup while its container removal is unresolved." >&2
 		fi
 	fi
 	if [[ -f "${TEST_ROOT}/compose.yml" && "${cleanup_failed}" == 0 ]]; then
