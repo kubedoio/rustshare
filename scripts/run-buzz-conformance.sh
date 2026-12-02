@@ -93,11 +93,11 @@ dump_diagnostics() {
 }
 
 cleanup() {
-	if [[ "${KEEP_STACK}" == "1" ]]; then
-		echo "== keeping conformance stack (RUSTSHARE_BUZZ_CONFORMANCE_KEEP=1) =="
+	if [[ "${STACK_STARTED}" != "true" ]]; then
 		return
 	fi
-	if [[ "${STACK_STARTED}" != "true" ]]; then
+	if [[ "${KEEP_STACK}" == "1" ]]; then
+		echo "== keeping conformance stack (RUSTSHARE_BUZZ_CONFORMANCE_KEEP=1) =="
 		return
 	fi
 	echo "== cleaning up conformance stack =="
@@ -108,7 +108,7 @@ cleanup() {
 
 on_exit() {
 	local status=$?
-	if (( status != 0 )); then
+	if (( status != 0 )) && [[ "${STACK_STARTED}" == "true" ]]; then
 		dump_diagnostics
 	fi
 	if ! cleanup; then

@@ -3,6 +3,7 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "${ROOT}/scripts/docker-project-safety.sh"
 RUSTFS_IMAGE="rustfs/rustfs@sha256:60f4f2f41ce95216f8cac676e69f9d90c0bfec458a3bc7fd7fb9b7c2452ac57a"
 POSTGRES_IMAGE="postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24"
 ARCHIVE_IMAGE="alpine@sha256:ce64758a109eb420d874a118f87920e625e12d3634e03b4a5573fd9f6e5d3507"
@@ -11,6 +12,8 @@ TEST_ID="$(date -u +%Y%m%d%H%M%S)-$$"
 PROJECT="elembra-backup-test-${TEST_ID}"
 S3_CONTAINER="${PROJECT}-s3"
 S3_VOLUME="${PROJECT}-s3-data"
+S3_CONTAINER_ID=""
+S3_VOLUME_NAME=""
 TEST_ROOT="$(mktemp -d)"
 S3_PORT=""
 HEARTBEAT_PID=""
@@ -18,16 +21,46 @@ HEARTBEAT_PID=""
 cleanup() {
 	local status=$?
 	trap - EXIT
-	if [[ -f "${TEST_ROOT}/compose.yml" ]]; then
-		docker compose --project-name "${PROJECT}" \
+	local cleanup_failed=0
+	if [[ -n "${S3_CONTAINER_ID}" ]]; then
+		local container_identity
+		container_identity="$(docker inspect --format '{{.Id}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "org.rustshare.owner"}}' "${S3_CONTAINER_ID}" 2>/dev/null || true)"
+		if [[ "${container_identity}" == "${S3_CONTAINER_ID} ${PROJECT} rustshare-offsite-backup-test" ]]; then
+			docker rm --force "${S3_CONTAINER_ID}" >/dev/null || cleanup_failed=1
+		else
+			echo "Refusing to remove unverified S3 test container '${S3_CONTAINER_ID}'." >&2
+			cleanup_failed=1
+		fi
+	fi
+	if [[ -n "${S3_VOLUME_NAME}" ]]; then
+		local volume_identity
+		volume_identity="$(docker volume inspect --format '{{.Name}} {{index .Labels "com.docker.compose.project"}} {{index .Labels "org.rustshare.owner"}}' "${S3_VOLUME_NAME}" 2>/dev/null || true)"
+		if [[ "${volume_identity}" == "${S3_VOLUME_NAME} ${PROJECT} rustshare-offsite-backup-test" ]]; then
+			docker volume rm "${S3_VOLUME_NAME}" >/dev/null || cleanup_failed=1
+		else
+			echo "Refusing to remove unverified S3 test volume '${S3_VOLUME_NAME}'." >&2
+			cleanup_failed=1
+		fi
+	fi
+	if [[ -f "${TEST_ROOT}/compose.yml" && "${cleanup_failed}" == 0 ]]; then
+		if docker_assert_project_ownership "${PROJECT}" && docker compose --project-name "${PROJECT}" \
 			--file "${TEST_ROOT}/compose.yml" \
 			--file "${TEST_ROOT}/project/docker-compose.alpha.yml" \
 			--file "${TEST_ROOT}/project/docker-compose.dogfood.yml" \
-			down --volumes --remove-orphans >/dev/null 2>&1 || true
+			down --volumes --remove-orphans >/dev/null; then
+			docker_assert_project_empty "${PROJECT}" || cleanup_failed=1
+		else
+			echo "Refusing or failing cleanup for Compose project '${PROJECT}'." >&2
+			cleanup_failed=1
+		fi
+	elif [[ -f "${TEST_ROOT}/compose.yml" ]]; then
+		echo "Skipping Compose teardown because a manually created resource failed identity verification." >&2
 	fi
-	if [[ -n "${S3_CONTAINER}" ]]; then docker rm --force "${S3_CONTAINER}" >/dev/null 2>&1 || true; fi
-	if [[ -n "${S3_VOLUME}" ]]; then docker volume rm "${S3_VOLUME}" >/dev/null 2>&1 || true; fi
 	if [[ -n "${HEARTBEAT_PID}" ]]; then kill "${HEARTBEAT_PID}" >/dev/null 2>&1 || true; fi
+	if (( cleanup_failed != 0 )); then
+		echo "Preserving temporary Compose files for project '${PROJECT}' at '${TEST_ROOT}'." >&2
+		exit 1
+	fi
 	rm -rf -- "${TEST_ROOT}"
 	exit "${status}"
 }
@@ -40,6 +73,13 @@ docker image inspect "${RUSTFS_IMAGE}" >/dev/null
 docker image inspect "${POSTGRES_IMAGE}" >/dev/null
 docker image inspect "${ARCHIVE_IMAGE}" >/dev/null
 docker image inspect "${AWS_CLI_IMAGE}" >/dev/null
+docker_assert_project_empty "${PROJECT}"
+existing_s3_container="$(docker ps -aq --filter "name=^/${S3_CONTAINER}$")"
+existing_s3_volume="$(docker volume ls -q --filter "name=^${S3_VOLUME}$")"
+if [[ -n "${existing_s3_container}" || -n "${existing_s3_volume}" ]]; then
+	echo "refusing to reuse pre-existing S3 test resources for ${PROJECT}" >&2
+	exit 1
+fi
 
 test_project="${TEST_ROOT}/project"
 mkdir -p "${test_project}"
@@ -102,13 +142,20 @@ volumes:
   buzz-rustfs-data:
 EOF
 
-docker volume create "${S3_VOLUME}" >/dev/null
-docker run --detach --name "${S3_CONTAINER}" --publish 127.0.0.1::9000 \
+S3_VOLUME_NAME="$(docker volume create \
+	--label "com.docker.compose.project=${PROJECT}" \
+	--label org.rustshare.owner=rustshare-offsite-backup-test \
+	"${S3_VOLUME}")"
+docker run --detach --name "${S3_CONTAINER}" \
+	--label "com.docker.compose.project=${PROJECT}" \
+	--label org.rustshare.owner=rustshare-offsite-backup-test \
+	--publish 127.0.0.1::9000 \
 	--env RUSTFS_ROOT_USER=disposableWriter \
 	--env RUSTFS_ROOT_PASSWORD=disposable-s3-password \
 	--env RUSTFS_DATA_DIR=/data --env RUSTFS_LOGS_DIR=/logs \
-	--mount "type=volume,source=${S3_VOLUME},target=/data" "${RUSTFS_IMAGE}" >/dev/null
-S3_PORT="$(docker inspect --format '{{(index (index .NetworkSettings.Ports "9000/tcp") 0).HostPort}}' "${S3_CONTAINER}")"
+	--mount "type=volume,source=${S3_VOLUME_NAME},target=/data" "${RUSTFS_IMAGE}" >/dev/null
+S3_CONTAINER_ID="$(docker inspect --format '{{.Id}}' "${S3_CONTAINER}")"
+S3_PORT="$(docker inspect --format '{{(index (index .NetworkSettings.Ports "9000/tcp") 0).HostPort}}' "${S3_CONTAINER_ID}")"
 
 for _ in $(seq 1 60); do
 	status="$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:${S3_PORT}/" || true)"

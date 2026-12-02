@@ -5,6 +5,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STATE_DIR="${ROOT}/.elembra"
 CHAT_ENV="${STATE_DIR}/chat.env"
+source "${ROOT}/scripts/docker-project-safety.sh"
 cd "${ROOT}"
 
 usage() {
@@ -55,6 +56,7 @@ load_env() {
 
 compose() {
 	local files=(-f docker-compose.yml)
+	local project_name="${COMPOSE_PROJECT_NAME:-${ROOT##*/}}"
 	if [[ "${ELEMBRA_DEPLOYMENT_PROFILE:-source}" == "release" ]]; then
 		files+=(-f docker-compose.prod.yml)
 	fi
@@ -65,7 +67,7 @@ compose() {
 	if [[ -n "${ELEMBRA_COMPOSE_EXTRA_FILE:-}" ]]; then
 		files+=(-f "${ELEMBRA_COMPOSE_EXTRA_FILE}")
 	fi
-	docker compose "${files[@]}" "$@"
+	docker compose --project-name "${project_name}" "${files[@]}" "$@"
 }
 
 prepare_running_compose() {
@@ -321,7 +323,10 @@ case "${1:-}" in
 	reset)
 		[[ "${2:-}" == "--yes" ]] || { echo "reset requires --yes" >&2; exit 2; }
 		load_env
+		project_name="${COMPOSE_PROJECT_NAME:-${ROOT##*/}}"
+		docker_assert_project_ownership "${project_name}"
 		compose --profile chat down --volumes --remove-orphans
+		docker_assert_project_empty "${project_name}"
 		rm -rf "${STATE_DIR}"
 		echo "Elembra data volumes and generated Chat identities were removed."
 		;;
