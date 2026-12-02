@@ -3,10 +3,6 @@
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-command -v rg >/dev/null 2>&1 || {
-	echo "Missing required command: rg" >&2
-	exit 1
-}
 TEMP_DIR="$(mktemp -d)"
 lock_holder_pid=""
 cleanup_test() {
@@ -83,13 +79,13 @@ for conflict_kind in containers volumes networks query-failure; do
 	else
 		[[ "${output}" == *"refusing to reuse or remove them"* ]]
 	fi
-	if rg -q 'compose (build|down)|restore-stack\.sh' "${case_dir}/docker-calls"; then
+	if grep -Eq 'compose (build|down)|restore-stack\.sh' "${case_dir}/docker-calls"; then
 		echo "Restore drill ran beyond the collision preflight for ${conflict_kind}." >&2
 		exit 1
 	fi
 	docker_calls="$(<"${case_dir}/docker-calls")"
 	[[ "${docker_calls}" == *"${project_name}"* ]]
-	done_report="$(rg -l '^RESTORE_DRILL_STATUS=failed$' "${case_dir}/reports")"
+	done_report="$(grep -Rl '^RESTORE_DRILL_STATUS=failed$' "${case_dir}/reports")"
 	[[ -n "${done_report}" ]]
 done
 
@@ -139,10 +135,10 @@ if [[ "${status}" -eq 0 ]]; then
 fi
 [[ "${output}" == *"Another restore drill is already running"* ]]
 [[ "${output}" == *"${project_name}"* ]]
-lock_failure_report="$(rg -l '^RESTORE_DRILL_STATUS=failed$' "${case_dir}/reports")"
+lock_failure_report="$(grep -Rl '^RESTORE_DRILL_STATUS=failed$' "${case_dir}/reports")"
 [[ -n "${lock_failure_report}" ]]
-[[ "$(rg -c '^RESTORE_DRILL_PROJECT='${project_name}'$' "${lock_failure_report}")" == "1" ]]
-rg -q 'another restore drill is already running' "${lock_failure_report}"
+[[ "$(grep -c '^RESTORE_DRILL_PROJECT='${project_name}'$' "${lock_failure_report}")" == "1" ]]
+grep -q 'another restore drill is already running' "${lock_failure_report}"
 if [[ -s "${docker_calls_file}" ]]; then
 	echo "Restore drill called Docker despite failing to acquire its project lock." >&2
 	cat "${docker_calls_file}" >&2
@@ -237,10 +233,10 @@ if [[ "${status}" -eq 0 ]]; then
 	exit 1
 fi
 [[ "$(grep -Fc 'compose down -v --remove-orphans' "${docker_calls_file}")" == "1" ]]
-cleanup_failure_report="$(rg -l '^RESTORE_DRILL_STATUS=failed$' "${case_dir}/reports")"
+cleanup_failure_report="$(grep -Rl '^RESTORE_DRILL_STATUS=failed$' "${case_dir}/reports")"
 [[ -n "${cleanup_failure_report}" ]]
-rg -q 'completed its checks but cleanup failed' "${cleanup_failure_report}"
-if rg -q '^RESTORE_DRILL_DETAILS=Restore drill failed\. Inspect the isolated compose project logs' "${cleanup_failure_report}"; then
+grep -q 'completed its checks but cleanup failed' "${cleanup_failure_report}"
+if grep -q '^RESTORE_DRILL_DETAILS=Restore drill failed\. Inspect the isolated compose project logs' "${cleanup_failure_report}"; then
 	echo "Cleanup failure report was overwritten by the generic failure details." >&2
 	exit 1
 fi

@@ -31,10 +31,10 @@ TEST_CONTAINER_ID="${TEST_CONTAINER_ID}" \
 DOCKER_CALLS_FILE="${DOCKER_CALLS_FILE}" \
 	"${ROOT}/scripts/run-chat-e2e.sh" >/dev/null
 
-rg -q '^run .*--label org\.rustshare\.owner=rustshare-chat-e2e .*test-relay$' "${DOCKER_CALLS_FILE}"
-rg -q "^inspect --format .* ${TEST_CONTAINER_ID}$" "${DOCKER_CALLS_FILE}"
-rg -q "^stop ${TEST_CONTAINER_ID}$" "${DOCKER_CALLS_FILE}"
-if rg -q '^rm ' "${DOCKER_CALLS_FILE}"; then
+grep -Eq '^run .*--label org\.rustshare\.owner=rustshare-chat-e2e .*test-relay$' "${DOCKER_CALLS_FILE}"
+grep -Eq "^inspect --format .* ${TEST_CONTAINER_ID}$" "${DOCKER_CALLS_FILE}"
+grep -Eq "^stop ${TEST_CONTAINER_ID}$" "${DOCKER_CALLS_FILE}"
+if grep -Eq '^rm ' "${DOCKER_CALLS_FILE}"; then
 	echo "chat E2E cleanup attempted name-based container removal" >&2
 	exit 1
 fi
