@@ -36,7 +36,7 @@ pub async fn run() -> Result<()> {
         .recover_sole_enabled_admin_password_hash(&password_hash)
         .await?;
     pool.close().await;
-    println!("Administrator password changed; existing sessions and device tokens were revoked.");
+    println!("Administrator password changed; existing JWTs, sessions, and device tokens were invalidated.");
     Ok(())
 }
 

@@ -2453,7 +2453,7 @@ impl MetadataStore {
         .await?;
         let admin_id = require_sole_enabled_admin(&admin_ids)?;
         let updated = sqlx::query(
-            "UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1 AND is_admin = TRUE AND disabled_at IS NULL",
+            "UPDATE users SET password_hash = $2, credential_version = credential_version + 1, updated_at = NOW() WHERE id = $1 AND is_admin = TRUE AND disabled_at IS NULL",
         )
         .bind(admin_id)
         .bind(password_hash)
@@ -9322,6 +9322,42 @@ mod tests {
         assert_eq!(require_sole_enabled_admin(&[admin_id]).unwrap(), admin_id);
         assert!(require_sole_enabled_admin(&[]).is_err());
         assert!(require_sole_enabled_admin(&[admin_id, Uuid::new_v4()]).is_err());
+    }
+
+    #[tokio::test]
+    #[ignore] // Requires a database with no other enabled administrator.
+    async fn admin_recovery_increments_credential_version() {
+        let pool = setup_test_db().await;
+        let store = MetadataStore::new(pool.clone());
+        let suffix = Uuid::new_v4();
+        let user = User::new(
+            format!("recovery-{suffix}"),
+            "Recovery Admin".to_string(),
+            "old-hash".to_string(),
+            format!("recovery-{suffix}@example.test"),
+            true,
+            1024,
+            Uuid::new_v4(),
+        );
+        store.create_user(&user).await.unwrap();
+
+        store
+            .recover_sole_enabled_admin_password_hash("new-hash")
+            .await
+            .unwrap();
+        let credential_version: i64 =
+            sqlx::query_scalar("SELECT credential_version FROM users WHERE id = $1")
+                .bind(user.id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+
+        assert_eq!(credential_version, 1);
+        sqlx::query("DELETE FROM users WHERE id = $1")
+            .bind(user.id)
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 
     const TEST_DATABASE_URL: &str = "postgres://rustshare:changeme@localhost:5432/rustshare";
