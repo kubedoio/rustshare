@@ -46,7 +46,8 @@ cp "${ROOT}/docs/DEPLOYMENT.md" "${ROOT}/docs/PRODUCTION_READINESS.md" \
 	"${ROOT}/docs/upgrading.md" "${BUNDLE_DIR}/docs/"
 cp "${ROOT}/docs/runbooks/customer-alpha.md" \
 	"${ROOT}/docs/runbooks/backup-restore.md" \
-	"${ROOT}/docs/runbooks/elembra-alpha.md" "${BUNDLE_DIR}/docs/runbooks/"
+	"${ROOT}/docs/runbooks/elembra-alpha.md" \
+	"${ROOT}/docs/runbooks/docker-resource-safety.md" "${BUNDLE_DIR}/docs/runbooks/"
 
 printf '%s\n%s\n' "${BACKEND_IMAGE}" "${OBSERVER_IMAGE}" >"${BUNDLE_DIR}/container-images.txt"
 cat >"${BUNDLE_DIR}/RELEASE-MANIFEST.env" <<EOF

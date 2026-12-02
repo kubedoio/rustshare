@@ -49,6 +49,7 @@ class ReleaseBundleTest(unittest.TestCase):
             self.assertIn(prefix + "LICENSE", files)
             self.assertIn(prefix + "scripts/elembra.sh", files)
             self.assertIn(prefix + "docs/runbooks/customer-alpha.md", files)
+            self.assertIn(prefix + "docs/runbooks/docker-resource-safety.md", files)
             self.assertNotIn(prefix + ".env", files)
             self.assertFalse(any(name.startswith(prefix + "backend/") for name in files))
             self.assertFalse(any(name.startswith(prefix + "frontend/") for name in files))
