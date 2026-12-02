@@ -49,7 +49,7 @@ for conflict_kind in containers volumes networks query-failure; do
 		containers) expected_resource="existing-container"; failure_kind=none ;;
 		volumes) expected_resource="existing-volume"; failure_kind=none ;;
 		networks) expected_resource="existing-network"; failure_kind=none ;;
-		query-failure) expected_resource="Unable to check Docker containers"; failure_kind=containers ;;
+		query-failure) expected_resource="Unable to inventory Docker containers"; failure_kind=containers ;;
 	esac
 
 	project_name="rustshare-restore-drill-test-${conflict_kind}"
@@ -79,9 +79,9 @@ for conflict_kind in containers volumes networks query-failure; do
 	[[ "${output}" == *"${expected_resource}"* ]]
 	[[ "${output}" == *"${project_name}"* ]]
 	if [[ "${conflict_kind}" == "query-failure" ]]; then
-		[[ "${output}" == *"Refusing to start restore drill"* ]]
+		[[ "${output}" == *"refusing cleanup"* ]]
 	else
-		[[ "${output}" == *"Inspect and explicitly remove resources"* ]]
+		[[ "${output}" == *"refusing to reuse or remove them"* ]]
 	fi
 	if rg -q 'compose (build|down)|restore-stack\.sh' "${case_dir}/docker-calls"; then
 		echo "Restore drill ran beyond the collision preflight for ${conflict_kind}." >&2
@@ -186,6 +186,7 @@ case_bin="${case_dir}/bin"
 fake_root="${case_dir}/fake-root"
 mkdir -p "${case_bin}" "${case_dir}/backup" "${case_dir}/reports" "${fake_root}/scripts"
 cp "${PROJECT_ROOT}/scripts/run-restore-drill.sh" "${fake_root}/scripts/run-restore-drill.sh"
+cp "${PROJECT_ROOT}/scripts/docker-project-safety.sh" "${fake_root}/scripts/docker-project-safety.sh"
 for helper in verify-backup-bundle.sh restore-stack.sh post-restore-smoke.sh run-beta-smoke.sh; do
 	printf '#!/usr/bin/env bash\nexit 0\n' >"${fake_root}/scripts/${helper}"
 	chmod +x "${fake_root}/scripts/${helper}"
@@ -232,6 +233,7 @@ set -e
 
 if [[ "${status}" -eq 0 ]]; then
 	echo "Expected a restore drill to fail when cleanup fails." >&2
+	cat "${docker_calls_file}" >&2
 	exit 1
 fi
 [[ "$(grep -Fc 'compose down -v --remove-orphans' "${docker_calls_file}")" == "1" ]]

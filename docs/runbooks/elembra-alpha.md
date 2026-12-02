@@ -450,6 +450,8 @@ Full classification: Alpha readiness doc §8. Relevant here:
 # then ./scripts/elembra.sh init --with-chat && ./scripts/elembra.sh up
 ```
 
+For host cleanup beyond this exact deployment, follow [Docker Resource Cleanup Safety](docker-resource-safety.md). Do not use host-wide prune commands or remove resources based on their names.
+
 Relay identity keys: regenerating `BUZZ_RELAY_PRIVATE_KEY` changes the relay's
 identity; rotate `RELAY_OWNER_PUBKEY`/bridge keys together (they are the same
 keypair).

@@ -127,6 +127,9 @@ curl -fsS https://pilot.example/health/ready
 For a planned host restart, stop the stack only after a verified backup. Do
 not use docker compose down -v on the pilot host except as part of an approved
 restore procedure: it deletes named volumes.
+See [Docker Resource Cleanup Safety](../runbooks/docker-resource-safety.md)
+before any destructive host cleanup; qualify each resource by exact project
+labels and IDs and verify retained state first.
 
 ## Pilot validation
 

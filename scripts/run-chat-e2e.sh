@@ -29,14 +29,26 @@ cd "$(dirname "$0")/.."
 ELEMBRA_API="${ELEMBRA_API:-http://localhost:8080/api/v1}"
 
 echo "== 1. start disposable relay =="
-# Clear a leftover container from a previous interrupted run (SIGKILL before
-# the EXIT trap) so `docker run --name` does not fail.
-docker rm -f rustshare-buzz-proof >/dev/null 2>&1 || true
-docker run -d --rm --name rustshare-buzz-proof \
+RELAY_CONTAINER_NAME="rustshare-buzz-proof-${BASHPID}"
+RELAY_CONTAINER_ID=""
+cleanup_relay() {
+  if [[ -z "${RELAY_CONTAINER_ID}" ]]; then
+    return 0
+  fi
+  docker inspect --format '{{.Id}} {{index .Config.Labels "org.rustshare.owner"}}' "${RELAY_CONTAINER_ID}" |
+    grep -Fx "${RELAY_CONTAINER_ID} rustshare-chat-e2e" >/dev/null || {
+      echo "Refusing to stop relay container without matching identity and owner label: ${RELAY_CONTAINER_ID}" >&2
+      return 1
+    }
+  docker stop "${RELAY_CONTAINER_ID}" >/dev/null
+}
+trap cleanup_relay EXIT
+RELAY_CONTAINER_ID="$(docker run -d --rm --name "${RELAY_CONTAINER_NAME}" \
+  --label org.rustshare.owner=rustshare-chat-e2e \
+  --label org.rustshare.run-id="${BASHPID}" \
   -e BUZZ_REQUIRE_RELAY_MEMBERSHIP=true \
   -p "${BUZZ_RELAY_PORT:-7447}:7447" \
-  "$BUZZ_RELAY_IMAGE" >/dev/null
-trap 'docker stop rustshare-buzz-proof >/dev/null 2>&1 || true' EXIT
+  "$BUZZ_RELAY_IMAGE")"
 
 echo "== 2. publish a signed event (kind 9 with a UUID BUZZ_CHANNEL_ID, else kind 1) =="
 # Retry while the relay is still booting: the probe exits 1 on any failure,

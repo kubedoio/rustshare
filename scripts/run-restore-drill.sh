@@ -4,6 +4,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+source "${SCRIPT_DIR}/docker-project-safety.sh"
 
 usage() {
 	cat <<'EOF'
@@ -141,36 +142,7 @@ DRILL_BACKEND_IMAGE_ID="unknown"
 DRILL_BACKEND_IMAGE_REVISION="unknown"
 
 require_unused_drill_project() {
-	local project_label="label=com.docker.compose.project=${DRILL_PROJECT_NAME}"
-	local resources
-	local resource_type
-	local -a resources_cmd
-	local found_resources=false
-
-	for resource_type in containers volumes networks; do
-		case "${resource_type}" in
-			containers) resources_cmd=(docker ps -aq --filter "${project_label}") ;;
-			volumes) resources_cmd=(docker volume ls -q --filter "${project_label}") ;;
-			networks) resources_cmd=(docker network ls -q --filter "${project_label}") ;;
-		esac
-
-		if ! resources="$("${resources_cmd[@]}")"; then
-			echo "Unable to check Docker ${resource_type} for project '${DRILL_PROJECT_NAME}'. Refusing to start restore drill." >&2
-			return 1
-		fi
-
-		if [[ -n "${resources}" ]]; then
-			echo "Found existing Docker ${resource_type} for restore drill project '${DRILL_PROJECT_NAME}':" >&2
-			printf '%s\n' "${resources}" >&2
-			found_resources=true
-		fi
-	done
-
-	if [[ "${found_resources}" == "true" ]]; then
-		echo "Inspect and explicitly remove resources labeled '${project_label}' after confirming they belong to this isolated drill project, then retry." >&2
-		return 1
-	fi
-	return 0
+	docker_assert_project_empty "${DRILL_PROJECT_NAME}"
 }
 
 cleanup() {
@@ -178,7 +150,9 @@ cleanup() {
 		return 0
 	fi
 
-	docker compose down -v --remove-orphans >/dev/null
+	docker_assert_project_ownership "${DRILL_PROJECT_NAME}" || return 1
+	docker compose down -v --remove-orphans >/dev/null || return 1
+	docker_assert_project_empty "${DRILL_PROJECT_NAME}" || return 1
 }
 
 on_error() {
