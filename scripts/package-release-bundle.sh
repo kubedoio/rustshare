@@ -48,7 +48,7 @@ RUSTSHARE_BACKEND_IMAGE=${BACKEND_IMAGE}
 ELEMBRA_CHAT_OBSERVER_IMAGE=${OBSERVER_IMAGE}
 EOF
 cat >"${BUNDLE_DIR}/INSTALL-RELEASE.md" <<EOF
-# Early Access deployment bundle v${VERSION}
+# RustShare deployment bundle v${VERSION}
 
 Source commit: \`${SOURCE_COMMIT}\`.
 
