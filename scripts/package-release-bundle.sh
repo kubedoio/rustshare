@@ -74,7 +74,9 @@ The release Compose profile uses digest-pinned images and binds nginx to
 users. Read \`docs/runbooks/customer-alpha.md\` for administrator setup,
 monitoring, support, and known limitations; use \`docs/runbooks/backup-restore.md\`
 and \`docs/upgrading.md\` for recovery and upgrade procedures. The GitHub
-release page contains the release notes and image provenance.
+release page contains the release notes and image provenance. The archive's
+GitHub build-provenance attestation is separate from the registry-bound OCI
+image attestations.
 EOF
 
 (
