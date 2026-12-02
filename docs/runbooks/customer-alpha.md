@@ -51,7 +51,8 @@ ELEMBRA_CHAT_OBSERVER_IMAGE=ghcr.io/kubedoio/rustshare-chat-observer@sha256:<pub
 
 Configure DNS and the documented reverse proxy before inviting users. Use
 HTTPS for the web/API origin and WSS for Chat. Keep backend and relay listener
-ports bound to the host/proxy boundary; do not expose PostgreSQL, Redis, or
+ports bound to the host/proxy boundary; the release launcher binds nginx to
+`127.0.0.1:8080` for a same-host TLS proxy. Do not expose PostgreSQL, Redis, or
 RustFS publicly.
 
 ## OIDC
