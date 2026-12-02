@@ -63,6 +63,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Verify pilot image publication is manually gated
         run: python3 scripts/test_redact_pilot_logs.py
+      - name: Test release deployment bundle
+        run: python3 scripts/test_release_bundle.py
       - name: Verify production deployment safeguards
         env:
           POSTGRES_PASSWORD: compose-validation-only

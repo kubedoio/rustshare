@@ -722,7 +722,14 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
+      - name: Checkout release source for deployment bundle
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate-tag.outputs.commit }}
+
       - name: Download binary artifacts
         uses: actions/download-artifact@v8
         with:
@@ -753,6 +760,25 @@ jobs:
           ${IMAGE_NAME}@${BACKEND_DIGEST}
           ${OBSERVER_IMAGE_NAME}@${OBSERVER_DIGEST}
           EOF
+
+      - name: Package no-checkout deployment bundle
+        env:
+          RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
+          SOURCE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
+          BACKEND_DIGEST: ${{ needs.build-and-push-image.outputs.digest }}
+          OBSERVER_DIGEST: ${{ needs.build-and-push-image.outputs.observer_digest }}
+        run: |
+          scripts/package-release-bundle.sh \
+            "${RELEASE_VERSION}" \
+            "${SOURCE_COMMIT}" \
+            "${IMAGE_NAME}@${BACKEND_DIGEST}" \
+            "${OBSERVER_IMAGE_NAME}@${OBSERVER_DIGEST}" \
+            ./artifacts
+
+      - name: Attest deployment bundle archive
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ./artifacts/rustshare-v${{ needs.validate-tag.outputs.version }}-deployment-bundle.tar.gz
 
       - name: Check if release already exists
         id: check_release
@@ -788,3 +814,5 @@ jobs:
             ./artifacts/rustshare-server-*
             ./artifacts/sbom-*.spdx.json
             ./artifacts/container-images.txt
+            ./artifacts/rustshare-v${{ needs.validate-tag.outputs.version }}-deployment-bundle.tar.gz
+            ./artifacts/rustshare-v${{ needs.validate-tag.outputs.version }}-deployment-bundle.tar.gz.sha256
