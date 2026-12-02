@@ -33,6 +33,15 @@ class ReleaseBundleTest(unittest.TestCase):
                 }
             prefix = "rustshare-v0.8.0-alpha.8-deployment-bundle/"
             self.assertIn(prefix + "docker-compose.prod.yml", files)
+            self.assertIn(prefix + "docker-compose.monitoring.yml", files)
+            for filename in (
+                "docker-compose.conformance.yml",
+                "docker-compose.dev.yml",
+                "docker-compose.frontend.yml",
+                "docker-compose.fws-candidate.yml",
+                "docker-compose.restore-drill.yml",
+            ):
+                self.assertNotIn(prefix + filename, files)
             launcher = files[prefix + "scripts/elembra.sh"].decode()
             self.assertIn('files+=(-f docker-compose.prod.yml)', launcher)
             self.assertIn('ELEMBRA_DEPLOYMENT_PROFILE:-source', launcher)

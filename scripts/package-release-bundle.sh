@@ -28,9 +28,17 @@ BUNDLE_DIR="${STAGING_DIR}/${BUNDLE_NAME}"
 mkdir -p "${BUNDLE_DIR}/config" "${BUNDLE_DIR}/docs/runbooks"
 
 cp "${ROOT}/.env.example" "${ROOT}/README.md" "${ROOT}/CHANGELOG.md" "${ROOT}/LICENSE" "${BUNDLE_DIR}/"
-shopt -s nullglob
-COMPOSE_FILES=("${ROOT}"/docker-compose*.yml)
-(( ${#COMPOSE_FILES[@]} > 0 ))
+COMPOSE_FILES=(
+	"${ROOT}/docker-compose.yml"
+	"${ROOT}/docker-compose.prod.yml"
+	"${ROOT}/docker-compose.alpha.yml"
+	"${ROOT}/docker-compose.dogfood.yml"
+	"${ROOT}/docker-compose.pilot.yml"
+	"${ROOT}/docker-compose.monitoring.yml"
+)
+for compose_file in "${COMPOSE_FILES[@]}"; do
+	[[ -f "${compose_file}" ]] || { echo "Missing release Compose file: ${compose_file}" >&2; exit 1; }
+done
 cp "${COMPOSE_FILES[@]}" "${BUNDLE_DIR}/"
 cp -R "${ROOT}/docker" "${ROOT}/scripts" "${BUNDLE_DIR}/"
 cp "${ROOT}/config/buzz-compatibility.env" "${BUNDLE_DIR}/config/"
