@@ -33,12 +33,22 @@ scrape_configs:
           service: elembra-backend
 
   - job_name: elembra-nginx
-    metrics_path: /nginx-status
-    scheme: http
+    # nginx stub_status is plain text, not Prometheus exposition. Probe it
+    # through the existing blackbox exporter so this target measures nginx.
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
     static_configs:
-      - targets: ["nginx:80"]
+      - targets: ["http://nginx:80/nginx-status"]
         labels:
           service: elembra-nginx
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
 
   - job_name: elembra-alertmanager
     static_configs:

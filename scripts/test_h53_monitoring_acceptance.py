@@ -1,6 +1,8 @@
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from h53_monitoring_acceptance import verify_exposition
+from h53_monitoring_acceptance import prometheus_start_time, verify_exposition
 
 
 class MetricsExpositionTest(unittest.TestCase):
@@ -36,6 +38,35 @@ class MetricsExpositionTest(unittest.TestCase):
                 ),
                 "synthetic-marker",
             )
+
+
+class NginxMonitoringConfigTest(unittest.TestCase):
+    def test_nginx_status_is_probed_and_alerted_on_probe_result(self):
+        root = Path(__file__).resolve().parents[1]
+        scrape_config = (root / "docker/monitoring/prometheus.yml").read_text()
+        alert_config = (root / "docker/monitoring/alerts.yml").read_text()
+        nginx_job = (
+            scrape_config.split('job_name: elembra-nginx', 1)[1]
+            .split('job_name:', 1)[0]
+        )
+
+        self.assertIn('metrics_path: /probe', nginx_job)
+        self.assertIn('http://nginx:80/nginx-status', nginx_job)
+        self.assertIn('replacement: blackbox-exporter:9115', nginx_job)
+        self.assertIn(
+            'expr: up{job="elembra-nginx"} == 0 or probe_success{job="elembra-nginx"} == 0',
+            alert_config,
+        )
+
+
+class PrometheusRuntimeInfoTest(unittest.TestCase):
+    @patch(
+        "h53_monitoring_acceptance.get",
+        return_value=(200, b'{"status":"success","data":{"startTime":"2026-12-01T20:12:37Z"}}'),
+    )
+    def test_reads_process_start_from_runtime_info_api(self, get):
+        self.assertEqual(prometheus_start_time("http://prometheus"), 1796155957.0)
+        get.assert_called_once_with("http://prometheus/api/v1/status/runtimeinfo")
 
 
 if __name__ == "__main__":

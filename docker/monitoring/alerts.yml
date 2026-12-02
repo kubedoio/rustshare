@@ -37,7 +37,7 @@ groups:
             JSON and component logs.
 
       - alert: ElembraNginxDown
-        expr: up{job="elembra-nginx"} == 0
+        expr: up{job="elembra-nginx"} == 0 or probe_success{job="elembra-nginx"} == 0
         for: 2m
         labels:
           severity: critical

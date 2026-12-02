@@ -9,6 +9,7 @@ the saved checkpoint. The script never starts or restarts services.
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import re
@@ -77,13 +78,13 @@ def verify_exposition(exposition: str, marker: str) -> None:
 
 
 def prometheus_start_time(prometheus_url: str) -> float:
-    status, body = get(f"{prometheus_url}/metrics")
+    status, body = get(f"{prometheus_url}/api/v1/status/runtimeinfo")
     if status != 200:
-        raise RuntimeError(f"Prometheus /metrics returned HTTP {status}")
-    match = re.search(rb"(?m)^process_start_time_seconds\s+([0-9.]+)$", body)
-    if not match:
-        raise RuntimeError("Prometheus exposition omitted process_start_time_seconds")
-    return float(match.group(1))
+        raise RuntimeError(f"Prometheus runtime info returned HTTP {status}")
+    start_time = json.loads(body).get("data", {}).get("startTime")
+    if not start_time:
+        raise RuntimeError("Prometheus runtime info omitted startTime")
+    return datetime.datetime.fromisoformat(start_time.replace("Z", "+00:00")).timestamp()
 
 
 def query_range(prometheus_url: str, expression: str, start: float, end: float) -> list[tuple[float, float]]:
@@ -168,7 +169,7 @@ def main() -> None:
     readiness_up = wait_for_healthy_query(
         prometheus_url, 'probe_success{job="elembra-readiness"}'
     )
-    nginx_up = wait_for_healthy_query(prometheus_url, 'up{job="elembra-nginx"}')
+    nginx_up = wait_for_healthy_query(prometheus_url, 'probe_success{job="elembra-nginx"}')
     alertmanager_up = wait_for_healthy_query(
         prometheus_url, 'up{job="elembra-alertmanager"}'
     )
