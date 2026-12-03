@@ -76,8 +76,8 @@ reqwest = { version = "0.12", features = ["json", "multipart", "stream", "rustls
 # Utilities
 uuid = { version = "1.23", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
-chrono-tz = "0.9"
-rrule = "0.13"
+chrono-tz = "0.10"
+rrule = "0.14"
 icalendar = "0.17"
 anyhow = "1.0"
 thiserror = "2.0"
@@ -93,17 +93,17 @@ futures = "0.3"
 futures-util = "0.3"
 
 # File system
-notify = { version = "8.2", features = ["macos_fsevent"] }
+notify = { version = "9.0", features = ["macos_fsevent"] }
 walkdir = "2.5"
 directories = "6.0"
 pathdiff = "0.2"
 
 # Configuration
 clap = { version = "4.6", features = ["derive", "env"] }
-dirs = "6.0"
+dirs = "7.0"
 
 # Process management
-nix = { version = "0.31", features = ["process", "signal"] }
+nix = { version = "0.32", features = ["process", "signal"] }
 
 # OpenAPI generation
 utoipa = { version = "5.0", features = ["uuid", "chrono"] }
