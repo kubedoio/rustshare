@@ -286,6 +286,9 @@ Before pushing a stable tag, complete every step:
 
 8. **Verify the published artifacts**
    - **GitHub Release:** Auto-generated from the tag.
+   - **Deployment bundle:** Download `rustshare-v<version>-deployment-bundle.tar.gz`
+     and its `.sha256` file, verify the checksum, and confirm the bundled
+     `container-images.txt` contains the published image digests.
    - **Docker tags:** `X.Y.Z`, `X.Y`, `X`, `latest`, and `sha-<short>` on both
      `ghcr.io/kubedoio/rustshare-backend` and
      `ghcr.io/kubedoio/rustshare-chat-observer`.
