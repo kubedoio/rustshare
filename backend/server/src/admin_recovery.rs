@@ -65,6 +65,6 @@ mod tests {
         assert_eq!(parse_password(line).unwrap().len(), 1);
         assert!(parse_password(Vec::new()).is_err());
         assert!(parse_password(b"first\nsecond\n".to_vec()).is_err());
-        assert!(parse_password(vec![b'x'; 1025]).is_err());
+        assert!(parse_password(vec![u8::MAX; 1025]).is_err());
     }
 }
