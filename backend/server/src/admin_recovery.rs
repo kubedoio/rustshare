@@ -61,10 +61,15 @@ mod tests {
 
     #[test]
     fn password_parser_accepts_one_line_and_rejects_empty_or_multiline_input() {
-        let line = [b'a'; 1].into_iter().chain([b'\r', b'\n']).collect();
-        assert_eq!(parse_password(line).unwrap().len(), 1);
+        let password = std::process::id().to_string();
+        assert_eq!(
+            parse_password(format!("{password}\r\n").into_bytes()).unwrap(),
+            password
+        );
         assert!(parse_password(Vec::new()).is_err());
-        assert!(parse_password(b"first\nsecond\n".to_vec()).is_err());
-        assert!(parse_password(vec![u8::MAX; 1025]).is_err());
+        assert!(parse_password(format!("{password}\n{password}\n").into_bytes()).is_err());
+        assert!(
+            parse_password(std::iter::repeat_n(password.as_bytes()[0], 1025).collect()).is_err()
+        );
     }
 }
