@@ -60,10 +60,15 @@ use tower_http::trace::TraceLayer;
 use tracing::info;
 use utoipa::OpenApi;
 
+mod admin_recovery;
+
 #[tokio::main]
 async fn main() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--healthcheck") {
         return healthcheck().await;
+    }
+    if std::env::args().nth(1).as_deref() == Some("admin-recover-sole-enabled") {
+        return admin_recovery::run().await;
     }
 
     // rustls 0.23 requires an explicit CryptoProvider when more than one

@@ -118,7 +118,22 @@ Default accounts (when `PASSWORD_LOGIN_ENABLED=true`):
 
 > If you ran `./scripts/pre-flight.sh`, passwords were auto-generated. Retrieve the admin password from the secure bootstrap file inside the backend container: `scripts/read-bootstrap-password.sh "$(docker compose ps -q backend)"` (path configurable via `RUSTSHARE_BOOTSTRAP_PASSWORD_FILE`).
 >
-> **Record the admin password immediately.** The bootstrap file lives in container-local storage and does **not** survive container recreation (`docker compose down`, `--force-recreate`). Once the container is recreated, an unrecorded auto-generated password is unrecoverable. For a durable credential, set `RUSTSHARE_ADMIN_PASSWORD` in `.env` **before first start** (an empty value is treated as unset and triggers auto-generation).
+> **Record the admin password immediately.** The bootstrap file lives in container-local storage and does **not** survive container recreation (`docker compose down`, `--force-recreate`). `RUSTSHARE_ADMIN_PASSWORD` is read only when the database has no users, so changing it later does not reset an existing account. If the sole enabled administrator loses access, use the offline recovery procedure below.
+
+### Recover the sole enabled administrator
+
+Use this only when no authenticated administrator can reset the account. It requires operator access to the deployment host and the deployment's `scripts/elembra.sh` configuration. The command resolves the running backend's Compose project and exact config files from Docker labels, verifies the image and rendered configuration, stops the backend first, confirms that the same backend is the only stopped backend in that project, then restarts it even if recovery fails. It changes no user data, and atomically changes the password while invalidating that administrator's JWTs, sessions, and device tokens. It refuses to run unless exactly one enabled administrator exists. This recovery command supports a single-backend deployment: the operator must first stop every other application process or replica using the same database. The command cannot detect clients in other projects that share the database.
+
+Generate a password into a private file, then pass the file through stdin so it is not placed in shell history or printed in logs. Run the command from the deployment bundle directory; the launcher loads the same environment, image digests, Compose project, and overlays used by the deployment:
+
+```bash
+umask 077
+recovery_password_file="$(mktemp)"
+openssl rand -base64 36 > "$recovery_password_file"
+./scripts/elembra.sh admin-recover-sole-enabled "$recovery_password_file"
+```
+
+Store the password in the operator's approved password manager, sign in as the administrator, and rotate it in the account settings. Remove the temporary file afterward. This operation requires a backend image containing the recovery command; it does not compile source during installation or recovery.
 
 ## Bundled Buzz Chat
 
@@ -481,10 +496,12 @@ The most common causes of a failed first `docker compose up -d`:
   `scripts/read-bootstrap-password.sh "$(docker compose ps -q backend)"`
   (path configurable via `RUSTSHARE_BOOTSTRAP_PASSWORD_FILE`). The bootstrap
   file lives in container-local storage and does **not** survive container
-  recreation (`docker compose down`, `--force-recreate`) — an unrecorded
-  auto-generated password is unrecoverable afterward. For a durable
-  credential, set `RUSTSHARE_ADMIN_PASSWORD` in `.env` **before first start**
-  (an empty value is treated as unset). Change the password after first login.
+  recreation (`docker compose down`, `--force-recreate`). Changing
+  `RUSTSHARE_ADMIN_PASSWORD` later does not affect an initialized database.
+  Use [sole-admin recovery](#recover-the-sole-enabled-administrator) if the
+  credential was not recorded. For a durable initial credential, set
+  `RUSTSHARE_ADMIN_PASSWORD` in `.env` **before first start** (an empty value
+  is treated as unset). Change the password after first login.
 
 ### "Welcome to SvelteKit" or blank page
 
