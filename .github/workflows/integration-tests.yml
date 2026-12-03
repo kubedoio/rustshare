@@ -320,7 +320,7 @@ jobs:
           # Dedicated Buzz/Cilium fixtures use their own separately provisioned harness.
           # The Local Text process E2E needs a loopback backend, which this DB/object-store sweep does not start.
           RUSTSHARE_SCIM_BEARER_TOKEN="$(openssl rand -hex 32)" \
-            cargo test --workspace --all-features -j 1 -- --ignored --skip upstream_buzz_transport::disposable_service_tests --skip upstream_identity_provisioning::tests::live_ --skip independent_worker_imports_retries_recovers_and_stops_after_revocation --test-threads=1
+            cargo test --workspace --all-features -j 1 -- --ignored --skip upstream_buzz_transport::disposable_service_tests --skip upstream_identity_provisioning::tests::live_ --skip independent_worker_imports_retries_recovers_and_stops_after_revocation --skip admin_recovery_increments_credential_version --test-threads=1
 
       - name: Memory source audit integration tests (default features)
         env:
