@@ -9340,6 +9340,27 @@ mod tests {
             Uuid::new_v4(),
         );
         store.create_user(&user).await.unwrap();
+        let session_id = Uuid::new_v4();
+        let device_token_id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO user_sessions (id, user_id, session_token_hash, expires_at, tenant_id) VALUES ($1, $2, $3, NOW() + INTERVAL '1 hour', $4)",
+        )
+        .bind(session_id)
+        .bind(user.id)
+        .bind("recovery-session-hash")
+        .bind(user.tenant_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO device_tokens (id, user_id, token_hash, device_name) VALUES ($1, $2, $3, 'recovery test')",
+        )
+        .bind(device_token_id)
+        .bind(user.id)
+        .bind("recovery-device-hash")
+        .execute(&pool)
+        .await
+        .unwrap();
 
         store
             .recover_sole_enabled_admin_password_hash("new-hash")
@@ -9353,6 +9374,20 @@ mod tests {
                 .unwrap();
 
         assert_eq!(credential_version, 1);
+        let session_exists: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM user_sessions WHERE id = $1)")
+                .bind(session_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let device_revoked: bool =
+            sqlx::query_scalar("SELECT revoked_at IS NOT NULL FROM device_tokens WHERE id = $1")
+                .bind(device_token_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(!session_exists);
+        assert!(device_revoked);
         sqlx::query("DELETE FROM users WHERE id = $1")
             .bind(user.id)
             .execute(&pool)

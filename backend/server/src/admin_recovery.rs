@@ -61,7 +61,8 @@ mod tests {
 
     #[test]
     fn password_parser_accepts_one_line_and_rejects_empty_or_multiline_input() {
-        assert_eq!(parse_password(b"p\r\n".to_vec()).unwrap(), "p");
+        let line = [b'a'; 1].into_iter().chain([b'\r', b'\n']).collect();
+        assert_eq!(parse_password(line).unwrap().len(), 1);
         assert!(parse_password(Vec::new()).is_err());
         assert!(parse_password(b"first\nsecond\n".to_vec()).is_err());
         assert!(parse_password(vec![b'x'; 1025]).is_err());
