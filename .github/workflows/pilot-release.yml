@@ -211,7 +211,7 @@ jobs:
           echo "PILOT_ARCHIVE_CONFIG_DIGEST=${ARCHIVE_CONFIG_DIGEST}" >> "$GITHUB_ENV"
 
       - name: Generate SPDX SBOM for exact candidate archive
-        uses: anchore/sbom-action@v0.24.3
+        uses: anchore/sbom-action@v0.24.4
         with:
           image: docker-archive:/tmp/rustshare-pilot-tested-image/rustshare-backend-pilot.tar
           format: spdx-json
@@ -384,7 +384,7 @@ jobs:
           }
 
       - name: Generate production frontend lockfile SBOM
-        uses: anchore/sbom-action@v0.24.3
+        uses: anchore/sbom-action@v0.24.4
         with:
           path: /tmp/rustshare-pilot-evidence/frontend-production-lock-input
           format: spdx-json
@@ -2623,7 +2623,7 @@ jobs:
           exit-code: '0'
 
       - name: Upload Trivy SARIF
-        uses: github/codeql-action/upload-sarif@v4.39.1
+        uses: github/codeql-action/upload-sarif@v4.39.5
         if: always()
         with:
           sarif_file: trivy-results.sarif
