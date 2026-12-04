@@ -1460,6 +1460,16 @@ async fn group_membership_changes_and_audits_commit_or_roll_back_together() -> T
             remove_rolled_back,
             "failed remove must preserve membership and roll back its audit"
         );
+        let preserved_preferences: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM application_user_preferences WHERE user_id = $1",
+        )
+        .bind(created_user_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(
+            preserved_preferences, preference_count,
+            "audit failure must roll back preference removal with the account"
+        );
         let second_failure_marker: i64 =
             sqlx::query_scalar(&format!("SELECT last_value FROM {sequence_name}"))
                 .fetch_one(&pool)
@@ -1809,6 +1819,12 @@ async fn group_lifecycle_changes_and_audits_commit_or_roll_back_together() -> Te
             .await?;
         let deleted_status = app.oneshot(remove_group_request()).await?.status();
         assert_eq!(deleted_status, axum::http::StatusCode::NO_CONTENT);
+        let remaining_preferences: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM application_user_preferences WHERE user_id = $1",
+        ).bind(created_user_id).fetch_one(&pool).await?;
+        assert_eq!(remaining_preferences, 0,
+            "successful empty-account deletion removes its user-only preferences");
+
         let delete_audit_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM admin_actions
              WHERE action_type = 'group.deleted' AND actor_id = $1 AND target_id = $2
@@ -2078,6 +2094,10 @@ async fn admin_user_create_and_delete_audits_are_transactional() -> TestResult<(
                 .body(Body::empty())
                 .expect("build user delete request")
         };
+        let preference_count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM application_user_preferences WHERE user_id = $1",
+        ).bind(created_user_id).fetch_one(&pool).await?;
+        assert!(preference_count > 0, "admin creation seeds retained preferences");
         let failed_delete_status = app.clone().oneshot(delete_request()).await?.status();
         assert_eq!(
             failed_delete_status,
@@ -2841,5 +2861,59 @@ async fn admin_workflow_mutations_rollback_when_audit_insert_fails() -> TestResu
             std::panic::resume_unwind(panic);
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly configured disposable local PostgreSQL and RustFS services"]
+async fn account_retention_check_fails_closed_for_hidden_rls_dependencies() -> TestResult<()> {
+    let _serial = SERIAL.lock().await;
+    let database_url = std::env::var("DATABASE_URL")?;
+    assert_disposable_test_database(&database_url);
+    assert_local_database();
+    assert_disposable_test_object_store();
+    let state = setup_test_env().await;
+    let mut tx = state.db_pool.begin().await?;
+    let suffix = Uuid::new_v4().simple().to_string();
+    let role = format!("rs_retention_role_{suffix}");
+    let table = format!("rs_retention_rows_{suffix}");
+    let user_id = Uuid::new_v4();
+    sqlx::query("INSERT INTO users (id, username, email, password_hash, display_name) VALUES ($1, $2, $3, 'test', 'test')")
+        .bind(user_id).bind(format!("retention_{suffix}"))
+        .bind(format!("retention_{suffix}@test.local")).execute(&mut *tx).await?;
+    sqlx::query(&format!(
+        "CREATE ROLE {role} NOLOGIN NOSUPERUSER NOBYPASSRLS"
+    ))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(&format!("CREATE TABLE public.{table} (user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE)"))
+        .execute(&mut *tx).await?;
+    sqlx::query(&format!("INSERT INTO public.{table} VALUES ($1)"))
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    for statement in [
+        format!("ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY"),
+        format!("ALTER TABLE public.{table} FORCE ROW LEVEL SECURITY"),
+        format!("GRANT SELECT ON public.{table} TO {role}"),
+        format!("SET LOCAL ROLE {role}"),
+    ] {
+        sqlx::query(&statement).execute(&mut *tx).await?;
+    }
+    let visible: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM public.{table}"))
+        .fetch_one(&mut *tx)
+        .await?;
+    assert_eq!(
+        visible, 0,
+        "restricted role cannot see the retained dependency"
+    );
+    assert!(rustshare_server::services::admin_user_queries::AdminUserQueries::has_retained_dependencies(&mut tx, user_id).await?,
+        "hidden RLS dependencies must select the handler's conflict path");
+    sqlx::query("RESET ROLE").execute(&mut *tx).await?;
+    let retained: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM public.{table}"))
+        .fetch_one(&mut *tx)
+        .await?;
+    assert_eq!(retained, 1, "retained resource must remain intact");
+    tx.rollback().await?;
     Ok(())
 }

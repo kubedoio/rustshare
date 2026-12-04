@@ -216,7 +216,9 @@ jobs:
         env:
           RUSTSHARE_TEST_DISPOSABLE_DB: "1"
           RUSTSHARE_TEST_DISPOSABLE_OBJECT_STORE: "1"
-        run: cargo test -p rustshare-server --test admin_user_disable_transaction_test user_lifecycle_audit_mutations_are_atomic_and_preserve_content -- --ignored --exact --test-threads=1
+        run: |
+          cargo test -p rustshare-server --test admin_user_disable_transaction_test user_lifecycle_audit_mutations_are_atomic_and_preserve_content -- --ignored --exact --test-threads=1
+          cargo test -p rustshare-server --test admin_user_disable_transaction_test account_retention_check_fails_closed_for_hidden_rls_dependencies -- --ignored --exact --test-threads=1
 
       - name: Organization invitation lifecycle tenant isolation (PostgreSQL and RustFS)
         env:

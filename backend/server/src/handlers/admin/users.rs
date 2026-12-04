@@ -664,7 +664,7 @@ pub async fn delete_admin_user(
         .map_err(db_error)?
     {
         return Err(admin_conflict(
-            "Account has retained data or access records; disable it to revoke access. Hard deletion is not personal-data erasure",
+            "Account has retained data or access records, or retention cannot be verified; disable it to revoke access. Hard deletion is not personal-data erasure",
         ));
     }
     revoke_for_lifecycle(

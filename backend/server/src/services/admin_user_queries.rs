@@ -37,8 +37,9 @@ impl AdminUserQueries {
         connection: &mut PgConnection,
         user_id: Uuid,
     ) -> Result<bool, sqlx::Error> {
-        let references: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT ns.nspname::text, rel.relname::text, att.attname::text
+        // User-only Application preferences retain their approved CASCADE lifecycle.
+        let references: Vec<(String, String, String, bool)> = sqlx::query_as(
+        "SELECT ns.nspname::text, rel.relname::text, att.attname::text, row_security_active(rel.oid)
          FROM pg_constraint fk
          JOIN pg_class rel ON rel.oid = fk.conrelid
          JOIN pg_namespace ns ON ns.oid = rel.relnamespace
@@ -46,11 +47,17 @@ impl AdminUserQueries {
          JOIN pg_attribute target ON target.attrelid = fk.confrelid AND target.attnum = keys.foreign_key
          JOIN pg_attribute att ON att.attrelid = fk.conrelid AND att.attnum = keys.local_key
          WHERE fk.contype = 'f' AND fk.confrelid = 'users'::regclass
-           AND target.attname = 'id' AND fk.confdeltype <> 'n'",
+           AND target.attname = 'id' AND fk.confdeltype <> 'n'
+           AND NOT (fk.conrelid = 'public.application_user_preferences'::regclass
+                    AND att.attname = 'user_id' AND fk.confdeltype = 'c')",
     )
     .fetch_all(&mut *connection)
     .await?;
-        for (schema, table, column) in references {
+        // An RLS-filtered read cannot establish that destructive dependencies are absent.
+        if references.iter().any(|reference| reference.3) {
+            return Ok(true);
+        }
+        for (schema, table, column, _) in references {
             let quote = |value: &str| format!("\"{}\"", value.replace('"', "\"\""));
             let query = format!(
                 "SELECT EXISTS(SELECT 1 FROM {}.{} WHERE {} = $1)",
