@@ -64,7 +64,20 @@ rows=json.load(open(sys.argv[1]))['data']['activeTargets']
 required={'elembra-backend','elembra-nginx','elembra-alertmanager','elembra-readiness'}
 assert required <= {r['labels']['job'] for r in rows if r['health']=='up'}
 PY
-  then cp "${work}/targets.json" "${REPORT_DIR}/installed-monitoring-targets.json"; break; fi
+  then
+    curl -fsSG http://127.0.0.1:19090/api/v1/query \
+      --data-urlencode 'query=probe_success{job=~"elembra-nginx|elembra-readiness"}' > "${work}/probes.json"
+    if python3 - "${work}/probes.json" <<'PYPROBES'
+import json,sys
+rows=json.load(open(sys.argv[1]))['data']['result']
+assert {r['metric']['job'] for r in rows if float(r['value'][1]) == 1} == {'elembra-nginx','elembra-readiness'}
+PYPROBES
+    then
+      cp "${work}/targets.json" "${REPORT_DIR}/installed-monitoring-targets.json"
+      cp "${work}/probes.json" "${REPORT_DIR}/installed-monitoring-probes.json"
+      break
+    fi
+  fi
   [[ "${attempt}" != 60 ]] || exit 1
   sleep 2
 done
