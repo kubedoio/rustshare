@@ -1751,7 +1751,7 @@
         "operationId": "delete_admin_user",
         "responses": {
           "204": {
-            "description": "Deleted"
+            "description": "Deleted unreferenced account"
           },
           "401": {
             "description": "Unauthorized",
@@ -1762,6 +1762,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Retained data or access records; use disable for offboarding"
           }
         }
       },

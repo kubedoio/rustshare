@@ -617,7 +617,8 @@ pub async fn enable_admin_user(
     path = "/api/v1/admin/users/{id}",
     tag = "Users",
     responses(
-        (status = 204, description = "Deleted"),
+        (status = 204, description = "Deleted unreferenced account"),
+        (status = 409, description = "Retained data or access records; use disable for offboarding"),
         (status = 401, description = "Unauthorized", body = crate::handlers::ErrorResponse),
     ),
 )]
@@ -630,16 +631,6 @@ pub async fn delete_admin_user(
     if user_id == actor_id {
         return Err(admin_bad_request("Cannot delete your own account"));
     }
-
-    // Collect distinct storage keys before deletion
-    let storage_keys: Vec<String> = sqlx::query_scalar!(
-        "SELECT DISTINCT storage_key FROM file_versions
-         WHERE file_id IN (SELECT id FROM files WHERE owner_id = $1)",
-        user_id
-    )
-    .fetch_all(&state.db_pool)
-    .await
-    .map_err(db_error)?;
 
     let mut tx = state.db_pool.begin().await.map_err(db_error)?;
     let tenant_id: Uuid = sqlx::query_scalar("SELECT tenant_id FROM users WHERE id = $1")
@@ -666,6 +657,41 @@ pub async fn delete_admin_user(
             "Grant a replacement enabled administrator before deleting the last one",
         ));
     }
+    // Refuse destructive cascades and retained actor references; disablement is
+    // the supported offboarding path until resource retention is explicitly resolved.
+    let references: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT ns.nspname::text, rel.relname::text, att.attname::text
+         FROM pg_constraint fk
+         JOIN pg_class rel ON rel.oid = fk.conrelid
+         JOIN pg_namespace ns ON ns.oid = rel.relnamespace
+         JOIN LATERAL unnest(fk.conkey, fk.confkey) AS keys(local_key, foreign_key) ON true
+         JOIN pg_attribute target ON target.attrelid = fk.confrelid AND target.attnum = keys.foreign_key
+         JOIN pg_attribute att ON att.attrelid = fk.conrelid AND att.attnum = keys.local_key
+         WHERE fk.contype = 'f' AND fk.confrelid = 'users'::regclass
+           AND target.attname = 'id' AND fk.confdeltype <> 'n'",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(db_error)?;
+    for (schema, table, column) in references {
+        let quote = |value: &str| format!("\"{}\"", value.replace('"', "\"\""));
+        let query = format!(
+            "SELECT EXISTS(SELECT 1 FROM {}.{} WHERE {} = $1)",
+            quote(&schema),
+            quote(&table),
+            quote(&column),
+        );
+        let retained: bool = sqlx::query_scalar(&query)
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        if retained {
+            return Err(admin_conflict(
+                "Account has retained data or access records; disable it to revoke access. Hard deletion is not personal-data erasure",
+            ));
+        }
+    }
     revoke_for_lifecycle(
         &mut tx,
         tenant_id,
@@ -676,7 +702,7 @@ pub async fn delete_admin_user(
     )
     .await
     .map_err(db_error)?;
-    // Delete user (CASCADE handles files, file_versions, shares, etc.)
+    // Only unreferenced accounts reach physical deletion.
     let deleted = sqlx::query!("DELETE FROM users WHERE id = $1", user_id)
         .execute(&mut *tx)
         .await
@@ -692,27 +718,12 @@ pub async fn delete_admin_user(
         "user.deleted",
         Some("user"),
         Some(user_id),
-        json!({"storage_keys_count": storage_keys.len()}),
+        json!({"storage_keys_count": 0}),
         request_correlation_id(&headers),
     )
     .await
     .map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
-
-    // Spawn background blob cleanup
-    let object_store = std::sync::Arc::clone(&state.object_store);
-    tokio::spawn(async move {
-        let mut failed_keys = Vec::new();
-        for key in storage_keys {
-            if let Err(e) = object_store.delete(&key).await {
-                tracing::error!(error = %e, key = %key, "Failed to delete object storage key during user deletion cleanup");
-                failed_keys.push(key);
-            }
-        }
-        if !failed_keys.is_empty() {
-            tracing::error!(failed_count = failed_keys.len(), keys = ?failed_keys, "Blob cleanup completed with failures");
-        }
-    });
 
     Ok(StatusCode::NO_CONTENT)
 }

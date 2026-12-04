@@ -8,6 +8,8 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Reject administrator hard deletion of accounts with retained data or access records with HTTP 409, preserving shared resources and historical actors; use disablement for offboarding.
+
 - Add supported offline recovery for the sole enabled administrator, invalidating JWTs, browser sessions, and device tokens, plus an on-demand deployment resource snapshot.
 - Add an opt-in zsh Shell Memory collector with local redaction, exclusions, a private SQLite queue, and leased Files publication through Connectors.
 - Add local-ID-only listing and last, selected, and per-shell-session forget requests for Shell Memory; offline forget retries retain no queued command content.

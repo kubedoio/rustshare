@@ -583,3 +583,9 @@ on failure, and removes its Compose project and volumes. Set
 `RUSTSHARE_BUZZ_CONFORMANCE_KEEP=1` only when debugging a failed run. Its
 isolated host ports default to 15432, 19000, 19001, 17447, 18088, and 19102,
 so an existing Alpha stack on 5432/9000/9001/7447 is not reused or modified.
+
+### Account removal and retention
+
+Administrator hard deletion only removes accounts without retained dependent data or access records. Otherwise DELETE returns HTTP 409 without changing the account or its resources. This guard prevents destructive ownership cascades (including foreign-owned resources nested in an owned folder) and preserves historical version actor references. It also covers dependencies added by future migrations.
+
+Use the supported disable endpoint for offboarding: it revokes authentication credentials and access while retaining account identity, Files, Notes and history. Disablement is reversible and is not account deletion. Historical actor references remain attributable; no anonymization is implied. Personal-data erasure is a separate operator retention process, including backups and audit records, and neither a successful deletion of an empty account nor disablement demonstrates comprehensive erasure. Accounts with retained dependencies require explicit resource/retention disposition before physical deletion.
