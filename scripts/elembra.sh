@@ -12,9 +12,9 @@ usage() {
 	cat <<'EOF'
 Usage: ./scripts/elembra.sh <init|up|status|down|admin-recover-sole-enabled|reset|rotate-chat-keys|support-bundle>
 
-  init [--with-chat]       create .env and, when requested, bootstrap Chat identities
-      [--release]          use the immutable published Elembra image from RUSTSHARE_BACKEND_IMAGE
-  up                       start the supported Elembra + bundled Buzz stack
+  init [--with-chat|--core-only] create .env and, when requested, bootstrap Chat identities
+      [--release]          use an immutable registry-pinned Elembra image from RUSTSHARE_BACKEND_IMAGE
+  up                       start the configured core or bundled Buzz stack
   status                   show service and Chat observer health
   resources                show host, container, and PostgreSQL resource use
   down                     stop services without deleting data
@@ -47,7 +47,7 @@ load_env() {
 			echo "Release profile requires RUSTSHARE_BACKEND_IMAGE pinned by OCI digest." >&2
 			exit 2
 		fi
-		if [[ ! "${ELEMBRA_CHAT_OBSERVER_IMAGE:-}" =~ @sha256:[0-9a-fA-F]{64}$ ]]; then
+		if [[ "${ELEMBRA_CORE_ONLY:-false}" != true && ! "${ELEMBRA_CHAT_OBSERVER_IMAGE:-}" =~ @sha256:[0-9a-fA-F]{64}$ ]]; then
 			echo "Release profile requires ELEMBRA_CHAT_OBSERVER_IMAGE pinned by OCI digest." >&2
 			exit 2
 		fi
@@ -60,7 +60,9 @@ compose() {
 	if [[ "${ELEMBRA_DEPLOYMENT_PROFILE:-source}" == "release" ]]; then
 		files+=(-f docker-compose.prod.yml)
 	fi
-	files+=(-f docker-compose.alpha.yml -f docker-compose.dogfood.yml)
+	if [[ "${ELEMBRA_CORE_ONLY:-false}" != true ]]; then
+		files+=(-f docker-compose.alpha.yml -f docker-compose.dogfood.yml)
+	fi
 	if [[ "${ELEMBRA_DEPLOYMENT_PROFILE:-source}" == "release" ]]; then
 		files+=(-f docker-compose.pilot.yml)
 	fi
@@ -74,7 +76,7 @@ prepare_running_compose() {
 	local backend_id project working_dir config_files compose_file
 	local -a backend_ids compose_files image_ids
 	mapfile -t backend_ids < <(
-		docker ps -q \
+		docker ps --no-trunc -q \
 			--filter "label=com.docker.compose.project.working_dir=${ROOT}" \
 			--filter "label=com.docker.compose.service=backend"
 	)
@@ -109,7 +111,7 @@ prepare_running_compose() {
 	RUNNING_PROJECT="${project}"
 	RUNNING_BACKEND_IMAGE_ID="$(docker inspect --format '{{.Image}}' "${backend_id}")"
 	mapfile -t image_ids < <("${RUNNING_COMPOSE[@]}" images -q backend)
-	if [[ "${#image_ids[@]}" -ne 1 || "${image_ids[0]}" != "${RUNNING_BACKEND_IMAGE_ID}" ]]; then
+	if [[ "${#image_ids[@]}" -ne 1 || "$(docker image inspect "${image_ids[0]}" --format '{{.Id}}')" != "${RUNNING_BACKEND_IMAGE_ID}" ]]; then
 		echo "Compose image does not match the running backend image; refusing operation." >&2
 		return 1
 	fi
@@ -128,7 +130,7 @@ verify_running_compose() {
 	config_hash="$("${RUNNING_COMPOSE[@]}" config | sha256sum)"
 	config_hash="${config_hash%% *}"
 	mapfile -t image_ids < <("${RUNNING_COMPOSE[@]}" images -q backend)
-	if [[ "${config_hash}" != "${RUNNING_COMPOSE_CONFIG_HASH}" || "${#image_ids[@]}" -ne 1 || "${image_ids[0]}" != "${RUNNING_BACKEND_IMAGE_ID}" ]]; then
+	if [[ "${config_hash}" != "${RUNNING_COMPOSE_CONFIG_HASH}" || "${#image_ids[@]}" -ne 1 || "$(docker image inspect "${image_ids[0]}" --format '{{.Id}}')" != "${RUNNING_BACKEND_IMAGE_ID}" ]]; then
 		echo "Compose configuration or backend image changed; refusing operation." >&2
 		return 1
 	fi
@@ -144,10 +146,10 @@ verify_running_compose() {
 verify_backend_stopped() {
 	local running_ids all_ids running
 	local -a containers
-	running_ids="$(docker ps -q \
+	running_ids="$(docker ps --no-trunc -q \
 		--filter "label=com.docker.compose.project=${RUNNING_PROJECT}" \
 		--filter 'label=com.docker.compose.service=backend')"
-	all_ids="$(docker ps -aq \
+	all_ids="$(docker ps --no-trunc -aq \
 		--filter "label=com.docker.compose.project=${RUNNING_PROJECT}" \
 		--filter 'label=com.docker.compose.service=backend')"
 	mapfile -t containers <<<"${all_ids}"
@@ -176,15 +178,21 @@ wait_for_chat() {
 
 init() {
 	local with_chat=false
+	local core_only=false
 	local release=false
 	while (($#)); do
 		case "$1" in
 			--with-chat) with_chat=true ;;
+			--core-only) core_only=true ;;
 			--release) release=true ;;
 			*) usage; exit 2 ;;
 		esac
 		shift
 	done
+	if [[ "${core_only}" == true && "${with_chat}" == true ]]; then
+		echo "--core-only and --with-chat are mutually exclusive." >&2
+		exit 2
+	fi
 	if [[ ! -f .env ]]; then cp .env.example .env; fi
 	if [[ "${release}" == true ]]; then
 		local backend_image="${RUSTSHARE_BACKEND_IMAGE:-}"
@@ -203,7 +211,7 @@ init() {
 			echo "RUSTSHARE_BACKEND_IMAGE must be pinned by OCI digest; tags are not supported." >&2
 			exit 2
 		fi
-		if [[ ! "${observer_image}" =~ @sha256:[0-9a-fA-F]{64}$ ]]; then
+		if [[ "${core_only}" != true && ! "${observer_image}" =~ @sha256:[0-9a-fA-F]{64}$ ]]; then
 			echo "ELEMBRA_CHAT_OBSERVER_IMAGE must be pinned by OCI digest; tags are not supported." >&2
 			exit 2
 		fi
@@ -222,6 +230,10 @@ init() {
 		else
 			printf 'ELEMBRA_DEPLOYMENT_PROFILE=release\n' >>.env
 		fi
+	fi
+	if [[ "${core_only}" == true || "${with_chat}" == true ]]; then
+		sed -i '/^ELEMBRA_CORE_ONLY=/d' .env
+		printf '\nELEMBRA_CORE_ONLY=%s\n' "${core_only}" >> .env
 	fi
 	./scripts/pre-flight.sh >/dev/null
 	if [[ "${with_chat}" == true ]]; then
@@ -249,6 +261,14 @@ case "${1:-}" in
 		;;
 	up)
 		load_env
+		if [[ "${ELEMBRA_CORE_ONLY:-false}" == true ]]; then
+			if [[ "${ELEMBRA_DEPLOYMENT_PROFILE:-source}" == release ]]; then
+				compose up -d postgres rustfs backend nginx
+			else
+				compose up -d --build postgres rustfs backend nginx
+			fi
+			exit 0
+		fi
 		if [[ ! -f "${CHAT_ENV}" ]]; then
 			init --with-chat
 			load_env

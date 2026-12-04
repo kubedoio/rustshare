@@ -409,3 +409,74 @@ Result:
   `sha-148746f` tag (historical evidence of the original build).
 - Elembra v0.8.0-alpha.1 was **not** made `latest`; it remains a prerelease
   with its own immutable tags.
+
+### Non-public candidate installation
+
+An unpublished Pilot archive can be admitted to an operator-controlled private
+TLS registry without rebuilding or weakening release image validation. Install
+`gh`, `skopeo`, and Python 3; authenticate `gh` for Actions attestations and
+both `skopeo login REGISTRY` and `docker login REGISTRY` using the approved
+staging credentials. Docker also needs registry authentication when pulling the
+returned immutable reference. Configure the
+registry CA in the standard containers/Docker trust directories when needed.
+The staging registry must restrict access to the qualification operators.
+
+Check out the protected source recorded by the successful Pilot run and download
+its complete tested-image artifact. From the tooling checkout, run:
+
+```bash
+python3 scripts/stage-qualified-pilot.py \
+  --artifact-dir /path/to/tested-image-artifact \
+  --source-root /path/to/qualified-source \
+  --destination staging.example/private/rustshare-backend:alpha8-candidate
+```
+
+The command verifies source-bound evidence and GitHub producer attestations,
+then copies every OCI manifest with `--preserve-digests` and verifies the registry
+root. Its stdout is the immutable install reference. Set
+`RUSTSHARE_BACKEND_IMAGE` to that reference for the existing release profile;
+retain the separately qualified observer reference. TLS and digest validation
+remain enabled. Do not treat archive attestations as registry-bound attestations.
+Retain the archive, tested-image metadata, producer run/attempt, registry root,
+platform manifest/config, and installed container identity with acceptance evidence.
+Public promotion must copy this same graph with digests preserved and verify its
+root; it must not rebuild the tested backend.
+
+`Candidate archive installation` exercises admission on a GitHub-hosted runner
+using a runner-local TLS registry bound to loopback. It installs the retained
+protected candidate, runs the existing synthetic Files/Notes/sharing/lifecycle
+journey and restart persistence checks, and records actual storage mounts. This
+is core-stack candidate admission evidence; it does not establish full operator,
+Chat, browser, monitoring, backup/restore or independent approval acceptance.
+
+For the bounded core release without Chat, initialize with
+`./scripts/elembra.sh init --release --core-only`, then run
+`./scripts/elembra.sh up`. This explicitly persisted mode starts only PostgreSQL,
+RustFS, backend and nginx, and does not require an observer image. It retains
+production secure-cookie and loopback proxy defaults; configure HTTPS before
+operator use. To opt into Chat later, provide its qualified observer digest and
+run `init --release --with-chat`. The installed acceptance job uses a documented
+runner-local HTTP overlay only, with synthetic credentials and isolated volumes.
+
+A core-only candidate bundle can be generated without an observer artifact:
+
+```bash
+scripts/package-release-bundle.sh --core-only 0.8.0-alpha.8 SOURCE_SHA \
+  staging.example/private/rustshare-backend@sha256:DIGEST OUTPUT_DIRECTORY
+```
+
+Replace the uppercase placeholders with the verified source, full digest and
+output directory. The original five-argument bundled-Chat packaging command
+remains unchanged. The core bundle records both the backend source and deployment
+tooling commit, includes the isolated restore Compose profile, and explicitly
+excludes Chat from its installation instructions. Verify the archive checksum and
+every internal `SHA256SUMS` entry before installation.
+
+For an explicitly authorized core Early Access publication, use the existing
+protected `Pilot Release` publication gate with `qualification_run_id` set to the
+installed producer run. Its promotion admits the retained attested archive and
+copies aliases with OCI digests preserved. Use that exact resulting GHCR digest
+for the core bundle. This is separate from the full Release workflow's
+multi-platform backend/observer qualification; do not rebuild the tested Pilot
+backend merely to enter that route. No publication authorization is implied by
+candidate admission or bundle generation.
