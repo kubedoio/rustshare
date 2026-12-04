@@ -14,14 +14,14 @@ jobs:
     - uses: actions/checkout@v7
     - uses: actions/checkout@v7
       with:
-        ref: e76b28ce7cdbe2843400d5b19e206c49ac349904
+        ref: ${{ env.QUALIFIED_SOURCE_SHA }}
         path: source
     - uses: actions/download-artifact@v8
       with:
-        name: rustshare-pilot-tested-image-e76b28ce7cdbe2843400d5b19e206c49ac349904-1
+        name: rustshare-pilot-tested-image-${{ env.QUALIFIED_SOURCE_SHA }}-${{ env.QUALIFICATION_ATTEMPT }}
         path: artifact
         repository: kubedoio/rustshare
-        run-id: 47314255757
+        run-id: ${{ env.QUALIFICATION_RUN_ID }}
         github-token: ${{ github.token }}
     - name: Test admission
       working-directory: .
@@ -175,7 +175,7 @@ jobs:
         PILOT_MODE: canonical
         PILOT_PRESERVE_DATA: '1'
         PILOT_EXERCISE_USER_LIFECYCLE: '1'
-        PILOT_SOURCE_SHA: e76b28ce7cdbe2843400d5b19e206c49ac349904
+        PILOT_SOURCE_SHA: ${{ env.QUALIFIED_SOURCE_SHA }}
         REQUIRE_CHAT: '0'
       run: |
         ./scripts/run-beta-smoke.sh
@@ -226,7 +226,7 @@ jobs:
         PILOT_REPORT_PATH: /tmp/rustshare-pilot-evidence/persistence.env
         PILOT_VERIFY_STATE_FILE: /tmp/rustshare-pilot-evidence/canonical-smoke.env
         PILOT_MODE: restart-persistence
-        PILOT_SOURCE_SHA: e76b28ce7cdbe2843400d5b19e206c49ac349904
+        PILOT_SOURCE_SHA: ${{ env.QUALIFIED_SOURCE_SHA }}
       run: ./scripts/run-beta-smoke.sh
     - name: Record actual storage placement
       run: |
@@ -337,7 +337,7 @@ jobs:
         ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
         DRILL_REPORT_DIR: /tmp/rustshare-pilot-evidence
         PILOT_IMAGE_ID: ${{ env.PILOT_IMAGE_ID }}
-        PILOT_SOURCE_SHA: e76b28ce7cdbe2843400d5b19e206c49ac349904
+        PILOT_SOURCE_SHA: ${{ env.QUALIFIED_SOURCE_SHA }}
         RESTORE_DRILL_PILOT_REPORT_PATH: /tmp/rustshare-pilot-evidence/restore-persistence.env
         RESTORE_DRILL_STATE_FILE: /tmp/rustshare-pilot-evidence/canonical-smoke.env
         RUSTSHARE_PUBLIC_URL: http://localhost
@@ -457,7 +457,7 @@ jobs:
           echo "Previous image revision does not match its source tag" >&2
           exit 1
         }
-        [[ "${candidate_image_id}" == "${PILOT_IMAGE_ID}" && "${candidate_image_revision}" == "e76b28ce7cdbe2843400d5b19e206c49ac349904" ]] || {
+        [[ "${candidate_image_id}" == "${PILOT_IMAGE_ID}" && "${candidate_image_revision}" == "${QUALIFIED_SOURCE_SHA}" ]] || {
           echo "Candidate image identity does not match this workflow run" >&2
           exit 1
         }
@@ -573,7 +573,7 @@ jobs:
           REPORT_DIR=/tmp/rustshare-pilot-evidence \
           PILOT_REPORT_PATH=/tmp/rustshare-pilot-evidence/upgrade-candidate.env \
           PILOT_VERIFY_STATE_FILE=/tmp/rustshare-pilot-evidence/upgrade-previous.env \
-          PILOT_MODE=upgrade-candidate PILOT_SOURCE_SHA="e76b28ce7cdbe2843400d5b19e206c49ac349904" \
+          PILOT_MODE=upgrade-candidate PILOT_SOURCE_SHA="${QUALIFIED_SOURCE_SHA}" \
           PILOT_BUILD_VERSION="${PILOT_BUILD_VERSION}" \
           PILOT_DEPLOYMENT_ID="${project}" PILOT_CONFIG_ID=upgrade-isolated \
           ./scripts/run-beta-smoke.sh
@@ -607,7 +607,7 @@ jobs:
         ROLLBACK_PRE_UPGRADE_IMAGE_DIGEST=${previous_image_digest}
         ROLLBACK_PREVIOUS_RELEASE_WORKFLOW_RUN_ID=${previous_release_workflow_run}
         ROLLBACK_PRE_UPGRADE_IMAGE_REVISION=${previous_image_revision}
-        ROLLBACK_CANDIDATE_SOURCE_SHA=e76b28ce7cdbe2843400d5b19e206c49ac349904
+        ROLLBACK_CANDIDATE_SOURCE_SHA=${QUALIFIED_SOURCE_SHA}
         ROLLBACK_CANDIDATE_IMAGE_ID=${candidate_image_id}
         ROLLBACK_RESTORED_SOURCE_SHA=${previous_sha}
         ROLLBACK_RESTORED_IMAGE_ID=${previous_image_id}
@@ -620,7 +620,7 @@ jobs:
         printf 'UPGRADE_STATUS=passed\nPREVIOUS_TAG=%s\nPREVIOUS_SHA=%s\nPREVIOUS_IMAGE_ID=%s\nPREVIOUS_IMAGE_DIGEST=%s\nPREVIOUS_IMAGE_REVISION=%s\nPREVIOUS_LATEST_MIGRATION=%s\nPREVIOUS_RELEASE_WORKFLOW_RUN_ID=%s\nCANDIDATE_IMAGE_ID=%s\nCANDIDATE_IMAGE_REVISION=%s\nCANDIDATE_LATEST_MIGRATION=%s\nPRE_UPGRADE_BACKUP_CHECKSUM_MANIFEST_SHA256=%s\nROLLBACK_STATUS=passed\n' \
           "${previous_tag}" "${previous_sha}" "${previous_image_id}" \
           "${previous_image_digest}" "${previous_image_revision}" "${previous_migration}" \
-          "${previous_release_workflow_run}" "${candidate_image_id}" "e76b28ce7cdbe2843400d5b19e206c49ac349904" "${candidate_migration}" \
+          "${previous_release_workflow_run}" "${candidate_image_id}" "${QUALIFIED_SOURCE_SHA}" "${candidate_migration}" \
           "${backup_manifest_sha}" \
           > /tmp/rustshare-pilot-evidence/upgrade.env
     - env:
@@ -689,6 +689,10 @@ jobs:
       with:
         name: candidate-installed-${{ github.run_id }}-${{ github.run_attempt }}
         path: /tmp/rustshare-pilot-evidence
+    env:
+      QUALIFIED_SOURCE_SHA: ${{ inputs.source_sha || 'e76b28ce7cdbe2843400d5b19e206c49ac349904' }}
+      QUALIFICATION_RUN_ID: ${{ inputs.qualification_run_id || '47314255757' }}
+      QUALIFICATION_ATTEMPT: ${{ inputs.qualification_attempt || '1' }}
 'on':
   pull_request:
     paths:
@@ -699,4 +703,17 @@ jobs:
     - scripts/test_elembra_core.py
     - scripts/installed-acceptance.py
     - scripts/installed-alert-receiver.py
-  workflow_dispatch: null
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Attested protected Pilot source SHA
+        required: true
+        default: e76b28ce7cdbe2843400d5b19e206c49ac349904
+      qualification_run_id:
+        description: Successful protected Pilot run ID
+        required: true
+        default: '47314255757'
+      qualification_attempt:
+        description: Producer run attempt
+        required: true
+        default: '1'
