@@ -2606,13 +2606,6 @@ jobs:
           echo "tags=$TAGS" >> $GITHUB_OUTPUT
           echo "sha=$SHA_TAG" >> $GITHUB_OUTPUT
 
-      - name: Retag tested image
-        run: |
-          TAGS="${{ steps.tags.outputs.tags }}"
-          for tag in $TAGS; do
-            docker tag rustshare-backend:pilot "$IMAGE_NAME:$tag"
-          done
-
       - name: Scan image with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
         with:
@@ -2647,18 +2640,20 @@ jobs:
 
       - name: Push image
         id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           TAGS="${{ steps.tags.outputs.tags }}"
-          PUSH_LOG="$(mktemp)"
-          docker push "$IMAGE_NAME:${{ steps.tags.outputs.sha }}" 2>&1 | tee "$PUSH_LOG"
-          DIGEST="$(awk '/digest: sha256:/ {print $3}' "$PUSH_LOG" | tail -n1)"
-          [[ "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]] || {
-            echo "Could not determine pushed image manifest digest" >&2
-            exit 1
-          }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq skopeo
+          IMMUTABLE="$(python3 scripts/stage-qualified-pilot.py \
+            --artifact-dir pilot-image-artifact --source-root qualified-source \
+            --destination "$IMAGE_NAME:${{ steps.tags.outputs.sha }}")"
+          DIGEST="${IMMUTABLE##*@}"
           for tag in $TAGS; do
-            [[ "$tag" == "${{ steps.tags.outputs.sha }}" ]] || docker push "$IMAGE_NAME:$tag"
+            [[ "$tag" == "${{ steps.tags.outputs.sha }}" ]] || \
+              skopeo copy --all --preserve-digests "docker://${IMMUTABLE}" "docker://${IMAGE_NAME}:${tag}"
           done
           mkdir -p pilot-publication-evidence
           cat > pilot-publication-evidence/publication.env <<EOF

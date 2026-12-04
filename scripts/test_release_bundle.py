@@ -34,12 +34,12 @@ class ReleaseBundleTest(unittest.TestCase):
             prefix = "rustshare-v0.8.0-alpha.8-deployment-bundle/"
             self.assertIn(prefix + "docker-compose.prod.yml", files)
             self.assertIn(prefix + "docker-compose.monitoring.yml", files)
+            self.assertIn(prefix + "docker-compose.restore-drill.yml", files)
             for filename in (
                 "docker-compose.conformance.yml",
                 "docker-compose.dev.yml",
                 "docker-compose.frontend.yml",
                 "docker-compose.fws-candidate.yml",
-                "docker-compose.restore-drill.yml",
             ):
                 self.assertNotIn(prefix + filename, files)
             launcher = files[prefix + "scripts/elembra.sh"].decode()
@@ -61,6 +61,22 @@ class ReleaseBundleTest(unittest.TestCase):
                 digest, relative = line.split("  ", 1)
                 member_path = prefix + relative.removeprefix("./")
                 self.assertEqual(digest, hashlib.sha256(files[member_path]).hexdigest(), member_path)
+
+    def test_core_bundle_accepts_only_pinned_private_registry(self):
+        image = "localhost:5443/private/backend@sha256:" + "c" * 64
+        with tempfile.TemporaryDirectory() as output:
+            subprocess.run([str(SCRIPT), "--core-only", "0.8.0-alpha.8", "1" * 40, image, output], check=True, capture_output=True)
+            archive = Path(output) / "rustshare-v0.8.0-alpha.8-deployment-bundle.tar.gz"
+            with tarfile.open(archive) as bundle:
+                prefix = "rustshare-v0.8.0-alpha.8-deployment-bundle/"
+                self.assertEqual(bundle.extractfile(prefix + "container-images.txt").read().decode().splitlines(), [image])
+                instructions = bundle.extractfile(prefix + "INSTALL-RELEASE.md").read()
+                self.assertIn(b"init --core-only --release", instructions)
+                self.assertNotIn(b"init --with-chat", instructions)
+                self.assertNotIn(b"export ELEMBRA_CHAT_OBSERVER_IMAGE", instructions)
+            for invalid in ["localhost:5443/private/backend:latest", "user:password@registry.example/backend@sha256:" + "a" * 64]:
+                result = subprocess.run([str(SCRIPT), "--core-only", "0.8.0-alpha.8", "1" * 40, invalid, output], capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
 
     def test_rejects_mutable_image_tags(self):
         with tempfile.TemporaryDirectory() as output:

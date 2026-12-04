@@ -122,6 +122,10 @@ class PilotLogRedactionTests(unittest.TestCase):
                 self.assertEqual(result["outcome"], "SENSITIVE_MATCH")
                 self.assertEqual(result["matches"][0]["category"], "cookie_header")
 
+    def test_monitoring_token_is_redacted_when_present(self) -> None:
+        secrets = secret_values({"METRICS_API_TOKEN": "synthetic-metrics-token"})
+        self.assertNotIn(b"synthetic-metrics-token", redact_bytes(b"token=synthetic-metrics-token", secrets))
+
     def test_runtime_probe_password_is_redacted_when_present(self) -> None:
         secrets = secret_values({"PILOT_RUNTIME_DB_PASSWORD": "ephemeral-role-secret"})
         redacted, found = redact_bytes(b"postgres://role:ephemeral-role-secret@host/db", secrets)
