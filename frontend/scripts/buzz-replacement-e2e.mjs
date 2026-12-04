@@ -8,6 +8,7 @@ import { createServer as tcpServer } from 'node:net';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { freePort } from './available-port.mjs';
 import { schnorr } from '@noble/curves/secp256k1.js';
 import { WebSocketServer, WebSocket as ProxySocket } from 'ws';
 
@@ -77,13 +78,6 @@ async function until(name, check, timeout = 90_000) {
 		await delay(250);
 	}
 	throw new Error(`timeout: ${name}`);
-}
-async function freePort() {
-	const server = tcpServer();
-	await new Promise((r) => server.listen(0, '127.0.0.1', r));
-	const port = server.address().port;
-	await new Promise((r) => server.close(r));
-	return port;
 }
 function start(binary, env, name) {
 	const fd = openSync(`${artifacts}/${name}.log`, 'a', 0o600);
