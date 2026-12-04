@@ -455,3 +455,26 @@ production secure-cookie and loopback proxy defaults; configure HTTPS before
 operator use. To opt into Chat later, provide its qualified observer digest and
 run `init --release --with-chat`. The installed acceptance job uses a documented
 runner-local HTTP overlay only, with synthetic credentials and isolated volumes.
+
+A core-only candidate bundle can be generated without an observer artifact:
+
+```bash
+scripts/package-release-bundle.sh --core-only 0.8.0-alpha.8 SOURCE_SHA \
+  staging.example/private/rustshare-backend@sha256:DIGEST OUTPUT_DIRECTORY
+```
+
+Replace the uppercase placeholders with the verified source, full digest and
+output directory. The original five-argument bundled-Chat packaging command
+remains unchanged. The core bundle records both the backend source and deployment
+tooling commit, includes the isolated restore Compose profile, and explicitly
+excludes Chat from its installation instructions. Verify the archive checksum and
+every internal `SHA256SUMS` entry before installation.
+
+For an explicitly authorized core Early Access publication, use the existing
+protected `Pilot Release` publication gate with `qualification_run_id` set to the
+installed producer run. Its promotion admits the retained attested archive and
+copies aliases with OCI digests preserved. Use that exact resulting GHCR digest
+for the core bundle. This is separate from the full Release workflow's
+multi-platform backend/observer qualification; do not rebuild the tested Pilot
+backend merely to enter that route. No publication authorization is implied by
+candidate admission or bundle generation.

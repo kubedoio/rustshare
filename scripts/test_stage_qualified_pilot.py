@@ -33,6 +33,14 @@ class AdmissionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "root differs"):
                     stage.stage(root, root, "registry.example/private/backend:alpha8")
 
+    def test_publication_uses_preserved_archive_without_rebuild(self):
+        workflow = (Path(__file__).parents[1] / ".github/workflows/pilot-release.yml").read_text()
+        push = workflow.split("      - name: Push image\n", 1)[1].split("      - name: Upload publication evidence", 1)[0]
+        self.assertIn("scripts/stage-qualified-pilot.py", push)
+        self.assertIn("skopeo copy --all --preserve-digests", push)
+        self.assertNotIn("docker push", push)
+        self.assertNotIn("docker build", push)
+
     def test_credentials_rejected(self):
         with self.assertRaises(ValueError):
             stage.stage(Path("."), Path("."), "user:password@registry.example/backend:tag")

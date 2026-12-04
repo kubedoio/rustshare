@@ -3,6 +3,7 @@ permissions:
   contents: read
   actions: read
   attestations: read
+  packages: read
 jobs:
   install:
     runs-on: ubuntu-latest
@@ -29,6 +30,7 @@ jobs:
         python3 scripts/test_stage_qualified_pilot.py
         python3 scripts/test_elembra_core.py
         python3 scripts/test_installed_acceptance.py
+        python3 scripts/test_release_bundle.py
     - name: Start private runner-local TLS registry
       run: |
         set -euo pipefail
@@ -102,6 +104,12 @@ jobs:
         METRICS_API_TOKEN=$(openssl rand -hex 32)
         echo "::add-mask::${METRICS_API_TOKEN}"
         echo "METRICS_API_TOKEN=${METRICS_API_TOKEN}" >> "$GITHUB_ENV"
+    - name: Generate and verify actual core installation bundle
+      run: |
+        set -euo pipefail
+        ../scripts/package-release-bundle.sh --core-only 0.8.0-alpha.8 "${QUALIFIED_SOURCE_SHA}" "${RUSTSHARE_BACKEND_IMAGE}" /tmp/candidate-bundle
+        (cd /tmp/candidate-bundle && sha256sum -c rustshare-v0.8.0-alpha.8-deployment-bundle.tar.gz.sha256)
+        cp /tmp/candidate-bundle/*.sha256 /tmp/rustshare-pilot-evidence/
     - name: Install supported core-only release
       env: &id001
         RUSTSHARE_BACKEND_IMAGE: ${{ env.RUSTSHARE_BACKEND_IMAGE }}
@@ -122,7 +130,8 @@ jobs:
       run: |
         set -euo pipefail
         # Tooling changes do not rebuild or modify the qualified container artifact.
-        cp ../scripts/elembra.sh scripts/elembra.sh
+        tar -xzf /tmp/candidate-bundle/rustshare-v0.8.0-alpha.8-deployment-bundle.tar.gz --strip-components=1 -C .
+        sha256sum -c SHA256SUMS >/tmp/rustshare-pilot-evidence/bundle-content-verification.log
         ./scripts/elembra.sh init --release --core-only
         python3 - <<'PYENV'
         import os
@@ -147,6 +156,7 @@ jobs:
         EOF
         export ELEMBRA_COMPOSE_EXTRA_FILE=/tmp/candidate-core-overlay.yml
         ./scripts/elembra.sh up
+      id: core_install
     - name: Wait for backend readiness
       env:
         BASE_URL: http://127.0.0.1
@@ -664,6 +674,7 @@ jobs:
           sleep 2
         done
         exit 1
+      if: ${{ !cancelled() && steps.core_install.outcome == 'success' }}
     - name: Supported sole administrator recovery
       env:
         RUSTSHARE_BACKEND_IMAGE: ${{ env.RUSTSHARE_BACKEND_IMAGE }}
@@ -684,6 +695,7 @@ jobs:
         ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
       run: |
         python3 ../scripts/installed-acceptance.py recovery --root . --report-dir /tmp/rustshare-pilot-evidence --base-url http://127.0.0.1
+      if: ${{ !cancelled() && steps.core_install.outcome == 'success' }}
     - name: Safe failure diagnostics
       if: failure()
       env: *id001
@@ -715,6 +727,9 @@ jobs:
     - scripts/test_elembra_core.py
     - scripts/installed-acceptance.py
     - scripts/installed-alert-receiver.py
+    - scripts/package-release-bundle.sh
+    - scripts/test_release_bundle.py
+    - .github/workflows/pilot-release.yml
   workflow_dispatch:
     inputs:
       source_sha:
@@ -729,3 +744,6 @@ jobs:
         description: Producer run attempt
         required: true
         default: '1'
+concurrency:
+  group: candidate-install-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
