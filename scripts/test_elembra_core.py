@@ -9,6 +9,14 @@ from pathlib import Path
 
 
 class CoreInstallTests(unittest.TestCase):
+    def test_qualification_overlay_remains_inside_recovery_trust_boundary(self):
+        workflow = (Path(__file__).parents[1] / ".github/workflows/candidate-install.yml").read_text()
+        paths = [line.split("export ELEMBRA_COMPOSE_EXTRA_FILE=", 1)[1].strip()
+                 for line in workflow.splitlines() if "export ELEMBRA_COMPOSE_EXTRA_FILE=" in line]
+        self.assertTrue(paths)
+        for path in paths:
+            self.assertTrue(Path(path.replace("${GITHUB_WORKSPACE}", "/qualification")).is_relative_to("/qualification/source"))
+
     def test_core_release_and_chat_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
