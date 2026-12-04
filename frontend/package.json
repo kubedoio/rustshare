@@ -80,7 +80,7 @@
 	"overrides": {
 		"cookie": "^1.1.1",
 		"devalue": "^5.8.1",
-		"dompurify": "^3.4.15",
+		"dompurify": "^3.5.0",
 		"immutable": "^4.3.9",
 		"js-yaml": "^4.3.2",
 		"postcss-selector-parser": "^7.1.3",
