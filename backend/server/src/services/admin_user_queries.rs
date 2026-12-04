@@ -1,7 +1,7 @@
 //! Read-only queries used by the installation-admin user endpoints.
 
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 #[derive(sqlx::FromRow)]
@@ -29,6 +29,44 @@ pub struct AdminUserQueries {
 impl AdminUserQueries {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    /// Check retained user-ID dependencies within the caller's deletion transaction.
+    /// The caller must lock the user FOR UPDATE first to serialize FK creation.
+    pub async fn has_retained_dependencies(
+        connection: &mut PgConnection,
+        user_id: Uuid,
+    ) -> Result<bool, sqlx::Error> {
+        let references: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT ns.nspname::text, rel.relname::text, att.attname::text
+         FROM pg_constraint fk
+         JOIN pg_class rel ON rel.oid = fk.conrelid
+         JOIN pg_namespace ns ON ns.oid = rel.relnamespace
+         JOIN LATERAL unnest(fk.conkey, fk.confkey) AS keys(local_key, foreign_key) ON true
+         JOIN pg_attribute target ON target.attrelid = fk.confrelid AND target.attnum = keys.foreign_key
+         JOIN pg_attribute att ON att.attrelid = fk.conrelid AND att.attnum = keys.local_key
+         WHERE fk.contype = 'f' AND fk.confrelid = 'users'::regclass
+           AND target.attname = 'id' AND fk.confdeltype <> 'n'",
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+        for (schema, table, column) in references {
+            let quote = |value: &str| format!("\"{}\"", value.replace('"', "\"\""));
+            let query = format!(
+                "SELECT EXISTS(SELECT 1 FROM {}.{} WHERE {} = $1)",
+                quote(&schema),
+                quote(&table),
+                quote(&column),
+            );
+            let retained: bool = sqlx::query_scalar(&query)
+                .bind(user_id)
+                .fetch_one(&mut *connection)
+                .await?;
+            if retained {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub async fn list(

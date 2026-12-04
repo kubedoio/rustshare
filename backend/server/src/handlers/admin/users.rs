@@ -659,38 +659,13 @@ pub async fn delete_admin_user(
     }
     // Refuse destructive cascades and retained actor references; disablement is
     // the supported offboarding path until resource retention is explicitly resolved.
-    let references: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT ns.nspname::text, rel.relname::text, att.attname::text
-         FROM pg_constraint fk
-         JOIN pg_class rel ON rel.oid = fk.conrelid
-         JOIN pg_namespace ns ON ns.oid = rel.relnamespace
-         JOIN LATERAL unnest(fk.conkey, fk.confkey) AS keys(local_key, foreign_key) ON true
-         JOIN pg_attribute target ON target.attrelid = fk.confrelid AND target.attnum = keys.foreign_key
-         JOIN pg_attribute att ON att.attrelid = fk.conrelid AND att.attnum = keys.local_key
-         WHERE fk.contype = 'f' AND fk.confrelid = 'users'::regclass
-           AND target.attname = 'id' AND fk.confdeltype <> 'n'",
-    )
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(db_error)?;
-    for (schema, table, column) in references {
-        let quote = |value: &str| format!("\"{}\"", value.replace('"', "\"\""));
-        let query = format!(
-            "SELECT EXISTS(SELECT 1 FROM {}.{} WHERE {} = $1)",
-            quote(&schema),
-            quote(&table),
-            quote(&column),
-        );
-        let retained: bool = sqlx::query_scalar(&query)
-            .bind(user_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db_error)?;
-        if retained {
-            return Err(admin_conflict(
-                "Account has retained data or access records; disable it to revoke access. Hard deletion is not personal-data erasure",
-            ));
-        }
+    if AdminUserQueries::has_retained_dependencies(&mut tx, user_id)
+        .await
+        .map_err(db_error)?
+    {
+        return Err(admin_conflict(
+            "Account has retained data or access records; disable it to revoke access. Hard deletion is not personal-data erasure",
+        ));
     }
     revoke_for_lifecycle(
         &mut tx,
