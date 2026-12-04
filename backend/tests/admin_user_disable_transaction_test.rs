@@ -2885,9 +2885,18 @@ async fn account_retention_check_fails_closed_for_hidden_rls_dependencies() -> T
     let role = format!("rs_retention_role_{suffix}");
     let table = format!("rs_retention_rows_{suffix}");
     let user_id = Uuid::new_v4();
-    sqlx::query("INSERT INTO users (id, username, email, password_hash, display_name) VALUES ($1, $2, $3, 'test', 'test')")
+    let tenant_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO tenants (id, name, created_at, updated_at) VALUES ($1, $2, NOW(), NOW())",
+    )
+    .bind(tenant_id)
+    .bind(format!("Retention RLS {suffix}"))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO users (id, username, email, password_hash, display_name, storage_quota, tenant_id) VALUES ($1, $2, $3, 'test', 'test', 10737418240, $4)")
         .bind(user_id).bind(format!("retention_{suffix}"))
-        .bind(format!("retention_{suffix}@test.local")).execute(&mut *tx).await?;
+        .bind(format!("retention_{suffix}@test.local")).bind(tenant_id)
+        .execute(&mut *tx).await?;
     sqlx::query(&format!(
         "CREATE ROLE {role} NOLOGIN NOSUPERUSER NOBYPASSRLS"
     ))
