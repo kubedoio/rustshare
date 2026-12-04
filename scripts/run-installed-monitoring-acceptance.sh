@@ -14,11 +14,19 @@ export PROMETHEUS_HOST_PORT=19090 ALERTMANAGER_HOST_PORT=19093 BLACKBOX_EXPORTER
 backend="$(docker ps -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" --filter label=com.docker.compose.service=backend)"
 [[ -n "${backend}" && "${backend}" != *$'\n'* ]]
 receiver_pid=""
+wait_ready() {
+  for attempt in $(seq 1 60); do
+    if curl -fsS "${BASE_URL:-http://127.0.0.1}/health/ready" >/dev/null; then return 0; fi
+    sleep 2
+  done
+  echo "Backend readiness did not recover after the monitoring outage" >&2
+  return 1
+}
 monitor() { docker compose -p "${monitor_project}" -f docker-compose.monitoring.yml -f "${work}/override.yml" "$@"; }
 cleanup() {
   status=$?
   trap - EXIT
-  docker start "${backend}" >/dev/null || status=1
+  if docker start "${backend}" >/dev/null; then wait_ready || status=1; else status=1; fi
   monitor down >/dev/null || status=1
   if [[ -n "${receiver_pid}" ]]; then kill "${receiver_pid}" 2>/dev/null || true; fi
   rm -rf "${work}"
@@ -63,7 +71,9 @@ done
 docker stop "${backend}" >/dev/null
 for attempt in $(seq 1 120); do
   if [[ -s "${REPORT_DIR}/installed-alert.json" ]]; then
-    printf 'MONITORING_SCRAPE=passed\nACTIONABLE_ALERT_DELIVERY=passed\n' > "${REPORT_DIR}/installed-monitoring.env"
+    docker start "${backend}" >/dev/null
+    wait_ready
+    printf 'MONITORING_SCRAPE=passed\nACTIONABLE_ALERT_DELIVERY=passed\nMONITORING_OUTAGE_RECOVERY=passed\n' > "${REPORT_DIR}/installed-monitoring.env"
     exit 0
   fi
   sleep 2
