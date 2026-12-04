@@ -1460,16 +1460,6 @@ async fn group_membership_changes_and_audits_commit_or_roll_back_together() -> T
             remove_rolled_back,
             "failed remove must preserve membership and roll back its audit"
         );
-        let preserved_preferences: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM application_user_preferences WHERE user_id = $1",
-        )
-        .bind(created_user_id)
-        .fetch_one(&pool)
-        .await?;
-        assert_eq!(
-            preserved_preferences, preference_count,
-            "audit failure must roll back preference removal with the account"
-        );
         let second_failure_marker: i64 =
             sqlx::query_scalar(&format!("SELECT last_value FROM {sequence_name}"))
                 .fetch_one(&pool)
@@ -1819,12 +1809,6 @@ async fn group_lifecycle_changes_and_audits_commit_or_roll_back_together() -> Te
             .await?;
         let deleted_status = app.oneshot(remove_group_request()).await?.status();
         assert_eq!(deleted_status, axum::http::StatusCode::NO_CONTENT);
-        let remaining_preferences: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM application_user_preferences WHERE user_id = $1",
-        ).bind(created_user_id).fetch_one(&pool).await?;
-        assert_eq!(remaining_preferences, 0,
-            "successful empty-account deletion removes its user-only preferences");
-
         let delete_audit_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM admin_actions
              WHERE action_type = 'group.deleted' AND actor_id = $1 AND target_id = $2
@@ -2119,6 +2103,16 @@ async fn admin_user_create_and_delete_audits_are_transactional() -> TestResult<(
             delete_rolled_back,
             "failed delete must preserve the user and roll back its audit event"
         );
+        let preserved_preferences: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM application_user_preferences WHERE user_id = $1",
+        )
+        .bind(created_user_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(
+            preserved_preferences, preference_count,
+            "audit failure must roll back preference removal with the account"
+        );
         let second_failure_marker: i64 =
             sqlx::query_scalar(&format!("SELECT last_value FROM {sequence_name}"))
                 .fetch_one(&pool)
@@ -2130,6 +2124,12 @@ async fn admin_user_create_and_delete_audits_are_transactional() -> TestResult<(
             .await?;
         let deleted_status = app.oneshot(delete_request()).await?.status();
         assert_eq!(deleted_status, axum::http::StatusCode::NO_CONTENT);
+        let remaining_preferences: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM application_user_preferences WHERE user_id = $1",
+        ).bind(created_user_id).fetch_one(&pool).await?;
+        assert_eq!(remaining_preferences, 0,
+            "successful empty-account deletion removes its user-only preferences");
+
         let delete_audit_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM admin_actions
              WHERE action_type = 'user.deleted' AND actor_id = $1 AND target_id = $2
