@@ -2870,6 +2870,13 @@ async fn account_retention_check_fails_closed_for_hidden_rls_dependencies() -> T
     let _serial = SERIAL.lock().await;
     let database_url = std::env::var("DATABASE_URL")?;
     assert_disposable_test_database(&database_url);
+    assert!(
+        std::env::var("RUSTSHARE_TEST_ALLOW_REMOTE_DB")
+            .ok()
+            .as_deref()
+            != Some("1"),
+        "this regression must not override the local-database guard",
+    );
     assert_local_database();
     assert_disposable_test_object_store();
     let state = setup_test_env().await;
