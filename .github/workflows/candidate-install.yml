@@ -71,6 +71,7 @@ jobs:
           --docker-engine-image-id "${id}" --docker-inspect /tmp/installed-inspect.json \
           --buildkit-metadata ../artifact/buildkit-metadata.json \
           --output /tmp/rustshare-pilot-evidence/installed-archive-identity.json
+        echo "PILOT_BUILD_VERSION=${IMAGE_VERSION}" >> "$GITHUB_ENV"
     - name: Generate pilot secrets
       id: pilot-secrets
       run: |
@@ -98,6 +99,9 @@ jobs:
         echo "chat_webhook_secret=${CHAT_WEBHOOK_SECRET}" >> "$GITHUB_OUTPUT"
         echo "admin_password=${ADMIN_PASSWORD}" >> "$GITHUB_OUTPUT"
         echo "demo_viewer_password=${DEMO_VIEWER_PASSWORD}" >> "$GITHUB_OUTPUT"
+        METRICS_API_TOKEN=$(openssl rand -hex 32)
+        echo "::add-mask::${METRICS_API_TOKEN}"
+        echo "METRICS_API_TOKEN=${METRICS_API_TOKEN}" >> "$GITHUB_ENV"
     - name: Install supported core-only release
       env:
         RUSTSHARE_BACKEND_IMAGE: ${{ env.RUSTSHARE_BACKEND_IMAGE }}
@@ -114,6 +118,7 @@ jobs:
         RUSTSHARE_CHAT_WEBHOOK_SECRET: ${{ steps.pilot-secrets.outputs.chat_webhook_secret }}
         RUSTSHARE_ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
         RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+        METRICS_API_TOKEN: ${{ env.METRICS_API_TOKEN }}
       run: |
         set -euo pipefail
         # Tooling changes do not rebuild or modify the qualified container artifact.
@@ -126,6 +131,7 @@ jobs:
         values = dict(line.split('=', 1) for line in path.read_text().splitlines() if '=' in line and not line.startswith('#'))
         keys = ['RUSTSHARE_BACKEND_IMAGE', 'RUSTSHARE_BACKEND_PULL_POLICY', 'JWT_SECRET', 'RUSTSHARE_SECRET_ENCRYPTION_KEY', 'POSTGRES_PASSWORD', 'DATABASE_URL', 'RUSTFS_ROOT_USER', 'RUSTFS_ROOT_PASSWORD', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET', 'RUSTSHARE_CHAT_WEBHOOK_SECRET', 'RUSTSHARE_ADMIN_PASSWORD', 'RUSTSHARE_DEMO_VIEWER_PASSWORD']
         values.update({key: os.environ[key] for key in keys})
+        values['METRICS_API_TOKEN'] = os.environ['METRICS_API_TOKEN']
         values['RUSTSHARE_PUBLIC_URL'] = 'http://localhost'
         path.write_text(''.join(f'{key}={value}\n' for key, value in values.items()))
         PYENV
@@ -137,6 +143,7 @@ jobs:
           backend:
             environment:
               SESSION_COOKIE_SECURE: "false"
+              METRICS_API_TOKEN: ${METRICS_API_TOKEN}
         EOF
         export ELEMBRA_COMPOSE_EXTRA_FILE=/tmp/candidate-core-overlay.yml
         ./scripts/elembra.sh up
@@ -492,7 +499,7 @@ jobs:
         backup_raw="/tmp/rustshare-pilot-upgrade-backup-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.raw.log"
         set +e
         COMPOSE_PROJECT_NAME="${project}" \
-          COMPOSE_FILE="${GITHUB_WORKSPACE}/docker-compose.yml:${ports_file}:${GITHUB_WORKSPACE}/docker-compose.pilot.yml" \
+          COMPOSE_FILE="${GITHUB_WORKSPACE}/source/docker-compose.yml:${ports_file}:${GITHUB_WORKSPACE}/source/docker-compose.pilot.yml" \
           RUSTSHARE_BACKEND_IMAGE="${previous_image_ref}" \
           scripts/backup-stack.sh "${backup_root}" >"${backup_raw}" 2>&1
         backup_status=$?
@@ -647,6 +654,16 @@ jobs:
         rm -f -- "/tmp/rustshare-pilot-upgrade-backup-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.raw.log" \
           "/tmp/rustshare-pilot-upgrade-backup-verify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.raw.log" \
           "${ports_file}"
+    - name: Installed monitoring and actionable alert delivery
+      env:
+        REPORT_DIR: /tmp/rustshare-pilot-evidence
+      run: |
+        ../scripts/run-installed-monitoring-acceptance.sh
+        for attempt in $(seq 1 60); do
+          if curl -fsS http://127.0.0.1/health/ready >/dev/null; then exit 0; fi
+          sleep 2
+        done
+        exit 1
     - name: Supported sole administrator recovery
       env:
         RUSTSHARE_BACKEND_IMAGE: ${{ env.RUSTSHARE_BACKEND_IMAGE }}
