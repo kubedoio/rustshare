@@ -89,7 +89,8 @@ sha256sum -c SHA256SUMS
 \`\`\`
 
 The immutable image references are in \`container-images.txt\`. From this
-directory, initialize the deployment and start it:
+directory, initialize the deployment and start it. For a private registry, first
+authenticate Docker using approved operator credentials (\`docker login REGISTRY\`):
 
 \`\`\`sh
 export RUSTSHARE_BACKEND_IMAGE="\$(sed -n '1p' container-images.txt)"

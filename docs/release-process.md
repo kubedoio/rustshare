@@ -415,7 +415,9 @@ Result:
 An unpublished Pilot archive can be admitted to an operator-controlled private
 TLS registry without rebuilding or weakening release image validation. Install
 `gh`, `skopeo`, and Python 3; authenticate `gh` for Actions attestations and
-`skopeo login REGISTRY` using the approved staging credentials. Configure the
+both `skopeo login REGISTRY` and `docker login REGISTRY` using the approved
+staging credentials. Docker also needs registry authentication when pulling the
+returned immutable reference. Configure the
 registry CA in the standard containers/Docker trust directories when needed.
 The staging registry must restrict access to the qualification operators.
 
