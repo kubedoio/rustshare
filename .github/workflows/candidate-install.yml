@@ -1,0 +1,215 @@
+name: Candidate archive installation
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: source
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/checkout@v7
+      with:
+        ref: e76b28ce7cdbe2843400d5b19e206c49ac349904
+        path: source
+    - uses: actions/download-artifact@v8
+      with:
+        name: rustshare-pilot-tested-image-e76b28ce7cdbe2843400d5b19e206c49ac349904-1
+        path: artifact
+        repository: kubedoio/rustshare
+        run-id: 47314255757
+        github-token: ${{ github.token }}
+    - name: Test admission
+      working-directory: .
+      run: python3 scripts/test_stage_qualified_pilot.py
+    - name: Start private runner-local TLS registry
+      run: |
+        set -euo pipefail
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq skopeo
+        mkdir -p /tmp/registry-certs /tmp/rustshare-pilot-evidence
+        openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+          -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
+          -keyout /tmp/registry-certs/domain.key -out /tmp/registry-certs/domain.crt
+        sudo mkdir -p /etc/containers/certs.d/localhost:5443 /etc/docker/certs.d/localhost:5443
+        sudo cp /tmp/registry-certs/domain.crt /etc/containers/certs.d/localhost:5443/ca.crt
+        sudo cp /tmp/registry-certs/domain.crt /etc/docker/certs.d/localhost:5443/ca.crt
+        docker run -d --name candidate-registry -p 127.0.0.1:5443:5443 \
+          -v /tmp/registry-certs:/certs:ro \
+          -e REGISTRY_HTTP_ADDR=0.0.0.0:5443 \
+          -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/domain.crt \
+          -e REGISTRY_HTTP_TLS_KEY=/certs/domain.key registry:3
+        for attempt in $(seq 1 20); do
+          if curl --cacert /tmp/registry-certs/domain.crt -fsS https://localhost:5443/v2/; then break; fi
+          sleep 1
+        done
+    - name: Admit exact qualified archive and pull immutable identity
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        image="$(python3 ../scripts/stage-qualified-pilot.py --artifact-dir ../artifact --source-root . --destination localhost:5443/rustshare/backend:qualified-e76)"
+        docker pull "${image}"
+        source ../artifact/tested-image.env
+        id="$(docker image inspect "${image}" --format '{{.Id}}')"
+        [[ "${id}" == "${IMAGE_ID}" || "${id}" == "${ARCHIVE_CONFIG_DIGEST}" || "${id}" == "${ARCHIVE_MANIFEST_DIGEST}" ]]
+        [[ "$(docker image inspect "${image}" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" == "${SOURCE_SHA}" ]]
+        echo "RUSTSHARE_BACKEND_IMAGE=${image}" >> "$GITHUB_ENV"
+        echo "PILOT_IMAGE_ID=${id}" >> "$GITHUB_ENV"
+        echo "COMPOSE_PROJECT_NAME=candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
+        printf 'SOURCE_SHA=%s\nARCHIVE_ROOT_DIGEST=%s\nINSTALLED_IMAGE_ID=%s\n' "${SOURCE_SHA}" "${ARCHIVE_ROOT_DIGEST}" "${id}" > /tmp/rustshare-pilot-evidence/admission.env
+    - name: Generate pilot secrets
+      id: pilot-secrets
+      run: |
+        JWT_SECRET=$(openssl rand -base64 32 | tr -d '\n')
+        echo "::add-mask::${JWT_SECRET}"
+        ENCRYPTION_KEY=$(openssl rand -base64 32 | tr -d '\n')
+        echo "::add-mask::${ENCRYPTION_KEY}"
+        POSTGRES_PASSWORD=$(openssl rand -hex 32)
+        echo "::add-mask::${POSTGRES_PASSWORD}"
+        RUSTFS_ROOT_USER=$(openssl rand -base64 64 | tr -dc 'A-Za-z0-9' | head -c 20)
+        echo "::add-mask::${RUSTFS_ROOT_USER}"
+        RUSTFS_ROOT_PASSWORD=$(openssl rand -base64 24 | tr -d '\n')
+        echo "::add-mask::${RUSTFS_ROOT_PASSWORD}"
+        CHAT_WEBHOOK_SECRET=$(openssl rand -base64 24 | tr -d '\n')
+        echo "::add-mask::${CHAT_WEBHOOK_SECRET}"
+        ADMIN_PASSWORD=$(openssl rand -base64 24 | tr -d '\n')
+        echo "::add-mask::${ADMIN_PASSWORD}"
+        DEMO_VIEWER_PASSWORD=$(openssl rand -base64 24 | tr -d '\n')
+        echo "::add-mask::${DEMO_VIEWER_PASSWORD}"
+        echo "jwt_secret=${JWT_SECRET}" >> "$GITHUB_OUTPUT"
+        echo "encryption_key=${ENCRYPTION_KEY}" >> "$GITHUB_OUTPUT"
+        echo "pg_password=${POSTGRES_PASSWORD}" >> "$GITHUB_OUTPUT"
+        echo "rustfs_root_user=${RUSTFS_ROOT_USER}" >> "$GITHUB_OUTPUT"
+        echo "rustfs_root_password=${RUSTFS_ROOT_PASSWORD}" >> "$GITHUB_OUTPUT"
+        echo "chat_webhook_secret=${CHAT_WEBHOOK_SECRET}" >> "$GITHUB_OUTPUT"
+        echo "admin_password=${ADMIN_PASSWORD}" >> "$GITHUB_OUTPUT"
+        echo "demo_viewer_password=${DEMO_VIEWER_PASSWORD}" >> "$GITHUB_OUTPUT"
+    - name: Boot pilot stack
+      env:
+        RUSTSHARE_BACKEND_IMAGE: ${{ env.RUSTSHARE_BACKEND_IMAGE }}
+        RUSTSHARE_BACKEND_PULL_POLICY: always
+        JWT_SECRET: ${{ secrets.CI_JWT_SECRET != '' && secrets.CI_JWT_SECRET || steps.pilot-secrets.outputs.jwt_secret }}
+        RUSTSHARE_SECRET_ENCRYPTION_KEY: ${{ secrets.CI_ENCRYPTION_KEY != '' && secrets.CI_ENCRYPTION_KEY || steps.pilot-secrets.outputs.encryption_key }}
+        POSTGRES_PASSWORD: ${{ steps.pilot-secrets.outputs.pg_password }}
+        DATABASE_URL: postgres://rustshare:${{ steps.pilot-secrets.outputs.pg_password }}@postgres:5432/rustshare
+        RUSTFS_ROOT_USER: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        RUSTFS_ROOT_PASSWORD: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        AWS_ACCESS_KEY_ID: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET: 'true'
+        RUSTSHARE_CHAT_WEBHOOK_SECRET: ${{ steps.pilot-secrets.outputs.chat_webhook_secret }}
+        RUSTSHARE_ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+        RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+      run: docker compose -f docker-compose.yml -f docker-compose.pilot.yml up -d postgres rustfs backend nginx
+    - name: Wait for backend readiness
+      env:
+        BASE_URL: http://127.0.0.1
+      run: |
+        for attempt in $(seq 1 30); do
+          if curl --fail --silent "${BASE_URL}/health/ready" >/dev/null; then
+            echo "Pilot backend is ready"
+            exit 0
+          fi
+          # Compose startup is not instant: first-boot migrations and
+          # default template seeding take tens of seconds, so back off
+          # between attempts instead of assuming immediate availability.
+          sleep $(( attempt < 4 ? 5 : attempt < 10 ? 10 : 15 ))
+        done
+        echo "Pilot backend did not become ready in time" >&2
+        exit 1
+    - name: Run canonical pilot journey
+      env:
+        BASE_URL: http://127.0.0.1
+        ADMIN_EMAIL: admin@localhost
+        ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+        VIEWER_EMAIL: viewer@localhost
+        VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+        REPORT_DIR: /tmp/rustshare-pilot-evidence
+        PILOT_REPORT_PATH: /tmp/rustshare-pilot-evidence/canonical-smoke.env
+        PILOT_MODE: canonical
+        PILOT_PRESERVE_DATA: '1'
+        PILOT_EXERCISE_USER_LIFECYCLE: '1'
+        PILOT_SOURCE_SHA: e76b28ce7cdbe2843400d5b19e206c49ac349904
+        REQUIRE_CHAT: '0'
+      run: |
+        ./scripts/run-beta-smoke.sh
+        grep -Fx 'BETA_SMOKE_USER_LIFECYCLE=passed' /tmp/rustshare-pilot-evidence/canonical-smoke.env
+    - name: Restart application and verify readiness
+      env:
+        RUSTSHARE_BACKEND_IMAGE: ${{ env.RUSTSHARE_BACKEND_IMAGE }}
+        RUSTSHARE_BACKEND_PULL_POLICY: always
+        JWT_SECRET: ${{ secrets.CI_JWT_SECRET != '' && secrets.CI_JWT_SECRET || steps.pilot-secrets.outputs.jwt_secret }}
+        RUSTSHARE_SECRET_ENCRYPTION_KEY: ${{ secrets.CI_ENCRYPTION_KEY != '' && secrets.CI_ENCRYPTION_KEY || steps.pilot-secrets.outputs.encryption_key }}
+        POSTGRES_PASSWORD: ${{ steps.pilot-secrets.outputs.pg_password }}
+        DATABASE_URL: postgres://rustshare:${{ steps.pilot-secrets.outputs.pg_password }}@postgres:5432/rustshare
+        RUSTFS_ROOT_USER: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        RUSTFS_ROOT_PASSWORD: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        AWS_ACCESS_KEY_ID: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET: 'true'
+        RUSTSHARE_CHAT_WEBHOOK_SECRET: ${{ steps.pilot-secrets.outputs.chat_webhook_secret }}
+        RUSTSHARE_ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+        RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+      run: |
+        docker compose -f docker-compose.yml -f docker-compose.pilot.yml restart backend nginx
+        for attempt in $(seq 1 30); do
+          if curl --fail --silent http://127.0.0.1/health/ready >/tmp/rustshare-pilot-evidence/health-after-restart.json; then
+            exit 0
+          fi
+          sleep 2
+        done
+        echo "Readiness did not recover after application restart" >&2
+        exit 1
+    - name: Verify persistence after restart
+      env:
+        BASE_URL: http://127.0.0.1
+        ADMIN_EMAIL: admin@localhost
+        ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+        VIEWER_EMAIL: viewer@localhost
+        VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+        REPORT_DIR: /tmp/rustshare-pilot-evidence
+        PILOT_REPORT_PATH: /tmp/rustshare-pilot-evidence/persistence.env
+        PILOT_VERIFY_STATE_FILE: /tmp/rustshare-pilot-evidence/canonical-smoke.env
+        PILOT_MODE: restart-persistence
+        PILOT_SOURCE_SHA: e76b28ce7cdbe2843400d5b19e206c49ac349904
+      run: ./scripts/run-beta-smoke.sh
+    - name: Record actual storage placement
+      run: |
+        set -euo pipefail
+        for service in postgres rustfs; do
+          container="$(docker compose -f docker-compose.yml -f docker-compose.pilot.yml ps -q "${service}")"
+          docker inspect "${container}" --format '{{json .Mounts}}' > "/tmp/rustshare-pilot-evidence/${service}-mounts.json"
+          docker inspect "${container}" --format '{{json .Mounts}}' | jq -e 'any(.[]; .Type == "volume" and (.Destination == "/var/lib/postgresql/data" or .Destination == "/data"))'
+        done
+      env:
+        RUSTSHARE_BACKEND_IMAGE: ${{ env.RUSTSHARE_BACKEND_IMAGE }}
+        RUSTSHARE_BACKEND_PULL_POLICY: always
+        JWT_SECRET: ${{ secrets.CI_JWT_SECRET != '' && secrets.CI_JWT_SECRET || steps.pilot-secrets.outputs.jwt_secret }}
+        RUSTSHARE_SECRET_ENCRYPTION_KEY: ${{ secrets.CI_ENCRYPTION_KEY != '' && secrets.CI_ENCRYPTION_KEY || steps.pilot-secrets.outputs.encryption_key }}
+        POSTGRES_PASSWORD: ${{ steps.pilot-secrets.outputs.pg_password }}
+        DATABASE_URL: postgres://rustshare:${{ steps.pilot-secrets.outputs.pg_password }}@postgres:5432/rustshare
+        RUSTFS_ROOT_USER: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        RUSTFS_ROOT_PASSWORD: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        AWS_ACCESS_KEY_ID: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET: 'true'
+        RUSTSHARE_CHAT_WEBHOOK_SECRET: ${{ steps.pilot-secrets.outputs.chat_webhook_secret }}
+        RUSTSHARE_ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+        RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: candidate-installed-${{ github.run_id }}-${{ github.run_attempt }}
+        path: /tmp/rustshare-pilot-evidence
+'on':
+  pull_request:
+    paths:
+    - .github/workflows/candidate-install.yml
+    - scripts/stage-qualified-pilot.py
+    - scripts/test_stage_qualified_pilot.py
+  workflow_dispatch: null

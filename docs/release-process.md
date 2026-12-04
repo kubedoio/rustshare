@@ -409,3 +409,40 @@ Result:
   `sha-148746f` tag (historical evidence of the original build).
 - Elembra v0.8.0-alpha.1 was **not** made `latest`; it remains a prerelease
   with its own immutable tags.
+
+### Non-public candidate installation
+
+An unpublished Pilot archive can be admitted to an operator-controlled private
+TLS registry without rebuilding or weakening release image validation. Install
+`gh`, `skopeo`, and Python 3; authenticate `gh` for Actions attestations and
+`skopeo login REGISTRY` using the approved staging credentials. Configure the
+registry CA in the standard containers/Docker trust directories when needed.
+The staging registry must restrict access to the qualification operators.
+
+Check out the protected source recorded by the successful Pilot run and download
+its complete tested-image artifact. From the tooling checkout, run:
+
+```bash
+python3 scripts/stage-qualified-pilot.py \
+  --artifact-dir /path/to/tested-image-artifact \
+  --source-root /path/to/qualified-source \
+  --destination staging.example/private/rustshare-backend:alpha8-candidate
+```
+
+The command verifies source-bound evidence and GitHub producer attestations,
+then copies every OCI manifest with `--preserve-digests` and verifies the registry
+root. Its stdout is the immutable install reference. Set
+`RUSTSHARE_BACKEND_IMAGE` to that reference for the existing release profile;
+retain the separately qualified observer reference. TLS and digest validation
+remain enabled. Do not treat archive attestations as registry-bound attestations.
+Retain the archive, tested-image metadata, producer run/attempt, registry root,
+platform manifest/config, and installed container identity with acceptance evidence.
+Public promotion must copy this same graph with digests preserved and verify its
+root; it must not rebuild the tested backend.
+
+`Candidate archive installation` exercises admission on a GitHub-hosted runner
+using a runner-local TLS registry bound to loopback. It installs the retained
+protected candidate, runs the existing synthetic Files/Notes/sharing/lifecycle
+journey and restart persistence checks, and records actual storage mounts. This
+is core-stack candidate admission evidence; it does not establish full operator,
+Chat, browser, monitoring, backup/restore or independent approval acceptance.

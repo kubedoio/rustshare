@@ -989,3 +989,7 @@ Stable release for the `0.3.0` release line.
 [0.3.0]: https://github.com/kubedoio/rustshare/compare/v0.3.0-rc.1...v0.3.0
 [0.3.0-rc.1]: https://github.com/kubedoio/rustshare/compare/v0.2.0...v0.3.0-rc.1
 [0.2.0]: https://github.com/kubedoio/rustshare/compare/v0.1.1...v0.2.0
+
+### Candidate installation
+
+- Support non-public admission of an attested Pilot image archive to a TLS staging registry with exact OCI digest preservation before public release publication.
