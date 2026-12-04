@@ -719,6 +719,14 @@ jobs:
       with:
         name: candidate-installed-${{ github.run_id }}-${{ github.run_attempt }}
         path: /tmp/rustshare-pilot-evidence
+    - name: Retain exact installed deployment bundle
+      uses: actions/upload-artifact@v7
+      if: ${{ always() && steps.core_install.outcome == 'success' && steps.evidence_scan.outcome == 'success' }}
+      with:
+        name: candidate-deployment-bundle-${{ github.run_id }}-${{ github.run_attempt }}
+        path: /tmp/candidate-bundle/*
+        if-no-files-found: error
+        retention-days: 90
     env:
       QUALIFIED_SOURCE_SHA: ${{ inputs.source_sha || 'e76b28ce7cdbe2843400d5b19e206c49ac349904' }}
       QUALIFICATION_RUN_ID: ${{ inputs.qualification_run_id || '47314255757' }}
