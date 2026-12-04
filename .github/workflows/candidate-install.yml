@@ -144,7 +144,7 @@ jobs:
         values['RUSTSHARE_PUBLIC_URL'] = 'http://localhost'
         path.write_text(''.join(f'{key}={value}\n' for key, value in values.items()))
         PYENV
-        cat > /tmp/candidate-core-overlay.yml <<'EOF'
+        cat > ${GITHUB_WORKSPACE}/source/.candidate-core-overlay.yml <<'EOF'
         services:
           nginx:
             ports: !override
@@ -154,7 +154,7 @@ jobs:
               SESSION_COOKIE_SECURE: "false"
               METRICS_API_TOKEN: ${METRICS_API_TOKEN}
         EOF
-        export ELEMBRA_COMPOSE_EXTRA_FILE=/tmp/candidate-core-overlay.yml
+        export ELEMBRA_COMPOSE_EXTRA_FILE=${GITHUB_WORKSPACE}/source/.candidate-core-overlay.yml
         ./scripts/elembra.sh up
       id: core_install
     - name: Wait for backend readiness
