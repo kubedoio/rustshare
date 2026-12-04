@@ -6,7 +6,7 @@ permissions:
 jobs:
   install:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: source
@@ -25,7 +25,10 @@ jobs:
         github-token: ${{ github.token }}
     - name: Test admission
       working-directory: .
-      run: python3 scripts/test_stage_qualified_pilot.py
+      run: |-
+        python3 scripts/test_stage_qualified_pilot.py
+        python3 scripts/test_elembra_core.py
+        python3 scripts/test_installed_acceptance.py
     - name: Start private runner-local TLS registry
       run: |
         set -euo pipefail
@@ -62,6 +65,12 @@ jobs:
         echo "PILOT_IMAGE_ID=${id}" >> "$GITHUB_ENV"
         echo "COMPOSE_PROJECT_NAME=candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
         printf 'SOURCE_SHA=%s\nARCHIVE_ROOT_DIGEST=%s\nINSTALLED_IMAGE_ID=%s\n' "${SOURCE_SHA}" "${ARCHIVE_ROOT_DIGEST}" "${id}" > /tmp/rustshare-pilot-evidence/admission.env
+        docker image inspect "${image}" > /tmp/installed-inspect.json
+        python3 scripts/inspect_pilot_image_archive.py \
+          --archive ../artifact/rustshare-backend-pilot.tar --image-tag rustshare-backend:pilot \
+          --docker-engine-image-id "${id}" --docker-inspect /tmp/installed-inspect.json \
+          --buildkit-metadata ../artifact/buildkit-metadata.json \
+          --output /tmp/rustshare-pilot-evidence/installed-archive-identity.json
     - name: Generate pilot secrets
       id: pilot-secrets
       run: |
@@ -89,7 +98,7 @@ jobs:
         echo "chat_webhook_secret=${CHAT_WEBHOOK_SECRET}" >> "$GITHUB_OUTPUT"
         echo "admin_password=${ADMIN_PASSWORD}" >> "$GITHUB_OUTPUT"
         echo "demo_viewer_password=${DEMO_VIEWER_PASSWORD}" >> "$GITHUB_OUTPUT"
-    - name: Boot pilot stack
+    - name: Install supported core-only release
       env:
         RUSTSHARE_BACKEND_IMAGE: ${{ env.RUSTSHARE_BACKEND_IMAGE }}
         RUSTSHARE_BACKEND_PULL_POLICY: always
@@ -105,7 +114,32 @@ jobs:
         RUSTSHARE_CHAT_WEBHOOK_SECRET: ${{ steps.pilot-secrets.outputs.chat_webhook_secret }}
         RUSTSHARE_ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
         RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
-      run: docker compose -f docker-compose.yml -f docker-compose.pilot.yml up -d postgres rustfs backend nginx
+      run: |
+        set -euo pipefail
+        # Tooling changes do not rebuild or modify the qualified container artifact.
+        cp ../scripts/elembra.sh scripts/elembra.sh
+        ./scripts/elembra.sh init --release --core-only
+        python3 - <<'PYENV'
+        import os
+        from pathlib import Path
+        path = Path('.env')
+        values = dict(line.split('=', 1) for line in path.read_text().splitlines() if '=' in line and not line.startswith('#'))
+        keys = ['RUSTSHARE_BACKEND_IMAGE', 'RUSTSHARE_BACKEND_PULL_POLICY', 'JWT_SECRET', 'RUSTSHARE_SECRET_ENCRYPTION_KEY', 'POSTGRES_PASSWORD', 'DATABASE_URL', 'RUSTFS_ROOT_USER', 'RUSTFS_ROOT_PASSWORD', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET', 'RUSTSHARE_CHAT_WEBHOOK_SECRET', 'RUSTSHARE_ADMIN_PASSWORD', 'RUSTSHARE_DEMO_VIEWER_PASSWORD']
+        values.update({key: os.environ[key] for key in keys})
+        values['RUSTSHARE_PUBLIC_URL'] = 'http://localhost'
+        path.write_text(''.join(f'{key}={value}\n' for key, value in values.items()))
+        PYENV
+        cat > /tmp/candidate-core-overlay.yml <<'EOF'
+        services:
+          nginx:
+            ports: !override
+              - "127.0.0.1:80:80"
+          backend:
+            environment:
+              SESSION_COOKIE_SECURE: "false"
+        EOF
+        export ELEMBRA_COMPOSE_EXTRA_FILE=/tmp/candidate-core-overlay.yml
+        ./scripts/elembra.sh up
     - name: Wait for backend readiness
       env:
         BASE_URL: http://127.0.0.1
@@ -139,6 +173,15 @@ jobs:
       run: |
         ./scripts/run-beta-smoke.sh
         grep -Fx 'BETA_SMOKE_USER_LIFECYCLE=passed' /tmp/rustshare-pilot-evidence/canonical-smoke.env
+    - name: Installed browser title and H1 independence
+      env:
+        ADMIN_EMAIL: admin@localhost
+        ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+        PILOT_ACCEPTANCE_MUTATIONS: authorized
+      run: |
+        set -euo pipefail
+        (cd frontend && npm ci && npx playwright install --with-deps chromium)
+        python3 ../scripts/installed-acceptance.py browser --root . --report-dir /tmp/rustshare-pilot-evidence --base-url http://127.0.0.1
     - name: Restart application and verify readiness
       env:
         RUSTSHARE_BACKEND_IMAGE: ${{ env.RUSTSHARE_BACKEND_IMAGE }}
@@ -201,6 +244,429 @@ jobs:
         RUSTSHARE_CHAT_WEBHOOK_SECRET: ${{ steps.pilot-secrets.outputs.chat_webhook_secret }}
         RUSTSHARE_ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
         RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+    - env:
+        RUSTSHARE_BACKEND_IMAGE: ${{ env.RUSTSHARE_BACKEND_IMAGE }}
+        RUSTSHARE_BACKEND_PULL_POLICY: always
+        JWT_SECRET: ${{ secrets.CI_JWT_SECRET != '' && secrets.CI_JWT_SECRET || steps.pilot-secrets.outputs.jwt_secret }}
+        RUSTSHARE_SECRET_ENCRYPTION_KEY: ${{ secrets.CI_ENCRYPTION_KEY != '' && secrets.CI_ENCRYPTION_KEY || steps.pilot-secrets.outputs.encryption_key }}
+        POSTGRES_PASSWORD: ${{ steps.pilot-secrets.outputs.pg_password }}
+        DATABASE_URL: postgres://rustshare:${{ steps.pilot-secrets.outputs.pg_password }}@postgres:5432/rustshare
+        RUSTFS_ROOT_USER: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        RUSTFS_ROOT_PASSWORD: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        AWS_ACCESS_KEY_ID: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET: 'true'
+        RUSTSHARE_CHAT_WEBHOOK_SECRET: ${{ steps.pilot-secrets.outputs.chat_webhook_secret }}
+        RUSTSHARE_ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+        RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+      name: Create and verify backup bundle
+      run: |
+        set -euo pipefail
+        evidence_dir=/tmp/rustshare-pilot-evidence
+        backup_root="/tmp/rustshare-pilot-private-backups-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        backup_log_raw="/tmp/rustshare-pilot-backup-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.raw.log"
+        verify_log_raw="/tmp/rustshare-pilot-backup-verify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.raw.log"
+        mkdir "${backup_root}"
+        printf 'PILOT_PRIVATE_BACKUP_ROOT=%s\n' "${backup_root}" >> "$GITHUB_ENV"
+        set +e
+        scripts/backup-stack.sh "${backup_root}" >"${backup_log_raw}" 2>&1
+        backup_status=$?
+        python3 scripts/redact_pilot_logs.py \
+          < "${backup_log_raw}" > "${evidence_dir}/backup.log"
+        backup_redaction_status=$?
+        set -e
+        rm -f -- "${backup_log_raw}"
+        if [[ "${backup_redaction_status}" -ne 0 ]]; then
+          printf 'BACKUP_OUTPUT_SECRET_SCAN=failed\n' > "${evidence_dir}/backup.env"
+          echo "Backup diagnostics could not be safely redacted; refusing to continue." >&2
+          exit 1
+        fi
+        if [[ "${backup_status}" -ne 0 ]]; then
+          printf 'BACKUP_STATUS=failed\nBACKUP_OUTPUT_SECRET_SCAN=passed\n' \
+            > "${evidence_dir}/backup.env"
+          echo "Backup command failed; redacted diagnostics were retained." >&2
+          exit "${backup_status}"
+        fi
+        backup_dir="$(find "${backup_root}" -mindepth 1 -maxdepth 1 -type d -print | sort | tail -n 1)"
+        [[ -n "${backup_dir}" ]] || { echo "Backup directory was not created" >&2; exit 1; }
+        set +e
+        scripts/verify-backup-bundle.sh "${backup_dir}" >"${verify_log_raw}" 2>&1
+        verify_status=$?
+        python3 scripts/redact_pilot_logs.py \
+          < "${verify_log_raw}" > "${evidence_dir}/backup-verify.log"
+        verify_redaction_status=$?
+        set -e
+        rm -f -- "${verify_log_raw}"
+        if [[ "${verify_redaction_status}" -ne 0 ]]; then
+          printf 'BACKUP_OUTPUT_SECRET_SCAN=failed\n' > "${evidence_dir}/backup.env"
+          echo "Backup verification diagnostics could not be safely redacted." >&2
+          exit 1
+        fi
+        if [[ "${verify_status}" -ne 0 ]]; then
+          printf 'BACKUP_STATUS=failed\nBACKUP_OUTPUT_SECRET_SCAN=passed\n' \
+            > "${evidence_dir}/backup.env"
+          echo "Backup verification failed; redacted diagnostics were retained." >&2
+          exit "${verify_status}"
+        fi
+        echo "PILOT_BACKUP_DIR=${backup_dir}" >> "$GITHUB_ENV"
+        printf 'BACKUP_STATUS=passed\nBACKUP_OUTPUT_SECRET_SCAN=passed\n' \
+          > "${evidence_dir}/backup.env"
+    - env:
+        RUSTSHARE_BACKEND_IMAGE: ${{ env.RUSTSHARE_BACKEND_IMAGE }}
+        RUSTSHARE_BACKEND_PULL_POLICY: always
+        JWT_SECRET: ${{ steps.pilot-secrets.outputs.jwt_secret }}
+        RUSTSHARE_SECRET_ENCRYPTION_KEY: ${{ steps.pilot-secrets.outputs.encryption_key }}
+        POSTGRES_PASSWORD: ${{ steps.pilot-secrets.outputs.pg_password }}
+        DATABASE_URL: postgres://rustshare:${{ steps.pilot-secrets.outputs.pg_password }}@postgres:5432/rustshare
+        RUSTFS_ROOT_USER: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        RUSTFS_ROOT_PASSWORD: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        AWS_ACCESS_KEY_ID: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET: 'true'
+        RUSTSHARE_CHAT_WEBHOOK_SECRET: ${{ steps.pilot-secrets.outputs.chat_webhook_secret }}
+        RUSTSHARE_ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+        RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+        ADMIN_EMAIL: admin@localhost
+        ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+        DRILL_REPORT_DIR: /tmp/rustshare-pilot-evidence
+        PILOT_IMAGE_ID: ${{ env.PILOT_IMAGE_ID }}
+        PILOT_SOURCE_SHA: e76b28ce7cdbe2843400d5b19e206c49ac349904
+        RESTORE_DRILL_PILOT_REPORT_PATH: /tmp/rustshare-pilot-evidence/restore-persistence.env
+        RESTORE_DRILL_STATE_FILE: /tmp/rustshare-pilot-evidence/canonical-smoke.env
+        RUSTSHARE_PUBLIC_URL: http://localhost
+        VIEWER_EMAIL: viewer@localhost
+        VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+      name: Restore backup in isolated drill and re-run journey verification
+      run: scripts/run-restore-drill.sh "${PILOT_BACKUP_DIR}"
+    - if: always()
+      name: Remove private pilot backup
+      run: |
+        set -euo pipefail
+        expected_root="/tmp/rustshare-pilot-private-backups-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        if [[ -n "${PILOT_PRIVATE_BACKUP_ROOT:-}" ]]; then
+          [[ "${PILOT_PRIVATE_BACKUP_ROOT}" == "${expected_root}" ]]
+          rm -rf -- "${expected_root}"
+        fi
+      env:
+        RUSTSHARE_BACKEND_IMAGE: ${{ env.RUSTSHARE_BACKEND_IMAGE }}
+        RUSTSHARE_BACKEND_PULL_POLICY: always
+        JWT_SECRET: ${{ secrets.CI_JWT_SECRET != '' && secrets.CI_JWT_SECRET || steps.pilot-secrets.outputs.jwt_secret }}
+        RUSTSHARE_SECRET_ENCRYPTION_KEY: ${{ secrets.CI_ENCRYPTION_KEY != '' && secrets.CI_ENCRYPTION_KEY || steps.pilot-secrets.outputs.encryption_key }}
+        POSTGRES_PASSWORD: ${{ steps.pilot-secrets.outputs.pg_password }}
+        DATABASE_URL: postgres://rustshare:${{ steps.pilot-secrets.outputs.pg_password }}@postgres:5432/rustshare
+        RUSTFS_ROOT_USER: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        RUSTFS_ROOT_PASSWORD: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        AWS_ACCESS_KEY_ID: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET: 'true'
+        RUSTSHARE_CHAT_WEBHOOK_SECRET: ${{ steps.pilot-secrets.outputs.chat_webhook_secret }}
+        RUSTSHARE_ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+        RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+    - name: Log in to GHCR for previous pilot image
+      uses: docker/login-action@v4
+      with:
+        password: ${{ secrets.GITHUB_TOKEN }}
+        registry: ghcr.io
+        username: ${{ github.actor }}
+      env:
+        RUSTSHARE_BACKEND_IMAGE: ${{ env.RUSTSHARE_BACKEND_IMAGE }}
+        RUSTSHARE_BACKEND_PULL_POLICY: always
+        JWT_SECRET: ${{ secrets.CI_JWT_SECRET != '' && secrets.CI_JWT_SECRET || steps.pilot-secrets.outputs.jwt_secret }}
+        RUSTSHARE_SECRET_ENCRYPTION_KEY: ${{ secrets.CI_ENCRYPTION_KEY != '' && secrets.CI_ENCRYPTION_KEY || steps.pilot-secrets.outputs.encryption_key }}
+        POSTGRES_PASSWORD: ${{ steps.pilot-secrets.outputs.pg_password }}
+        DATABASE_URL: postgres://rustshare:${{ steps.pilot-secrets.outputs.pg_password }}@postgres:5432/rustshare
+        RUSTFS_ROOT_USER: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        RUSTFS_ROOT_PASSWORD: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        AWS_ACCESS_KEY_ID: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET: 'true'
+        RUSTSHARE_CHAT_WEBHOOK_SECRET: ${{ steps.pilot-secrets.outputs.chat_webhook_secret }}
+        RUSTSHARE_ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+        RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+    - env:
+        RUSTSHARE_BACKEND_IMAGE: ${{ env.RUSTSHARE_BACKEND_IMAGE }}
+        RUSTSHARE_BACKEND_PULL_POLICY: always
+        JWT_SECRET: ${{ steps.pilot-secrets.outputs.jwt_secret }}
+        RUSTSHARE_SECRET_ENCRYPTION_KEY: ${{ steps.pilot-secrets.outputs.encryption_key }}
+        POSTGRES_PASSWORD: ${{ steps.pilot-secrets.outputs.pg_password }}
+        DATABASE_URL: postgres://rustshare:${{ steps.pilot-secrets.outputs.pg_password }}@postgres:5432/rustshare
+        RUSTFS_ROOT_USER: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        RUSTFS_ROOT_PASSWORD: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        AWS_ACCESS_KEY_ID: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET: 'true'
+        RUSTSHARE_CHAT_WEBHOOK_SECRET: ${{ steps.pilot-secrets.outputs.chat_webhook_secret }}
+        RUSTSHARE_ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+        RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+        ADMIN_EMAIL: admin@localhost
+        ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+        PILOT_IMAGE_ID: ${{ env.PILOT_IMAGE_ID }}
+        RUSTSHARE_PUBLIC_URL: http://localhost
+        VIEWER_EMAIL: viewer@localhost
+        VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+      name: Upgrade installed release and roll back from its pre-upgrade backup
+      run: |
+        set -euo pipefail
+        umask 077
+        mkdir -p /tmp/rustshare-pilot-evidence
+        previous_tag=v0.8.0-alpha.7
+        previous_sha=fd6cfba71f1cd3c07ec4729b6a9521bd821a4c67
+        previous_image_ref=ghcr.io/kubedoio/rustshare-backend@sha256:42ba8f0c8efad65aabe655ae29e296999ac93c54ae7e7823b641b333b97f2059
+        previous_image_digest="${previous_image_ref##*@}"
+        previous_release_workflow_run=42421199320
+        project="rustshare-pilot-upgrade-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        backup_root="/tmp/rustshare-pilot-private-upgrade-backups-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        ports_file="/tmp/rustshare-pilot-upgrade-ports-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.yml"
+        cat > "${ports_file}" <<'EOF'
+        services:
+          postgres:
+            ports: !override
+              - "127.0.0.1:25432:5432"
+          rustfs:
+            ports: !override
+              - "127.0.0.1:29000:9000"
+              - "127.0.0.1:29001:9001"
+          backend:
+            ports: !override
+              - "127.0.0.1:28082:8080"
+          nginx:
+            ports: !override
+              - "127.0.0.1:28080:80"
+        EOF
+        compose=(docker compose --project-name "${project}" \
+          -f docker-compose.yml -f "${ports_file}" -f docker-compose.pilot.yml)
+        for volume in "${project}_postgres_data" "${project}_rustfs_data"; do
+          if docker volume inspect "${volume}" >/dev/null 2>&1; then
+            echo "Expected a fresh installed-upgrade volume but found ${volume}" >&2
+            exit 1
+          fi
+        done
+        docker pull "${previous_image_ref}"
+        previous_image_id="$(docker image inspect "${previous_image_ref}" --format '{{.Id}}')"
+        previous_image_revision="$(docker image inspect "${previous_image_ref}" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+        candidate_image_id="$(docker image inspect ${{ env.RUSTSHARE_BACKEND_IMAGE }} --format '{{.Id}}')"
+        candidate_image_revision="$(docker image inspect ${{ env.RUSTSHARE_BACKEND_IMAGE }} --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+        [[ "${previous_image_revision}" == "${previous_sha}" ]] || {
+          echo "Previous image revision does not match its source tag" >&2
+          exit 1
+        }
+        [[ "${candidate_image_id}" == "${PILOT_IMAGE_ID}" && "${candidate_image_revision}" == "e76b28ce7cdbe2843400d5b19e206c49ac349904" ]] || {
+          echo "Candidate image identity does not match this workflow run" >&2
+          exit 1
+        }
+
+        RUSTSHARE_BACKEND_IMAGE="${previous_image_ref}" \
+          "${compose[@]}" up -d postgres rustfs backend nginx
+        for attempt in $(seq 1 30); do
+          if curl --fail --silent http://127.0.0.1:28080/health/ready >/dev/null; then
+            break
+          fi
+          [[ "${attempt}" -lt 30 ]] || {
+            echo "Previous release did not become ready" >&2
+            exit 1
+          }
+          sleep 5
+        done
+        BASE_URL=http://127.0.0.1:28080 \
+          ADMIN_EMAIL="${ADMIN_EMAIL}" ADMIN_PASSWORD="${ADMIN_PASSWORD}" \
+          VIEWER_EMAIL="${VIEWER_EMAIL}" VIEWER_PASSWORD="${VIEWER_PASSWORD}" \
+          REPORT_DIR=/tmp/rustshare-pilot-evidence \
+          PILOT_REPORT_PATH=/tmp/rustshare-pilot-evidence/upgrade-previous.env \
+          PILOT_MODE=upgrade-previous PILOT_PRESERVE_DATA=1 \
+          PILOT_SOURCE_SHA="${previous_sha}" PILOT_BUILD_VERSION="${previous_tag}" \
+          PILOT_DEPLOYMENT_ID="${project}" PILOT_CONFIG_ID=upgrade-isolated \
+          ./scripts/run-beta-smoke.sh
+        previous_migration="$("${compose[@]}" exec -T postgres psql -U rustshare -d rustshare -Atc \
+          'SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations WHERE success')"
+        [[ "${previous_migration}" =~ ^[0-9]+$ ]] || {
+          echo "Could not read the previous release migration version" >&2
+          exit 1
+        }
+        # Quiesce app writes so PostgreSQL and object-store snapshots describe
+        # the same pre-upgrade state. The restore uses a separate fresh project.
+        "${compose[@]}" stop backend nginx
+
+        # Backup the populated, installed old release before candidate
+        # migrations. The secret-bearing bundle remains private to this job.
+        mkdir -p "${backup_root}"
+        backup_raw="/tmp/rustshare-pilot-upgrade-backup-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.raw.log"
+        set +e
+        COMPOSE_PROJECT_NAME="${project}" \
+          COMPOSE_FILE="${GITHUB_WORKSPACE}/docker-compose.yml:${ports_file}:${GITHUB_WORKSPACE}/docker-compose.pilot.yml" \
+          RUSTSHARE_BACKEND_IMAGE="${previous_image_ref}" \
+          scripts/backup-stack.sh "${backup_root}" >"${backup_raw}" 2>&1
+        backup_status=$?
+        python3 scripts/redact_pilot_logs.py \
+          < "${backup_raw}" > /tmp/rustshare-pilot-evidence/upgrade-backup.log
+        redaction_status=$?
+        set -e
+        rm -f -- "${backup_raw}"
+        [[ "${redaction_status}" -eq 0 ]] || {
+          echo "Upgrade backup diagnostics could not be safely redacted" >&2
+          exit 1
+        }
+        [[ "${backup_status}" -eq 0 ]] || {
+          echo "Pre-upgrade backup failed" >&2
+          exit "${backup_status}"
+        }
+        backup_dir="$(find "${backup_root}" -mindepth 1 -maxdepth 1 -type d -print -quit)"
+        [[ -n "${backup_dir}" ]] || { echo "Pre-upgrade backup is missing" >&2; exit 1; }
+        verify_raw="/tmp/rustshare-pilot-upgrade-backup-verify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.raw.log"
+        set +e
+        scripts/verify-backup-bundle.sh "${backup_dir}" >"${verify_raw}" 2>&1
+        verify_status=$?
+        python3 scripts/redact_pilot_logs.py \
+          < "${verify_raw}" > /tmp/rustshare-pilot-evidence/upgrade-backup-verify.log
+        verify_redaction_status=$?
+        set -e
+        rm -f -- "${verify_raw}"
+        [[ "${verify_redaction_status}" -eq 0 ]] || {
+          echo "Pre-upgrade backup verification diagnostics could not be redacted" >&2
+          exit 1
+        }
+        [[ "${verify_status}" -eq 0 ]] || {
+          echo "Pre-upgrade backup bundle verification failed" >&2
+          exit "${verify_status}"
+        }
+        [[ -s "${backup_dir}/SHA256SUMS" ]] || {
+          echo "Pre-upgrade bundle has no checksum manifest" >&2
+          exit 1
+        }
+        backup_manifest_sha="$(sha256sum "${backup_dir}/SHA256SUMS" | cut -d' ' -f1)"
+        printf 'UPGRADE_BACKUP_STATUS=passed\nUPGRADE_BACKUP_DIAGNOSTIC_SECRET_SCAN=passed\nUPGRADE_BACKUP_CHECKSUM_MANIFEST_SHA256=%s\nUPGRADE_BACKUP_SOURCE_SHA=%s\nUPGRADE_BACKUP_IMAGE_ID=%s\nUPGRADE_BACKUP_IMAGE_DIGEST=%s\nUPGRADE_BACKUP_IMAGE_REVISION=%s\nPREVIOUS_RELEASE_WORKFLOW_RUN_ID=%s\n' \
+          "${backup_manifest_sha}" "${previous_sha}" "${previous_image_id}" "${previous_image_digest}" "${previous_image_revision}" "${previous_release_workflow_run}" \
+          > /tmp/rustshare-pilot-evidence/upgrade-backup.env
+
+        RUSTSHARE_BACKEND_IMAGE=${{ env.RUSTSHARE_BACKEND_IMAGE }} \
+          "${compose[@]}" up -d backend nginx
+        for attempt in $(seq 1 30); do
+          if curl --fail --silent http://127.0.0.1:28080/health/ready \
+            >/dev/null; then
+            break
+          fi
+          [[ "${attempt}" -lt 30 ]] || {
+            echo "Candidate release did not become ready after migration" >&2
+            exit 1
+          }
+          sleep 5
+        done
+        candidate_migration="$("${compose[@]}" exec -T postgres psql -U rustshare -d rustshare -Atc \
+          'SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations WHERE success')"
+        [[ "${candidate_migration}" =~ ^[0-9]+$ ]] || {
+          echo "Could not read the candidate migration version" >&2
+          exit 1
+        }
+        (( candidate_migration > previous_migration )) || {
+          echo "Candidate did not advance the installed migration version" >&2
+          exit 1
+        }
+        BASE_URL=http://127.0.0.1:28080 \
+          ADMIN_EMAIL="${ADMIN_EMAIL}" ADMIN_PASSWORD="${ADMIN_PASSWORD}" \
+          VIEWER_EMAIL="${VIEWER_EMAIL}" VIEWER_PASSWORD="${VIEWER_PASSWORD}" \
+          REPORT_DIR=/tmp/rustshare-pilot-evidence \
+          PILOT_REPORT_PATH=/tmp/rustshare-pilot-evidence/upgrade-candidate.env \
+          PILOT_VERIFY_STATE_FILE=/tmp/rustshare-pilot-evidence/upgrade-previous.env \
+          PILOT_MODE=upgrade-candidate PILOT_SOURCE_SHA="e76b28ce7cdbe2843400d5b19e206c49ac349904" \
+          PILOT_BUILD_VERSION="${PILOT_BUILD_VERSION}" \
+          PILOT_DEPLOYMENT_ID="${project}" PILOT_CONFIG_ID=upgrade-isolated \
+          ./scripts/run-beta-smoke.sh
+        "${compose[@]}" down -v --remove-orphans
+
+        # A safe rollback restores the old backup to a distinct empty project
+        # and boots the exact old image; it never downgrades the migrated DB.
+        rollback_project="rustshare-pilot-rollback-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        rollback_reports="/tmp/rustshare-pilot-rollback-reports-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        mkdir -p "${rollback_reports}"
+        RUSTSHARE_BACKEND_IMAGE="${previous_image_ref}" \
+          PILOT_IMAGE_ID="${previous_image_id}" PILOT_SOURCE_SHA="${previous_sha}" \
+          PILOT_BUILD_VERSION="${previous_tag}" PILOT_DEPLOYMENT_ID="${rollback_project}" \
+          PILOT_CONFIG_ID=upgrade-isolated DRILL_PROJECT_NAME="${rollback_project}" \
+          DRILL_REPORT_DIR="${rollback_reports}" \
+          DRILL_POSTGRES_HOST_PORT=35432 DRILL_RUSTFS_HOST_PORT=39000 \
+          DRILL_RUSTFS_CONSOLE_HOST_PORT=39001 DRILL_BACKEND_HOST_PORT=38081 \
+          DRILL_NGINX_HOST_PORT=38080 DRILL_BASE_URL=http://localhost:38080 \
+          DRILL_API_BASE_URL=http://localhost:38080/api/v1 \
+          RESTORE_DRILL_STATE_FILE=/tmp/rustshare-pilot-evidence/upgrade-previous.env \
+          RESTORE_DRILL_PILOT_REPORT_PATH=/tmp/rustshare-pilot-evidence/rollback-persistence.env \
+          scripts/run-restore-drill.sh "${backup_dir}"
+        rollback_report="$(find "${rollback_reports}" -maxdepth 1 -type f -name '*-restore-drill.env' -print -quit)"
+        [[ -n "${rollback_report}" ]] || { echo "Rollback restore report is missing" >&2; exit 1; }
+        cp -- "${rollback_report}" /tmp/rustshare-pilot-evidence/rollback-restore.env
+        cat > /tmp/rustshare-pilot-evidence/rollback.env <<EOF
+        ROLLBACK_STATUS=passed
+        ROLLBACK_BACKUP_CHECKSUM_MANIFEST_SHA256=${backup_manifest_sha}
+        ROLLBACK_PRE_UPGRADE_SOURCE_SHA=${previous_sha}
+        ROLLBACK_PRE_UPGRADE_IMAGE_ID=${previous_image_id}
+        ROLLBACK_PRE_UPGRADE_IMAGE_DIGEST=${previous_image_digest}
+        ROLLBACK_PREVIOUS_RELEASE_WORKFLOW_RUN_ID=${previous_release_workflow_run}
+        ROLLBACK_PRE_UPGRADE_IMAGE_REVISION=${previous_image_revision}
+        ROLLBACK_CANDIDATE_SOURCE_SHA=e76b28ce7cdbe2843400d5b19e206c49ac349904
+        ROLLBACK_CANDIDATE_IMAGE_ID=${candidate_image_id}
+        ROLLBACK_RESTORED_SOURCE_SHA=${previous_sha}
+        ROLLBACK_RESTORED_IMAGE_ID=${previous_image_id}
+        ROLLBACK_RESTORED_IMAGE_DIGEST=${previous_image_digest}
+        ROLLBACK_RESTORE_PROJECT=${rollback_project}
+        ROLLBACK_FRESH_VOLUME_RESTORE=passed
+        WORKFLOW_RUN_ID=${GITHUB_RUN_ID}
+        WORKFLOW_RUN_ATTEMPT=${GITHUB_RUN_ATTEMPT}
+        EOF
+        printf 'UPGRADE_STATUS=passed\nPREVIOUS_TAG=%s\nPREVIOUS_SHA=%s\nPREVIOUS_IMAGE_ID=%s\nPREVIOUS_IMAGE_DIGEST=%s\nPREVIOUS_IMAGE_REVISION=%s\nPREVIOUS_LATEST_MIGRATION=%s\nPREVIOUS_RELEASE_WORKFLOW_RUN_ID=%s\nCANDIDATE_IMAGE_ID=%s\nCANDIDATE_IMAGE_REVISION=%s\nCANDIDATE_LATEST_MIGRATION=%s\nPRE_UPGRADE_BACKUP_CHECKSUM_MANIFEST_SHA256=%s\nROLLBACK_STATUS=passed\n' \
+          "${previous_tag}" "${previous_sha}" "${previous_image_id}" \
+          "${previous_image_digest}" "${previous_image_revision}" "${previous_migration}" \
+          "${previous_release_workflow_run}" "${candidate_image_id}" "e76b28ce7cdbe2843400d5b19e206c49ac349904" "${candidate_migration}" \
+          "${backup_manifest_sha}" \
+          > /tmp/rustshare-pilot-evidence/upgrade.env
+    - env:
+        RUSTSHARE_BACKEND_IMAGE: ${{ env.RUSTSHARE_BACKEND_IMAGE }}
+        RUSTSHARE_BACKEND_PULL_POLICY: always
+        JWT_SECRET: ${{ secrets.CI_JWT_SECRET != '' && secrets.CI_JWT_SECRET || steps.pilot-secrets.outputs.jwt_secret }}
+        RUSTSHARE_SECRET_ENCRYPTION_KEY: ${{ secrets.CI_ENCRYPTION_KEY != '' && secrets.CI_ENCRYPTION_KEY || steps.pilot-secrets.outputs.encryption_key }}
+        POSTGRES_PASSWORD: ${{ steps.pilot-secrets.outputs.pg_password }}
+        DATABASE_URL: postgres://rustshare:${{ steps.pilot-secrets.outputs.pg_password }}@postgres:5432/rustshare
+        RUSTFS_ROOT_USER: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        RUSTFS_ROOT_PASSWORD: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        AWS_ACCESS_KEY_ID: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET: 'true'
+        RUSTSHARE_CHAT_WEBHOOK_SECRET: ${{ steps.pilot-secrets.outputs.chat_webhook_secret }}
+        RUSTSHARE_ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+        RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+      if: always()
+      name: Clean up installed upgrade and rollback resources
+      run: |
+        set -euo pipefail
+        project="rustshare-pilot-upgrade-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        ports_file="/tmp/rustshare-pilot-upgrade-ports-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.yml"
+        if [[ -f "${ports_file}" ]]; then
+          docker compose --project-name "${project}" \
+            -f docker-compose.yml -f "${ports_file}" -f docker-compose.pilot.yml \
+            down -v --remove-orphans
+        fi
+        rm -rf -- "/tmp/rustshare-pilot-private-upgrade-backups-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        rm -rf -- "/tmp/rustshare-pilot-rollback-reports-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        rm -f -- "/tmp/rustshare-pilot-upgrade-backup-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.raw.log" \
+          "/tmp/rustshare-pilot-upgrade-backup-verify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.raw.log" \
+          "${ports_file}"
+    - name: Supported sole administrator recovery
+      env:
+        RUSTSHARE_BACKEND_IMAGE: ${{ env.RUSTSHARE_BACKEND_IMAGE }}
+        RUSTSHARE_BACKEND_PULL_POLICY: always
+        JWT_SECRET: ${{ secrets.CI_JWT_SECRET != '' && secrets.CI_JWT_SECRET || steps.pilot-secrets.outputs.jwt_secret }}
+        RUSTSHARE_SECRET_ENCRYPTION_KEY: ${{ secrets.CI_ENCRYPTION_KEY != '' && secrets.CI_ENCRYPTION_KEY || steps.pilot-secrets.outputs.encryption_key }}
+        POSTGRES_PASSWORD: ${{ steps.pilot-secrets.outputs.pg_password }}
+        DATABASE_URL: postgres://rustshare:${{ steps.pilot-secrets.outputs.pg_password }}@postgres:5432/rustshare
+        RUSTFS_ROOT_USER: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        RUSTFS_ROOT_PASSWORD: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        AWS_ACCESS_KEY_ID: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+        RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET: 'true'
+        RUSTSHARE_CHAT_WEBHOOK_SECRET: ${{ steps.pilot-secrets.outputs.chat_webhook_secret }}
+        RUSTSHARE_ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+        RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ steps.pilot-secrets.outputs.demo_viewer_password }}
+        ADMIN_EMAIL: admin@localhost
+        ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
+      run: |
+        python3 ../scripts/installed-acceptance.py recovery --root . --report-dir /tmp/rustshare-pilot-evidence --base-url http://127.0.0.1
     - uses: actions/upload-artifact@v7
       if: always()
       with:
@@ -212,4 +678,8 @@ jobs:
     - .github/workflows/candidate-install.yml
     - scripts/stage-qualified-pilot.py
     - scripts/test_stage_qualified_pilot.py
+    - scripts/elembra.sh
+    - scripts/test_elembra_core.py
+    - scripts/installed-acceptance.py
+    - scripts/installed-alert-receiver.py
   workflow_dispatch: null

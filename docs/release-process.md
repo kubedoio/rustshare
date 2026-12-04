@@ -446,3 +446,12 @@ protected candidate, runs the existing synthetic Files/Notes/sharing/lifecycle
 journey and restart persistence checks, and records actual storage mounts. This
 is core-stack candidate admission evidence; it does not establish full operator,
 Chat, browser, monitoring, backup/restore or independent approval acceptance.
+
+For the bounded core release without Chat, initialize with
+`./scripts/elembra.sh init --release --core-only`, then run
+`./scripts/elembra.sh up`. This explicitly persisted mode starts only PostgreSQL,
+RustFS, backend and nginx, and does not require an observer image. It retains
+production secure-cookie and loopback proxy defaults; configure HTTPS before
+operator use. To opt into Chat later, provide its qualified observer digest and
+run `init --release --with-chat`. The installed acceptance job uses a documented
+runner-local HTTP overlay only, with synthetic credentials and isolated volumes.
