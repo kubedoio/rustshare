@@ -4,7 +4,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 umask 077
-node --test scripts/test-buzz-replacement-harness.mjs
+node --test scripts/test-buzz-replacement-harness.mjs frontend/scripts/available-port.test.mjs
 [[ -z "${DOCKER_HOST:-}" || "$DOCKER_HOST" == unix://* ]] || { echo 'A local Docker socket is required' >&2; exit 1; }
 [[ "$(docker context inspect --format '{{.Endpoints.docker.Host}}')" == unix://* ]] || { echo 'Remote Docker contexts are forbidden' >&2; exit 1; }
 mkdir -p .agents/evidence
