@@ -33,3 +33,13 @@ The protected Compose configuration explicitly mounts named `postgres_data` at `
 No product persistence defect is established by the available incident evidence. Release relevance cannot be cleared solely from that absence: incident-owner workload identification, responsible-owner disposition and independent acceptance remain required. Historical recovery investigation can remain separate only after that disposition is recorded. Installed persistence, backup, restore and recovery acceptance must still be executed on the final candidate.
 
 No shared Docker host was accessed or changed during this investigation.
+
+## Installed baseline evidence — partial run 47345831343
+
+[Candidate installation run 47345831343](https://github.com/kubedoio/rustshare/actions/runs/47345831343), attempt 1, **failed** at the previous-release upgrade step (GHCR access HTTP 403). It is not complete installed acceptance. Monitoring and administrator recovery were skipped in that run.
+
+Its retained artifact `candidate-installed-47345831343-1`, ID `15845119744`, was freshly downloaded as raw ZIP and independently hashed to the API digest `144df8b18708dc24ce1e5a572b68c7d7897e728df218ef5da7372004b8deec24`. Downloaded records confirm the exact baseline source/root above was admitted through the runner-local TLS registry and installed without rebuilding. Supported installation, canonical journey, browser Note name/H1 independence, restart persistence, backup verification and independent restore completed successfully before the upgrade failure.
+
+Actual Docker mount evidence places PostgreSQL in named volume `candidate-47345831343-1_postgres_data` at `/var/lib/postgresql/data`, RustFS objects in `candidate-47345831343-1_rustfs_data` at `/data`, and logs in `candidate-47345831343-1_rustfs_logs` at `/logs`. These are actual runner storage mounts, not a claim about a future operator host.
+
+The isolated restore record identifies source `e76b28ce7cdbe2843400d5b19e206c49ac349904`, exact backend image ID/root `sha256:05923129990d0b9f2c99d447653d678e19717b7dff90dcb15eeca8caec5aa292`, restore start `2026-12-04T13:41:00Z`, finish `2026-12-04T13:41:44Z`, and `RESTORE_DRILL_STATUS=passed`. This is synthetic baseline recovery evidence; it does not recover the #627 workload or qualify pending runtime corrections.
