@@ -18,6 +18,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO_ROOT}"
+source "${REPO_ROOT}/scripts/docker-project-safety.sh"
 
 PROJECT="${CHAT_DIRECT_NEG_PROJECT:-chatnegharden-$(date +%s)-$$}"
 FILE="docker-compose.chat-direct-negative.yml"
@@ -34,25 +35,22 @@ compose() {
 	docker compose -p "${PROJECT}" -f "${FILE}" "$@"
 }
 
+STACK_STARTED=false
 down() {
-	compose down -v --remove-orphans || true
+	if [[ "${STACK_STARTED}" != "true" ]]; then
+		return 0
+	fi
+	docker_assert_project_ownership "${PROJECT}" || return 1
+	compose down -v --remove-orphans || return 1
+	docker_assert_project_empty "${PROJECT}" || return 1
 }
 
-# `down -v` is destructive for every resource in a Compose project, so never
-# attach the harness to a project that already owns containers, volumes, or networks.
-for resources in \
-	"$(docker ps -aq --filter "label=com.docker.compose.project=${PROJECT}")" \
-	"$(docker volume ls -q --filter "label=com.docker.compose.project=${PROJECT}")" \
-	"$(docker network ls -q --filter "label=com.docker.compose.project=${PROJECT}")"; do
-	if [[ -n "${resources}" ]]; then
-		echo "refusing to use non-empty Docker Compose project ${PROJECT}" >&2
-		exit 1
-	fi
-done
+docker_assert_project_empty "${PROJECT}"
 
 trap down EXIT
 
 echo "== direct-negative harness: starting ${PROJECT} =="
+STACK_STARTED=true
 compose up -d
 
 echo "== waiting for relay health =="

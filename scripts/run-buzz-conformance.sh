@@ -11,8 +11,9 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO_ROOT}"
 
 COMPATIBILITY_FILE="${REPO_ROOT}/config/buzz-compatibility.env"
-COMPOSE_PROJECT="rustshare-buzz-conformance"
+COMPOSE_PROJECT="rustshare-buzz-conformance-${BASHPID}"
 COMPOSE_ARGS=(--env-file /dev/null -p "${COMPOSE_PROJECT}" -f docker-compose.yml -f docker-compose.alpha.yml -f docker-compose.conformance.yml)
+source "${REPO_ROOT}/scripts/docker-project-safety.sh"
 DIAGNOSTICS_FILE="${TMPDIR:-/tmp}/buzz-conformance-diagnostics.log"
 umask 077
 RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/buzz-conformance.XXXXXX")"
@@ -23,6 +24,7 @@ SUITE_OUTPUT="${RUN_DIR}/suite.log"
 PHASE="preflight"
 FAILURE_CLASS="unknown"
 KEEP_STACK="${RUSTSHARE_BUZZ_CONFORMANCE_KEEP:-0}"
+STACK_STARTED=false
 POSTGRES_HOST_PORT="${RUSTSHARE_BUZZ_CONFORMANCE_POSTGRES_PORT:-15432}"
 RUSTFS_HOST_PORT="${RUSTSHARE_BUZZ_CONFORMANCE_RUSTFS_PORT:-19000}"
 RUSTFS_CONSOLE_HOST_PORT="${RUSTSHARE_BUZZ_CONFORMANCE_RUSTFS_CONSOLE_PORT:-19001}"
@@ -91,20 +93,28 @@ dump_diagnostics() {
 }
 
 cleanup() {
+	if [[ "${STACK_STARTED}" != "true" ]]; then
+		return
+	fi
 	if [[ "${KEEP_STACK}" == "1" ]]; then
 		echo "== keeping conformance stack (RUSTSHARE_BUZZ_CONFORMANCE_KEEP=1) =="
 		return
 	fi
 	echo "== cleaning up conformance stack =="
-	compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+	docker_assert_project_ownership "${COMPOSE_PROJECT}" || return 1
+	compose down --volumes --remove-orphans >/dev/null || return 1
+	docker_assert_project_empty "${COMPOSE_PROJECT}" || return 1
 }
 
 on_exit() {
 	local status=$?
-	if (( status != 0 )); then
+	if (( status != 0 )) && [[ "${STACK_STARTED}" == "true" ]]; then
 		dump_diagnostics
 	fi
-	cleanup
+	if ! cleanup; then
+		echo "FAIL: conformance cleanup refused or failed; project '${COMPOSE_PROJECT}' remains for inspection." >&2
+		status=1
+	fi
 	rm -rf -- "${RUN_DIR}"
 	if (( status != 0 )); then
 		echo "FAIL: Buzz conformance ${FAILURE_CLASS} during ${PHASE}" >&2
@@ -271,14 +281,12 @@ export RELAY_TRUSTED_SERVICE_PUBKEYS="${BUZZ_SERVICE_PK}"
 echo "  service pubkey: ${BUZZ_SERVICE_PK:0:16}…  relay pubkey: ${BUZZ_RELAY_PUBKEY:0:16}…"
 
 PHASE="Compose validation"
+docker_assert_project_empty "${COMPOSE_PROJECT}"
 compose config --quiet
-
-# Remove only the named project from an earlier interrupted run. Other
-# developer containers and volumes are outside this script's ownership.
-compose down --volumes --remove-orphans >/dev/null 2>&1 || true
 
 PHASE="dependency startup"
 echo "== starting Elembra and Buzz dependencies =="
+STACK_STARTED=true
 set +e
 compose up -d postgres rustfs buzz-relay 2>&1 | redact | tee "${COMPOSE_OUTPUT}"
 COMPOSE_EXIT="${PIPESTATUS[0]}"

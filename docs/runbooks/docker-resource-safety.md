@@ -23,8 +23,11 @@ image, age, or assumption that qualification data is disposable. Ordinary
 `docker compose down` preserves volumes; adding `-v` deletes project volumes
 and requires explicit approval for that exact project.
 
-If verification or teardown fails, leave resources in place for inspection; do
-not broaden cleanup to make the script pass.
+The deployment and qualification scripts use
+`scripts/docker-project-safety.sh` to refuse pre-existing project resources and
+to recheck resource identities and project labels before teardown. If
+verification or teardown fails, leave the resources in place for inspection;
+do not broaden cleanup to make the script pass.
 
 For a suspected accidental deletion, preserve Docker daemon and command
 execution records, identify the affected workload, inspect candidate backups

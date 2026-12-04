@@ -43,6 +43,11 @@ jobs:
         run: scripts/test-restore-stack-compose.sh
       - name: Verify recovery drill evidence ownership and cleanup failures
         run: scripts/test-chat-recovery-drill-safety.sh
+      - name: Verify Docker project ownership before destructive cleanup
+        run: |
+          scripts/test-docker-project-safety.sh
+          scripts/test-restore-drill-safety.sh
+          scripts/test-chat-e2e-cleanup.sh
 
   generate-secrets:
     name: Generate Secrets
