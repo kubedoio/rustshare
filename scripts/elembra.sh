@@ -76,7 +76,7 @@ prepare_running_compose() {
 	local backend_id project working_dir config_files compose_file
 	local -a backend_ids compose_files image_ids
 	mapfile -t backend_ids < <(
-		docker ps -q \
+		docker ps --no-trunc -q \
 			--filter "label=com.docker.compose.project.working_dir=${ROOT}" \
 			--filter "label=com.docker.compose.service=backend"
 	)
@@ -111,7 +111,7 @@ prepare_running_compose() {
 	RUNNING_PROJECT="${project}"
 	RUNNING_BACKEND_IMAGE_ID="$(docker inspect --format '{{.Image}}' "${backend_id}")"
 	mapfile -t image_ids < <("${RUNNING_COMPOSE[@]}" images -q backend)
-	if [[ "${#image_ids[@]}" -ne 1 || "${image_ids[0]}" != "${RUNNING_BACKEND_IMAGE_ID}" ]]; then
+	if [[ "${#image_ids[@]}" -ne 1 || "$(docker image inspect "${image_ids[0]}" --format '{{.Id}}')" != "${RUNNING_BACKEND_IMAGE_ID}" ]]; then
 		echo "Compose image does not match the running backend image; refusing operation." >&2
 		return 1
 	fi
@@ -130,7 +130,7 @@ verify_running_compose() {
 	config_hash="$("${RUNNING_COMPOSE[@]}" config | sha256sum)"
 	config_hash="${config_hash%% *}"
 	mapfile -t image_ids < <("${RUNNING_COMPOSE[@]}" images -q backend)
-	if [[ "${config_hash}" != "${RUNNING_COMPOSE_CONFIG_HASH}" || "${#image_ids[@]}" -ne 1 || "${image_ids[0]}" != "${RUNNING_BACKEND_IMAGE_ID}" ]]; then
+	if [[ "${config_hash}" != "${RUNNING_COMPOSE_CONFIG_HASH}" || "${#image_ids[@]}" -ne 1 || "$(docker image inspect "${image_ids[0]}" --format '{{.Id}}')" != "${RUNNING_BACKEND_IMAGE_ID}" ]]; then
 		echo "Compose configuration or backend image changed; refusing operation." >&2
 		return 1
 	fi
@@ -146,10 +146,10 @@ verify_running_compose() {
 verify_backend_stopped() {
 	local running_ids all_ids running
 	local -a containers
-	running_ids="$(docker ps -q \
+	running_ids="$(docker ps --no-trunc -q \
 		--filter "label=com.docker.compose.project=${RUNNING_PROJECT}" \
 		--filter 'label=com.docker.compose.service=backend')"
-	all_ids="$(docker ps -aq \
+	all_ids="$(docker ps --no-trunc -aq \
 		--filter "label=com.docker.compose.project=${RUNNING_PROJECT}" \
 		--filter 'label=com.docker.compose.service=backend')"
 	mapfile -t containers <<<"${all_ids}"

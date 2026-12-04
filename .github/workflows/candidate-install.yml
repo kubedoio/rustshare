@@ -31,6 +31,7 @@ jobs:
         python3 scripts/test_elembra_core.py
         python3 scripts/test_installed_acceptance.py
         python3 scripts/test_release_bundle.py
+        python3 scripts/test_elembra_recovery.py
     - name: Start private runner-local TLS registry
       run: |
         set -euo pipefail
@@ -746,6 +747,7 @@ jobs:
     - .github/workflows/pilot-release.yml
     - scripts/redact_pilot_logs.py
     - scripts/test_redact_pilot_logs.py
+    - scripts/test_elembra_recovery.py
   workflow_dispatch:
     inputs:
       source_sha:
