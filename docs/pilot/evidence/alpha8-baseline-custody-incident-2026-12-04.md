@@ -20,7 +20,7 @@ Fresh cryptographic archive attestation verification passed using GitHub CLI 2.1
 
 ## Bundle and custody limits
 
-The baseline Pilot does not retain a qualified observer image digest. The release workflow builds an observer candidate and passes its digest to deployment bundle generation. A complete candidate-specific bundle cannot be asserted without that immutable observer identity and applicable verification. No placeholder digest is release evidence.
+The baseline Pilot does not retain a qualified observer image digest. Full Chat bundle qualification therefore remains separate. The later core-only bundle below explicitly excludes Chat and needs no observer placeholder.
 
 Issue #621 records approved private S3 custody policy, with provisioning and access still pending. This environment has no AWS CLI. No S3 transfer, encryption-policy verification, or independent maintainer retrieval occurred. GitHub artifacts and local downloads do not establish the approved independent custody requirement.
 
@@ -51,3 +51,16 @@ The isolated restore record identifies source `e76b28ce7cdbe2843400d5b19e206c49a
 Artifact `candidate-installed-47346448077-1`, ID `15847698901`, was downloaded as raw ZIP and independently matched API SHA-256 `1928a138577055828ae8c89a5b66296490d96dfb45be694dab088454d69ebef5`. Downloaded upgrade evidence records alpha.7 source `fd6cfba71f1cd3c07ec4729b6a9521bd821a4c67`, immutable image `sha256:42ba8f0c8efad65aabe655ae29e296999ac93c54ae7e7823b641b333b97f2059`, migration `20261107150002`, upgrading to this baseline's exact root and migration `20261124100000`. Rollback restored the pre-upgrade backup into fresh volumes with the exact alpha.7 image, rather than downgrading the migrated database. The shared backup checksum manifest is `fb7abf5b96e2cf52595a796092d2442886e69577be6369f2fda8d0f7193a4700`.
 
 `installed-monitoring.env` records `MONITORING_SCRAPE=passed`, `ACTIONABLE_ALERT_DELIVERY=passed`, and `MONITORING_OUTAGE_RECOVERY=passed`. This is runner-local synthetic outage notification evidence with a disposable receiver; an operator must still configure the actual deployment's recipient. It does not imply external notifications are configured on an existing host. These baseline results remain separate from final corrected-source qualification and #627 historical recovery.
+
+## Successful installed baseline and exact core bundle — run 47349135142
+
+[Run 47349135142](https://github.com/kubedoio/rustshare/actions/runs/47349135142), attempt 1, **succeeded**, including supported core bundle installation, authentication/tenant isolation and Files/Notes/sharing canonical journey, browser title/H1 independence, actual volume placement, restart persistence, backup and independent restore, alpha.7 upgrade and backup-based rollback, monitoring scrape, actionable outage webhook delivery and readiness recovery, and supported sole-administrator recovery. The recovery record confirms the new credential works and the old password is rejected. This is successful acceptance of the exact **baseline runtime**, not qualification of subsequent account lifecycle changes.
+
+| Retained artifact | ID | Independently verified raw ZIP SHA-256 |
+| --- | --- | --- |
+| `candidate-installed-47349135142-1` | 15849752301 | `cc176f0f080ac41a141761778ce30f9bc49e2e81491837904be35694750ceee9` |
+| `candidate-deployment-bundle-47349135142-1` | 15849607525 | `7cc877e8194de33a1c8b1a0432a17e310fab1f00568cb96806138ca3bb4b8b47` |
+
+The retained deployment archive SHA-256 is `ea57edc6233e172439925da5d780d7bcd08d35c39f08a061a087ad5c18586b1a`; its external checksum and all **145 internal file checksums** were freshly verified after download. Its manifest records runtime source `e76b28ce7cdbe2843400d5b19e206c49ac349904`, deployment tooling commit `83a749236ec1587d0fdf69c2ee69f6581e11d8e2` (tested PR merge ref), `ELEMBRA_CORE_ONLY=true`, and the exact qualified root `sha256:05923129990d0b9f2c99d447653d678e19717b7dff90dcb15eeca8caec5aa292` under runner-local `localhost:5443/rustshare/backend`. No observer image is included. This private ephemeral registry reference is qualification evidence, not a publicly installable distribution URL.
+
+Downloaded webhook evidence contains a real `firing` `ElembraBackendDown` alert, severity `critical`, with instructions to check container state and backend logs. Production recipient configuration remains an operator responsibility. Neither synthetic administrator recovery nor the independent restore recovers #627 historical data. Final corrected protected-source qualification, independent custody and owner approvals remain distinct outstanding gates.
