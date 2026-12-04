@@ -110,4 +110,11 @@ describe('UserTable admin API functions', () => {
 
 		expect(apiClient.delete).toHaveBeenCalledWith('/admin/users/u1');
 	});
+	it('preserves the account retention error for the administrator', async () => {
+		const error = new Error(
+			'Account has retained data or access records; disable it to revoke access.'
+		);
+		vi.mocked(apiClient.delete).mockRejectedValue(error);
+		await expect(deleteAdminUser('u1')).rejects.toBe(error);
+	});
 });
