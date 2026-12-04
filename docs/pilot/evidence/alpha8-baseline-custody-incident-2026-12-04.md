@@ -6,7 +6,7 @@ This record preserves baseline evidence; it does not approve publication or qual
 
 Pilot Release [47314255757](https://github.com/kubedoio/rustshare/actions/runs/47314255757), attempt 1, completed successfully. Source: `e76b28ce7cdbe2843400d5b19e206c49ac349904`; tree: `9502c70859eab47fa8da9e16be3b32f0002ed8a1`.
 
-Fresh authenticated download of all three artifacts succeeded. API-reported archive digests (not independently rehashed ZIP downloads):
+Fresh authenticated download of all three artifacts succeeded. All three raw ZIP downloads were independently SHA-256 checked against these API-reported archive digests:
 
 | Artifact ID | Content | API SHA-256 |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ Fresh authenticated download of all three artifacts succeeded. API-reported arch
 
 All expire `2027-03-04T10:15:49Z` according to the current API. The downloaded backend archive independently hashes to `cb2272524a0832cfbad5de2b7ac5f7709d3fcf1c547a87d94de342c42ce5502d`, matching retained security evidence. Every content-addressed OCI blob was independently SHA-256 checked against its path. The archive index references root `sha256:05923129990d0b9f2c99d447653d678e19717b7dff90dcb15eeca8caec5aa292`; retained manifest is `sha256:e2fbde53cad6b6f3530a0b237c657f420d294a85eb609e6be0caa5fa0cab785f`, config `sha256:7ea02f9ce08db9d654e981ae3058fbfc0268f4d7652aa179ecf2272458a35bb6`.
 
-The local GitHub CLI does not support `gh attestation`; fresh cryptographic attestation verification was not executed. Retained workflow attestation verification is preserved, not reclassified as a fresh independent verification.
+Fresh cryptographic archive attestation verification passed using GitHub CLI 2.106.1 installed in a temporary task directory after verifying its published distribution checksum. Verification constrained repository `kubedoio/rustshare`, signer workflow `kubedoio/rustshare/.github/workflows/pilot-release.yml`, source digest `e76b28ce7cdbe2843400d5b19e206c49ac349904`, and rejected self-hosted runners (`--deny-self-hosted-runners`). JSON verification returned one attestation. The original CLI was left unchanged.
 
 ## Bundle and custody limits
 
