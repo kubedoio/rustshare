@@ -60,7 +60,9 @@ compose() {
 	if [[ "${ELEMBRA_DEPLOYMENT_PROFILE:-source}" == "release" ]]; then
 		files+=(-f docker-compose.prod.yml)
 	fi
-	files+=(-f docker-compose.alpha.yml -f docker-compose.dogfood.yml)
+	if [[ "${ELEMBRA_CORE_ONLY:-false}" != true ]]; then
+		files+=(-f docker-compose.alpha.yml -f docker-compose.dogfood.yml)
+	fi
 	if [[ "${ELEMBRA_DEPLOYMENT_PROFILE:-source}" == "release" ]]; then
 		files+=(-f docker-compose.pilot.yml)
 	fi

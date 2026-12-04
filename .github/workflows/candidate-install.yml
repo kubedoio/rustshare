@@ -103,7 +103,7 @@ jobs:
         echo "::add-mask::${METRICS_API_TOKEN}"
         echo "METRICS_API_TOKEN=${METRICS_API_TOKEN}" >> "$GITHUB_ENV"
     - name: Install supported core-only release
-      env:
+      env: &id001
         RUSTSHARE_BACKEND_IMAGE: ${{ env.RUSTSHARE_BACKEND_IMAGE }}
         RUSTSHARE_BACKEND_PULL_POLICY: always
         JWT_SECRET: ${{ secrets.CI_JWT_SECRET != '' && secrets.CI_JWT_SECRET || steps.pilot-secrets.outputs.jwt_secret }}
@@ -684,6 +684,18 @@ jobs:
         ADMIN_PASSWORD: ${{ steps.pilot-secrets.outputs.admin_password }}
       run: |
         python3 ../scripts/installed-acceptance.py recovery --root . --report-dir /tmp/rustshare-pilot-evidence --base-url http://127.0.0.1
+    - name: Safe failure diagnostics
+      if: failure()
+      env: *id001
+      run: |
+        set -euo pipefail
+        for service in postgres rustfs backend nginx; do
+          container="$(docker ps -aq --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" --filter "label=com.docker.compose.service=${service}")"
+          if [[ -n "${container}" && "${container}" != *$'\n'* ]]; then
+            docker inspect "${container}" --format '{{json .State}}' | python3 scripts/redact_pilot_logs.py > "/tmp/rustshare-pilot-evidence/${service}-state.json"
+            docker logs --tail 80 "${container}" 2>&1 | python3 scripts/redact_pilot_logs.py > "/tmp/rustshare-pilot-evidence/${service}-failure.log"
+          fi
+        done
     - uses: actions/upload-artifact@v7
       if: always()
       with:

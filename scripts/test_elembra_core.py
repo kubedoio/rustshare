@@ -30,6 +30,8 @@ class CoreInstallTests(unittest.TestCase):
             calls = (root / "calls").read_text()
             self.assertIn("up -d postgres rustfs backend nginx", calls)
             self.assertNotIn("--profile chat", calls)
+            self.assertNotIn("docker-compose.alpha.yml", calls)
+            self.assertNotIn("docker-compose.dogfood.yml", calls)
             self.assertNotIn("--build", calls)
             self.assertNotEqual(subprocess.run(command + ["init", "--release", "--with-chat"], env=env, capture_output=True).returncode, 0)
             self.assertNotEqual(subprocess.run(command + ["init", "--core-only", "--with-chat"], env=env, capture_output=True).returncode, 0)
