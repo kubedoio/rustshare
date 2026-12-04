@@ -73,6 +73,7 @@ class ReleaseBundleTest(unittest.TestCase):
                 instructions = bundle.extractfile(prefix + "INSTALL-RELEASE.md").read()
                 self.assertIn(b"init --core-only --release", instructions)
                 self.assertNotIn(b"init --with-chat", instructions)
+                self.assertNotIn(b"export ELEMBRA_CHAT_OBSERVER_IMAGE", instructions)
             for invalid in ["localhost:5443/private/backend:latest", "user:password@registry.example/backend@sha256:" + "a" * 64]:
                 result = subprocess.run([str(SCRIPT), "--core-only", "0.8.0-alpha.8", "1" * 40, invalid, output], capture_output=True)
                 self.assertNotEqual(result.returncode, 0)

@@ -708,8 +708,14 @@ jobs:
             docker logs --tail 80 "${container}" 2>&1 | python3 scripts/redact_pilot_logs.py > "/tmp/rustshare-pilot-evidence/${service}-failure.log"
           fi
         done
-    - uses: actions/upload-artifact@v7
+    - name: Gate evidence upload on credential scan
+      id: evidence_scan
       if: always()
+      env: *id001
+      run: |
+        python3 ../scripts/redact_pilot_logs.py --require-all --check-tree /tmp/rustshare-pilot-evidence
+    - uses: actions/upload-artifact@v7
+      if: ${{ always() && steps.evidence_scan.outcome == 'success' }}
       with:
         name: candidate-installed-${{ github.run_id }}-${{ github.run_attempt }}
         path: /tmp/rustshare-pilot-evidence
@@ -730,6 +736,8 @@ jobs:
     - scripts/package-release-bundle.sh
     - scripts/test_release_bundle.py
     - .github/workflows/pilot-release.yml
+    - scripts/redact_pilot_logs.py
+    - scripts/test_redact_pilot_logs.py
   workflow_dispatch:
     inputs:
       source_sha:

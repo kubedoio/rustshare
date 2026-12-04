@@ -110,6 +110,9 @@ release page contains the release notes and image provenance. The archive's
 GitHub build-provenance attestation is separate from the registry-bound OCI
 image attestations.
 EOF
+if [[ "${CORE_ONLY}" == true ]]; then
+	sed -i '/^export ELEMBRA_CHAT_OBSERVER_IMAGE=/d' "${BUNDLE_DIR}/INSTALL-RELEASE.md"
+fi
 
 (
 	cd "${BUNDLE_DIR}"
