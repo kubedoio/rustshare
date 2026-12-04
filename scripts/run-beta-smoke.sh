@@ -262,6 +262,7 @@ BETA_SMOKE_WORKFLOW_RUN_ATTEMPT=${GITHUB_RUN_ATTEMPT:-unknown}
 BETA_SMOKE_FAILURE_PHASE=${CURRENT_PHASE}
 BETA_SMOKE_PRESERVE_DATA=${PILOT_PRESERVE_DATA}
 BETA_SMOKE_USER_LIFECYCLE=${USER_LIFECYCLE_RESULT}
+BETA_SMOKE_SYNTHETIC_ACCOUNT_CLEANUP=${USER_LIFECYCLE_CLEANUP_RESULT}
 BETA_SMOKE_FILE_SHARE_ACCESS=${FILE_SHARE_ACCESS_RESULT}
 BETA_SMOKE_FILE_SHARE_CLEANUP=${FILE_SHARE_CLEANUP_RESULT}
 ADMIN_EMAIL=${ADMIN_EMAIL}
@@ -294,6 +295,7 @@ PILOT_PRESERVE_DATA="${PILOT_PRESERVE_DATA:-0}"
 PILOT_VERIFY_STATE_FILE="${PILOT_VERIFY_STATE_FILE:-}"
 PILOT_EXERCISE_USER_LIFECYCLE="${PILOT_EXERCISE_USER_LIFECYCLE:-0}"
 USER_LIFECYCLE_RESULT="not_run"
+USER_LIFECYCLE_CLEANUP_RESULT="not_run"
 FILE_SHARE_ACCESS_RESULT="not_run"
 FILE_SHARE_CLEANUP_RESULT="not_needed"
 INTERNAL_SHARE_ID=""
@@ -831,12 +833,24 @@ PY
 		echo "Disabling the user did not revoke the user's active session" >&2
 		exit 1
 	}
-	LIFECYCLE_LOGIN_STATUS="$(login_with_password "${LIFECYCLE_EMAIL}" "${LIFECYCLE_RESET_PASSWORD}" "" "${LIFECYCLE_LOGIN_RESPONSE}" "0")"
+	LIFECYCLE_LOGIN_STATUS="$(login_with_password "${LIFECYCLE_EMAIL}" "${LIFECYCLE_CHANGED_PASSWORD}" "" "${LIFECYCLE_LOGIN_RESPONSE}" "0")"
 	[[ "${LIFECYCLE_LOGIN_STATUS}" == "401" ]] || {
 		echo "A disabled user can still authenticate" >&2
 		exit 1
 	}
-	csrf_json_request "DELETE" "${API_BASE_URL}/admin/users/${LIFECYCLE_USER_ID}" "" "${ADMIN_COOKIES}" "${LIFECYCLE_MUTATION_RESPONSE}"
+	LIFECYCLE_DELETE_STATUS="$(csrf_json_request "DELETE" "${API_BASE_URL}/admin/users/${LIFECYCLE_USER_ID}" "" "${ADMIN_COOKIES}" "${LIFECYCLE_MUTATION_RESPONSE}" "0")"
+	case "${LIFECYCLE_DELETE_STATUS}" in
+	204) USER_LIFECYCLE_CLEANUP_RESULT="deleted" ;;
+	409)
+		USER_LIFECYCLE_CLEANUP_RESULT="retained_disabled"
+		echo "Synthetic account remains disabled with retained history; hard deletion returned HTTP 409."
+		;;
+	*)
+		USER_LIFECYCLE_CLEANUP_RESULT="failed"
+		echo "Synthetic account cleanup returned unexpected HTTP ${LIFECYCLE_DELETE_STATUS}" >&2
+		exit 1
+		;;
+	esac
 	USER_LIFECYCLE_RESULT="passed"
 	echo "Account lifecycle passed: reset revoked sessions, password change worked, and disabled account denied login."
 fi
