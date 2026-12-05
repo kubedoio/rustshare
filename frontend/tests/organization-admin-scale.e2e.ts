@@ -237,6 +237,7 @@ test('organization admins manage a 100-user synthetic organization safely', asyn
 		}
 	} finally {
 		const cleanupFailures: string[] = [];
+		const retainedUserIds: string[] = [];
 		const retainLastAdmin = baselineAdminIds.length === 0 && grantedAdminIds.length > 0;
 		const retainedAdminId = retainLastAdmin ? grantedAdminIds[grantedAdminIds.length - 1] : null;
 		for (const adminId of grantedAdminIds) {
@@ -254,12 +255,33 @@ test('organization admins manage a 100-user synthetic organization safely', asyn
 		for (let offset = users.length - 1; offset >= 0; offset -= 1) {
 			if (users[offset].id === retainedAdminId) continue;
 			try {
-				const removed = await adminApi.delete(`/api/v1/admin/users/${users[offset].id}`, {
+				const user = users[offset];
+				const removed = await adminApi.delete(`/api/v1/admin/users/${user.id}`, {
 					headers: operator.headers
 				});
-				if (!removed.ok()) cleanupFailures.push(`delete ${users[offset].username}`);
+				if (removed.status() === 204) continue;
+				if (removed.status() !== 409) {
+					cleanupFailures.push(`delete ${user.username}`);
+					continue;
+				}
+				const body = await removed.json();
+				if (
+					typeof body.error !== 'string' ||
+					!body.error.includes('retained data or access records')
+				) {
+					cleanupFailures.push(`verify retained ${user.username}`);
+					continue;
+				}
+				const disabled = await adminApi.post(`/api/v1/admin/users/${user.id}/disable`, {
+					headers: operator.headers
+				});
+				if (disabled.status() !== 204) {
+					cleanupFailures.push(`disable retained ${user.username}`);
+					continue;
+				}
+				retainedUserIds.push(user.id);
 			} catch {
-				cleanupFailures.push(`delete ${users[offset].username}`);
+				cleanupFailures.push(`clean up ${users[offset].username}`);
 			}
 		}
 		if (users.length === 100) {
@@ -268,12 +290,24 @@ test('organization admins manage a 100-user synthetic organization safely', asyn
 					`/api/v1/admin/users?search=${encodeURIComponent(usernamePrefix)}&per_page=100`
 				);
 				const remainingBody = remaining.ok() ? await remaining.json() : null;
-				const expectedRemaining = retainLastAdmin ? 1 : 0;
+				const expectedIds = new Set([
+					...retainedUserIds,
+					...(retainedAdminId ? [retainedAdminId] : [])
+				]);
+				const remainingUsers = remainingBody?.users ?? [];
+				const remainingIds = new Set(remainingUsers.map((user: { id: string }) => user.id));
 				if (
-					remainingBody?.total !== expectedRemaining ||
-					(retainLastAdmin && remainingBody.users?.[0]?.id !== retainedAdminId)
+					remainingBody?.total !== expectedIds.size ||
+					remainingIds.size !== expectedIds.size ||
+					![...expectedIds].every((id) => remainingIds.has(id)) ||
+					retainedUserIds.some(
+						(id) =>
+							remainingUsers.find(
+								(user: { id: string; disabled_at: string | null }) => user.id === id
+							)?.disabled_at !== null
+					)
 				) {
-					cleanupFailures.push('verify synthetic-account cleanup');
+					cleanupFailures.push('verify deleted or disabled synthetic accounts');
 				}
 			} catch {
 				cleanupFailures.push('verify synthetic-account cleanup');
