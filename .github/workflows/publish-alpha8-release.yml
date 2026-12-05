@@ -66,6 +66,19 @@ jobs:
             --jq '[.jobs[] | select(.name == "publish-pilot-image") | .conclusion] == ["success"]' \
             | grep -qx true
 
+      - name: Ensure release tag is unused
+        env:
+          RELEASE_TAG: v0.8.0-alpha.8
+        run: |
+          set -euo pipefail
+          if output="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" 2>&1)"; then
+            echo "Release already exists: ${RELEASE_TAG}" >&2
+            exit 1
+          elif ! grep -q 'HTTP 404' <<<"${output}"; then
+            printf '%s\n' "${output}" >&2
+            exit 1
+          fi
+
       - name: Download exact release bundle
         uses: actions/download-artifact@v8
         with:
@@ -144,14 +157,18 @@ jobs:
           source_digest="$(awk '$1 == "Digest:" { print $2 }' <<<"${source_output}")"
           test "${source_digest}" = "${IMAGE_DIGEST}"
 
-          if docker buildx imagetools inspect "${release_tag}" >/dev/null 2>&1; then
-            echo "Release image tag already exists: ${release_tag}" >&2
+          if release_output="$(docker buildx imagetools inspect "${release_tag}" 2>&1)"; then
+            release_digest="$(awk '$1 == "Digest:" { print $2 }' <<<"${release_output}")"
+            test "${release_digest}" = "${IMAGE_DIGEST}"
+          elif grep -Eiq '(not found|manifest unknown)' <<<"${release_output}"; then
+            docker buildx imagetools create --tag "${release_tag}" "${IMAGE}@${IMAGE_DIGEST}"
+            release_output="$(docker buildx imagetools inspect "${release_tag}")"
+            release_digest="$(awk '$1 == "Digest:" { print $2 }' <<<"${release_output}")"
+            test "${release_digest}" = "${IMAGE_DIGEST}"
+          else
+            printf '%s\n' "${release_output}" >&2
             exit 1
           fi
-          docker buildx imagetools create --tag "${release_tag}" "${IMAGE}@${IMAGE_DIGEST}"
-          release_output="$(docker buildx imagetools inspect "${release_tag}")"
-          release_digest="$(awk '$1 == "Digest:" { print $2 }' <<<"${release_output}")"
-          test "${release_digest}" = "${IMAGE_DIGEST}"
 
           printf '%s\n' "${release_tag}" "${IMAGE}@${IMAGE_DIGEST}" > release-assets/container-images.txt
 
@@ -175,20 +192,12 @@ jobs:
         with:
           subject-path: release-assets/bundle/rustshare-v${{ env.VERSION }}-deployment-bundle.tar.gz
 
-      - name: Ensure release tag is unused
-        env:
-          RELEASE_TAG: v0.8.0-alpha.8
-        run: |
-          set -euo pipefail
-          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
-            echo "Release already exists: ${RELEASE_TAG}" >&2
-            exit 1
-          fi
-
       # GITHUB_TOKEN tag creation does not recursively dispatch the tag-triggered release.yml.
       - name: Publish GitHub release
         id: release
         uses: softprops/action-gh-release@v3
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         with:
           tag_name: v0.8.0-alpha.8
           target_commitish: 218615ffc89b5277717b4689083044e0f647c7be
