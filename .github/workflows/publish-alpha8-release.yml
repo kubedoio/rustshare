@@ -66,19 +66,6 @@ jobs:
             --jq '[.jobs[] | select(.name == "publish-pilot-image") | .conclusion] == ["success"]' \
             | grep -qx true
 
-      - name: Ensure release tag is unused
-        env:
-          RELEASE_TAG: v0.8.0-alpha.8
-        run: |
-          set -euo pipefail
-          if output="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" 2>&1)"; then
-            echo "Release already exists: ${RELEASE_TAG}" >&2
-            exit 1
-          elif ! grep -q 'HTTP 404' <<<"${output}"; then
-            printf '%s\n' "${output}" >&2
-            exit 1
-          fi
-
       - name: Download exact release bundle
         uses: actions/download-artifact@v8
         with:
@@ -136,6 +123,38 @@ jobs:
              any(.[0].verificationResult.statement.subject[];
                  .name == "rustshare-backend-pilot.tar" and .digest.sha256 == $archive)' \
             release-assets/provenance/rustshare-backend-pilot.tar.json >/dev/null
+
+      - name: Verify release tag and source reference
+        env:
+          RELEASE_TAG: v0.8.0-alpha.8
+        run: |
+          set -euo pipefail
+          if output="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" 2>&1)"; then
+            echo "Release already exists: ${RELEASE_TAG}" >&2
+            exit 1
+          elif ! grep -q 'HTTP 404' <<<"${output}"; then
+            printf '%s\n' "${output}" >&2
+            exit 1
+          fi
+
+          if output="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}" 2>&1)"; then
+            jq -e --arg source "${SOURCE_SHA}" \
+              '.object.type == "commit" and .object.sha == $source' <<<"${output}" >/dev/null || {
+                echo "Existing release tag does not point directly to the frozen candidate." >&2
+                exit 1
+              }
+          elif grep -q 'HTTP 404' <<<"${output}"; then
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f "ref=refs/tags/${RELEASE_TAG}" \
+              -f "sha=${SOURCE_SHA}" >/dev/null
+          else
+            printf '%s\n' "${output}" >&2
+            exit 1
+          fi
+
+          ref="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}")"
+          jq -e --arg source "${SOURCE_SHA}" \
+            '.object.type == "commit" and .object.sha == $source' <<<"${ref}" >/dev/null
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v4
