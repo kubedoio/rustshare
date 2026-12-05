@@ -15,6 +15,7 @@ This directory contains the CI/CD workflows for RustShare.
 | CodeQL | `codeql.yml` | PR/push to `main`; weekly; manual dispatch (no merge queue: not a required check) | Static security analysis of the Rust workspace and frontend TypeScript (beta readiness item S-1) |
 | Pilot Release | `pilot-release.yml` | Push to `main`; manual dispatch | Build and validate pilot backend image |
 | Release | `release.yml` | Tags / workflow dispatch | Build, sign, and publish release artifacts |
+| Alpha.8 Release | `publish-alpha8-release.yml` | Manual dispatch on protected `main` | Publish the approved core-only candidate by digest, attach the exact installed bundle and provenance, and do not rebuild the image |
 | Release Tag Validation | `release-tag-validation.yml` | PRs touching release workflow/scripts | Validate release tags before publication |
 
 To run the expensive CI or integration workers for a PR, open the workflow in

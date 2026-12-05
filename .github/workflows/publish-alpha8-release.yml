@@ -1,0 +1,211 @@
+name: Publish RustShare v0.8.0-alpha.8
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: publish-rustshare-v0.8.0-alpha.8
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: pilot-image-publication
+    permissions:
+      actions: read
+      attestations: write
+      contents: write
+      id-token: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: 218615ffc89b5277717b4689083044e0f647c7be
+      SOURCE_TREE: 178affe48d0039a1c62ae076224f0058e09ad4e0
+      PILOT_RUN_ID: 47511489254
+      INSTALLED_RUN_ID: 47514946770
+      IMAGE_PUBLICATION_RUN_ID: 47532889850
+      IMAGE: ghcr.io/kubedoio/rustshare-backend
+      IMAGE_DIGEST: sha256:842177cf3410e2a551108062e735eb484f82eca3a3ed5db7db2ff69d32d56760
+      ARCHIVE_SHA256: 61844d326152d1447fe8a62ba6741ac85f59a203cf80ce3be35e82e609a790e7
+      BUNDLE_SHA256: b7c24edabceba9f6855a8fe768abad6eb20bc4aca0a7308185980fd3b1d520d2
+      VERSION: 0.8.0-alpha.8
+    steps:
+      - name: Check frozen source identity
+        uses: actions/checkout@v7
+        with:
+          ref: 218615ffc89b5277717b4689083044e0f647c7be
+
+      - name: Validate qualified runs and source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${SOURCE_SHA}"
+          test "$(git rev-parse 'HEAD^{tree}')" = "${SOURCE_TREE}"
+
+          check_run() {
+            local id="$1" event="$2" path="$3" run
+            run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}")"
+            jq -e --arg sha "${SOURCE_SHA}" --arg event "${event}" --arg path "${path}" \
+              '.status == "completed" and .conclusion == "success" and
+               .head_sha == $sha and .head_branch == "main" and
+               .event == $event and .path == $path and
+               .repository.full_name == "kubedoio/rustshare" and
+               .head_repository.full_name == "kubedoio/rustshare"' \
+              <<<"${run}" >/dev/null
+          }
+
+          check_run "${PILOT_RUN_ID}" push .github/workflows/pilot-release.yml
+          check_run "${INSTALLED_RUN_ID}" workflow_dispatch .github/workflows/candidate-install.yml
+          check_run "${IMAGE_PUBLICATION_RUN_ID}" workflow_dispatch .github/workflows/pilot-release.yml
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${IMAGE_PUBLICATION_RUN_ID}/jobs" \
+            --jq '[.jobs[] | select(.name == "publish-pilot-image") | .conclusion] == ["success"]' \
+            | grep -qx true
+
+      - name: Download exact release bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: candidate-deployment-bundle-47514946770-1
+          path: release-assets/bundle
+          repository: ${{ github.repository }}
+          run-id: 47514946770
+          github-token: ${{ github.token }}
+
+      - name: Download verified image provenance
+        uses: actions/download-artifact@v8
+        with:
+          name: rustshare-pilot-attestation-verification-218615ffc89b5277717b4689083044e0f647c7be-1
+          path: release-assets/provenance
+          repository: ${{ github.repository }}
+          run-id: 47511489254
+          github-token: ${{ github.token }}
+
+      - name: Download protected image publication evidence
+        uses: actions/download-artifact@v8
+        with:
+          name: rustshare-pilot-publication-218615ffc89b5277717b4689083044e0f647c7be
+          path: release-assets/publication
+          repository: ${{ github.repository }}
+          run-id: 47532889850
+          github-token: ${{ github.token }}
+
+      - name: Verify unchanged bundle, provenance, and publication evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="release-assets/bundle/rustshare-v${VERSION}-deployment-bundle.tar.gz"
+          checksum="${bundle}.sha256"
+          test -f "${bundle}"
+          test "$(sha256sum "${bundle}" | cut -d' ' -f1)" = "${BUNDLE_SHA256}"
+          (cd release-assets/bundle && sha256sum -c "$(basename "${checksum}")")
+
+          publication="release-assets/publication/publication.env"
+          grep -Fx "SOURCE_SHA=${SOURCE_SHA}" "${publication}"
+          grep -Fx "WORKFLOW_RUN_ID=${IMAGE_PUBLICATION_RUN_ID}" "${publication}"
+          grep -Fx "TESTED_WORKFLOW_RUN_ID=${PILOT_RUN_ID}" "${publication}"
+          grep -Fx "TESTED_WORKFLOW_RUN_ATTEMPT=1" "${publication}"
+          grep -Fx "IMAGE_ID=${IMAGE_DIGEST}" "${publication}"
+          grep -Fx "ARCHIVE_SHA256=${ARCHIVE_SHA256}" "${publication}"
+          grep -Fx "IMAGE_REVISION=${SOURCE_SHA}" "${publication}"
+          grep -Fx "REGISTRY_IMAGE=${IMAGE}" "${publication}"
+          grep -Fx "REGISTRY_TAG=sha-${SOURCE_SHA}" "${publication}"
+          grep -Fx "REGISTRY_MANIFEST_DIGEST=${IMAGE_DIGEST}" "${publication}"
+
+          jq -e --arg source "${SOURCE_SHA}" --arg archive "${ARCHIVE_SHA256}" \
+            '.[0].verificationResult.signature.certificate.sourceRepositoryDigest == $source and
+             .[0].verificationResult.signature.certificate.githubWorkflowSHA == $source and
+             .[0].verificationResult.signature.certificate.githubWorkflowRef == "refs/heads/main" and
+             .[0].verificationResult.signature.certificate.githubWorkflowTrigger == "push" and
+             any(.[0].verificationResult.statement.subject[];
+                 .name == "rustshare-backend-pilot.tar" and .digest.sha256 == $archive)' \
+            release-assets/provenance/rustshare-backend-pilot.tar.json >/dev/null
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Authenticate to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Promote the exact image digest to the release tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_tag="${IMAGE}:sha-${SOURCE_SHA}"
+          release_tag="${IMAGE}:${VERSION}"
+          source_output="$(docker buildx imagetools inspect "${source_tag}")"
+          source_digest="$(awk '$1 == "Digest:" { print $2 }' <<<"${source_output}")"
+          test "${source_digest}" = "${IMAGE_DIGEST}"
+
+          if docker buildx imagetools inspect "${release_tag}" >/dev/null 2>&1; then
+            echo "Release image tag already exists: ${release_tag}" >&2
+            exit 1
+          fi
+          docker buildx imagetools create --tag "${release_tag}" "${IMAGE}@${IMAGE_DIGEST}"
+          release_output="$(docker buildx imagetools inspect "${release_tag}")"
+          release_digest="$(awk '$1 == "Digest:" { print $2 }' <<<"${release_output}")"
+          test "${release_digest}" = "${IMAGE_DIGEST}"
+
+          printf '%s\n' "${release_tag}" "${IMAGE}@${IMAGE_DIGEST}" > release-assets/container-images.txt
+
+      - name: Write supported profile and known limitations
+        run: |
+          cat > release-assets/RELEASE-NOTES.md <<'EOF'
+          # RustShare v0.8.0-alpha.8
+
+          Bounded core-only Early Access for operator-managed infrastructure. The installed-qualified profile includes Files, Notes, and sharing; Chat is excluded.
+
+          ## Known limitations
+
+          - Disabling an account revokes access but retains account identity and history. Historical dependencies can prevent hard deletion. Comprehensive individual erasure is not supported; do not onboard users whose terms require erasure until a supported workflow exists.
+          - Incident #627 is closed, but its workload and recovery remain unverified. Closure does not establish recovery or harmlessness.
+          - Operators must configure HTTPS, secrets, backups, and alert recipients.
+          - FWS deployment, real-user onboarding, enterprise HA, advanced DR, extended capacity qualification, and H4 migration are outside this release scope.
+          EOF
+
+      - name: Attest the exact deployment bundle
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: release-assets/bundle/rustshare-v${{ env.VERSION }}-deployment-bundle.tar.gz
+
+      - name: Ensure release tag is unused
+        env:
+          RELEASE_TAG: v0.8.0-alpha.8
+        run: |
+          set -euo pipefail
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "Release already exists: ${RELEASE_TAG}" >&2
+            exit 1
+          fi
+
+      # GITHUB_TOKEN tag creation does not recursively dispatch the tag-triggered release.yml.
+      - name: Publish GitHub release
+        id: release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v0.8.0-alpha.8
+          target_commitish: 218615ffc89b5277717b4689083044e0f647c7be
+          name: RustShare v0.8.0-alpha.8
+          prerelease: true
+          body_path: release-assets/RELEASE-NOTES.md
+          files: |
+            release-assets/bundle/rustshare-v0.8.0-alpha.8-deployment-bundle.tar.gz
+            release-assets/bundle/rustshare-v0.8.0-alpha.8-deployment-bundle.tar.gz.sha256
+            release-assets/container-images.txt
+            release-assets/provenance/rustshare-backend-pilot.tar.json
+            release-assets/provenance/tested-image.env.json
+            release-assets/publication/publication.env
+            release-assets/RELEASE-NOTES.md
+          fail_on_unmatched_files: true
+
+      - name: Record published release
+        env:
+          RELEASE_URL: ${{ steps.release.outputs.url }}
+        run: echo "Published ${RELEASE_URL}" >> "$GITHUB_STEP_SUMMARY"
