@@ -155,6 +155,7 @@ async fn user_lifecycle_audit_mutations_are_atomic_and_preserve_content() {
     let tenant_id = Uuid::new_v4();
     let admin_id = Uuid::new_v4();
     let target_id = Uuid::new_v4();
+    let deletion_id = Uuid::new_v4();
     let session_id = Uuid::new_v4();
     let file_id = Uuid::new_v4();
     let storage_key = format!("test/{file_id}");
@@ -188,7 +189,7 @@ async fn user_lifecycle_audit_mutations_are_atomic_and_preserve_content() {
         .execute(&pool)
         .await?;
 
-        for (user_id, is_admin) in [(admin_id, true), (target_id, false)] {
+        for (user_id, is_admin) in [(admin_id, true), (target_id, false), (deletion_id, false)] {
             let username = format!("disable_user_{}", user_id.simple());
             sqlx::query(
                 "INSERT INTO users
@@ -225,6 +226,21 @@ async fn user_lifecycle_audit_mutations_are_atomic_and_preserve_content() {
         .bind(authored_file_bytes.len() as i64)
         .bind(&content_hash)
         .bind(&storage_key)
+        .bind(target_id)
+        .bind(tenant_id)
+        .execute(&pool)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO file_versions
+                (id, file_id, version_number, content_hash, storage_key, size, created_by, tenant_id)
+             VALUES ($1, $2, 1, $3, $4, $5, $6, $7)",
+        )
+        .bind(Uuid::new_v4())
+        .bind(file_id)
+        .bind(&content_hash)
+        .bind(&storage_key)
+        .bind(authored_file_bytes.len() as i64)
         .bind(target_id)
         .bind(tenant_id)
         .execute(&pool)
@@ -279,6 +295,53 @@ async fn user_lifecycle_audit_mutations_are_atomic_and_preserve_content() {
             .with_state(state.clone());
         let admin_bearer =
             support::calendar_harness::create_auth_token(&state, admin_id, tenant_id);
+        let delete_response = app.clone().oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/v1/admin/users/{target_id}"))
+                .header("authorization", format!("Bearer {admin_bearer}"))
+                .body(Body::empty())?,
+        ).await?;
+        assert_eq!(delete_response.status(), axum::http::StatusCode::CONFLICT,
+            "hard deletion must preserve retained Files and credentials; disable remains usable");
+        // A separate account has no credentials or owned Files: only the
+        // historical actor reference blocks removal of a foreign-owned version.
+        sqlx::query("UPDATE file_versions SET created_by = $1 WHERE file_id = $2")
+            .bind(deletion_id).bind(file_id).execute(&pool).await?;
+        let response = app.clone().oneshot(Request::builder()
+            .method("DELETE").uri(format!("/api/v1/admin/users/{deletion_id}"))
+            .header("authorization", format!("Bearer {admin_bearer}"))
+            .body(Body::empty())?).await?;
+        assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+        let actor: Uuid = sqlx::query_scalar("SELECT created_by FROM file_versions WHERE file_id = $1")
+            .bind(file_id).fetch_one(&pool).await?;
+        assert_eq!(actor, deletion_id);
+        sqlx::query("UPDATE file_versions SET created_by = $1 WHERE file_id = $2")
+            .bind(target_id).bind(file_id).execute(&pool).await?;
+
+        let folder_id = Uuid::new_v4();
+        sqlx::query("INSERT INTO folders (id, name, path, owner_id, tenant_id) VALUES ($1, 'retained', $2, $3, $4)")
+            .bind(folder_id).bind(format!("/retained-{folder_id}"))
+            .bind(deletion_id).bind(tenant_id).execute(&pool).await?;
+        sqlx::query("UPDATE files SET parent_folder_id = $1 WHERE id = $2")
+            .bind(folder_id).bind(file_id).execute(&pool).await?;
+        let response = app.clone().oneshot(Request::builder()
+            .method("DELETE").uri(format!("/api/v1/admin/users/{deletion_id}"))
+            .header("authorization", format!("Bearer {admin_bearer}"))
+            .body(Body::empty())?).await?;
+        assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+        let preserved: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM files WHERE id = $1 AND parent_folder_id = $2)")
+            .bind(file_id).bind(folder_id).fetch_one(&pool).await?;
+        assert!(preserved, "foreign-owned child must survive account removal attempt");
+        sqlx::query("UPDATE files SET parent_folder_id = NULL WHERE id = $1")
+            .bind(file_id).execute(&pool).await?;
+        sqlx::query("DELETE FROM folders WHERE id = $1").bind(folder_id).execute(&pool).await?;
+        let response = app.clone().oneshot(Request::builder()
+            .method("DELETE").uri(format!("/api/v1/admin/users/{deletion_id}"))
+            .header("authorization", format!("Bearer {admin_bearer}"))
+            .body(Body::empty())?).await?;
+        assert_eq!(response.status(), axum::http::StatusCode::NO_CONTENT,
+            "an unreferenced account can be physically removed");
         let disable_request = Request::builder()
             .method("POST")
             .uri(format!("/api/v1/admin/users/{target_id}/disable"))
@@ -947,9 +1010,17 @@ async fn user_lifecycle_audit_mutations_are_atomic_and_preserve_content() {
         &mut cleanup_error,
     );
     record_cleanup_result(
-        sqlx::query("DELETE FROM users WHERE id IN ($1, $2)")
+        sqlx::query("DELETE FROM files WHERE id = $1")
+            .bind(file_id)
+            .execute(&pool)
+            .await,
+        &mut cleanup_error,
+    );
+    record_cleanup_result(
+        sqlx::query("DELETE FROM users WHERE id IN ($1, $2, $3)")
             .bind(admin_id)
             .bind(target_id)
+            .bind(deletion_id)
             .execute(&pool)
             .await,
         &mut cleanup_error,
@@ -2007,6 +2078,10 @@ async fn admin_user_create_and_delete_audits_are_transactional() -> TestResult<(
                 .body(Body::empty())
                 .expect("build user delete request")
         };
+        let preference_count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM application_user_preferences WHERE user_id = $1",
+        ).bind(created_user_id).fetch_one(&pool).await?;
+        assert!(preference_count > 0, "admin creation seeds retained preferences");
         let failed_delete_status = app.clone().oneshot(delete_request()).await?.status();
         assert_eq!(
             failed_delete_status,
@@ -2028,6 +2103,16 @@ async fn admin_user_create_and_delete_audits_are_transactional() -> TestResult<(
             delete_rolled_back,
             "failed delete must preserve the user and roll back its audit event"
         );
+        let preserved_preferences: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM application_user_preferences WHERE user_id = $1",
+        )
+        .bind(created_user_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(
+            preserved_preferences, preference_count,
+            "audit failure must roll back preference removal with the account"
+        );
         let second_failure_marker: i64 =
             sqlx::query_scalar(&format!("SELECT last_value FROM {sequence_name}"))
                 .fetch_one(&pool)
@@ -2039,6 +2124,12 @@ async fn admin_user_create_and_delete_audits_are_transactional() -> TestResult<(
             .await?;
         let deleted_status = app.oneshot(delete_request()).await?.status();
         assert_eq!(deleted_status, axum::http::StatusCode::NO_CONTENT);
+        let remaining_preferences: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM application_user_preferences WHERE user_id = $1",
+        ).bind(created_user_id).fetch_one(&pool).await?;
+        assert_eq!(remaining_preferences, 0,
+            "successful empty-account deletion removes its user-only preferences");
+
         let delete_audit_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM admin_actions
              WHERE action_type = 'user.deleted' AND actor_id = $1 AND target_id = $2
@@ -2770,5 +2861,75 @@ async fn admin_workflow_mutations_rollback_when_audit_insert_fails() -> TestResu
             std::panic::resume_unwind(panic);
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly configured disposable local PostgreSQL and RustFS services"]
+async fn account_retention_check_fails_closed_for_hidden_rls_dependencies() -> TestResult<()> {
+    let _serial = SERIAL.lock().await;
+    let database_url = std::env::var("DATABASE_URL")?;
+    assert_disposable_test_database(&database_url);
+    assert!(
+        std::env::var("RUSTSHARE_TEST_ALLOW_REMOTE_DB")
+            .ok()
+            .as_deref()
+            != Some("1"),
+        "this regression must not override the local-database guard",
+    );
+    assert_local_database();
+    assert_disposable_test_object_store();
+    let state = setup_test_env().await;
+    let mut tx = state.db_pool.begin().await?;
+    let suffix = Uuid::new_v4().simple().to_string();
+    let role = format!("rs_retention_role_{suffix}");
+    let table = format!("rs_retention_rows_{suffix}");
+    let user_id = Uuid::new_v4();
+    let tenant_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO tenants (id, name, created_at, updated_at) VALUES ($1, $2, NOW(), NOW())",
+    )
+    .bind(tenant_id)
+    .bind(format!("Retention RLS {suffix}"))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO users (id, username, email, password_hash, display_name, storage_quota, tenant_id) VALUES ($1, $2, $3, 'test', 'test', 10737418240, $4)")
+        .bind(user_id).bind(format!("retention_{suffix}"))
+        .bind(format!("retention_{suffix}@test.local")).bind(tenant_id)
+        .execute(&mut *tx).await?;
+    sqlx::query(&format!(
+        "CREATE ROLE {role} NOLOGIN NOSUPERUSER NOBYPASSRLS"
+    ))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(&format!("CREATE TABLE public.{table} (user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE)"))
+        .execute(&mut *tx).await?;
+    sqlx::query(&format!("INSERT INTO public.{table} VALUES ($1)"))
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    for statement in [
+        format!("ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY"),
+        format!("ALTER TABLE public.{table} FORCE ROW LEVEL SECURITY"),
+        format!("GRANT SELECT ON public.{table} TO {role}"),
+        format!("SET LOCAL ROLE {role}"),
+    ] {
+        sqlx::query(&statement).execute(&mut *tx).await?;
+    }
+    let visible: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM public.{table}"))
+        .fetch_one(&mut *tx)
+        .await?;
+    assert_eq!(
+        visible, 0,
+        "restricted role cannot see the retained dependency"
+    );
+    assert!(rustshare_server::services::admin_user_queries::AdminUserQueries::has_retained_dependencies(&mut tx, user_id).await?,
+        "hidden RLS dependencies must select the handler's conflict path");
+    sqlx::query("RESET ROLE").execute(&mut *tx).await?;
+    let retained: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM public.{table}"))
+        .fetch_one(&mut *tx)
+        .await?;
+    assert_eq!(retained, 1, "retained resource must remain intact");
+    tx.rollback().await?;
     Ok(())
 }

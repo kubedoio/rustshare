@@ -1069,6 +1069,42 @@ RESTORE_DRILL_WORKFLOW_RUN_ATTEMPT={run_attempt}
             self.assertIn("WORKFLOW_RESULT=failed", summary)
             self.assertNotIn("WORKFLOW_RESULT=passed", summary)
 
+    def test_synthetic_account_cleanup_reports_retention_without_masking_failures(self) -> None:
+        smoke = (SCRIPT.parent / "run-beta-smoke.sh").read_text(encoding="utf-8")
+        start = smoke.index('\tLIFECYCLE_DELETE_STATUS=')
+        end = smoke.index('\tUSER_LIFECYCLE_RESULT="passed"', start)
+        cleanup = smoke[start:end]
+        disabled_check = smoke.index("A disabled user can still authenticate")
+        self.assertLess(disabled_check, start)
+        disabled_login = smoke[smoke.rindex("LIFECYCLE_LOGIN_STATUS=", 0, disabled_check):disabled_check]
+        self.assertIn('"${LIFECYCLE_CHANGED_PASSWORD}"', disabled_login)
+        self.assertIn('BETA_SMOKE_SYNTHETIC_ACCOUNT_CLEANUP=${USER_LIFECYCLE_CLEANUP_RESULT}', smoke)
+        setup = """
+csrf_json_request() { printf '%s' "$SMOKE_TEST_STATUS"; }
+API_BASE_URL=http://fixture
+LIFECYCLE_USER_ID=fixture
+ADMIN_COOKIES=fixture
+LIFECYCLE_MUTATION_RESPONSE=fixture
+USER_LIFECYCLE_CLEANUP_RESULT=not_run
+trap 'printf "cleanup=%s\\n" "$USER_LIFECYCLE_CLEANUP_RESULT"' EXIT
+"""
+        for status, expected, success in [
+            ("204", "deleted", True),
+            ("409", "retained_disabled", True),
+            ("500", "failed", False),
+            ("403", "failed", False),
+        ]:
+            with self.subTest(status=status):
+                result = subprocess.run(
+                    ["bash", "-eu", "-c", setup + cleanup],
+                    env={**os.environ, "SMOKE_TEST_STATUS": status},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                self.assertIn(f"cleanup={expected}", result.stdout)
+
     def test_pilot_notes_journey_preserves_name_and_h1_independently(self) -> None:
         smoke = (SCRIPT.parent / "run-beta-smoke.sh").read_text(encoding="utf-8")
         h1_edit = smoke.index(

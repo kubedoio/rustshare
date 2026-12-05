@@ -147,7 +147,10 @@
 								{/if}
 								<button
 									class="btn btn-ghost text-error btn-xs"
-									onclick={() => (confirmDelete = user.id)}
+									onclick={() => {
+										$deleteMutation.reset();
+										confirmDelete = user.id;
+									}}
 								>
 									Delete
 								</button>
@@ -192,6 +195,18 @@
 		<div class="modal-box">
 			<h3 class="text-lg font-bold">Delete User</h3>
 			<p class="py-4">Are you sure you want to delete this user? This action cannot be undone.</p>
+			<p class="text-sm">
+				Only accounts without retained data or access records can be deleted. Disable the account to
+				revoke access while preserving its data.
+			</p>
+			{#if $deleteMutation.isError}
+				<div class="alert text-sm alert-error" role="alert">
+					{$deleteMutation.error instanceof Error
+						? $deleteMutation.error.message
+						: 'Failed to delete user'}
+				</div>
+			{/if}
+
 			<div class="modal-action">
 				<button class="btn btn-ghost" onclick={() => (confirmDelete = null)}>Cancel</button>
 				<button

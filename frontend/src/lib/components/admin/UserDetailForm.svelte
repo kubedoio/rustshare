@@ -318,7 +318,13 @@
 						Disable Account
 					</button>
 				{/if}
-				<button class="btn btn-outline btn-error btn-sm" onclick={() => (confirmDelete = true)}>
+				<button
+					class="btn btn-outline btn-error btn-sm"
+					onclick={() => {
+						$deleteMutation.reset();
+						confirmDelete = true;
+					}}
+				>
 					Delete User
 				</button>
 			</div>
@@ -359,6 +365,18 @@
 				Are you sure you want to permanently delete <strong>{user.username}</strong>? This action
 				cannot be undone.
 			</p>
+			<p class="text-sm">
+				Only accounts without retained data or access records can be deleted. Disable the account to
+				revoke access while preserving its data.
+			</p>
+			{#if $deleteMutation.isError}
+				<div class="alert text-sm alert-error" role="alert">
+					{$deleteMutation.error instanceof Error
+						? $deleteMutation.error.message
+						: 'Failed to delete user'}
+				</div>
+			{/if}
+
 			<div class="modal-action">
 				<button class="btn btn-ghost" onclick={() => (confirmDelete = false)}>Cancel</button>
 				<button
