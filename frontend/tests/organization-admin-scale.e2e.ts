@@ -304,7 +304,7 @@ test('organization admins manage a 100-user synthetic organization safely', asyn
 						(id) =>
 							remainingUsers.find(
 								(user: { id: string; disabled_at: string | null }) => user.id === id
-							)?.disabled_at !== null
+							)?.disabled_at === null
 					)
 				) {
 					cleanupFailures.push('verify deleted or disabled synthetic accounts');
