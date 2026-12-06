@@ -96,6 +96,11 @@ test('disabling a user blocks their login; re-enabling restores access', async (
 	await userPage.fill('input[type="email"]', email);
 	await userPage.fill('input[type="password"]', password);
 	await userPage.click('button[type="submit"]');
+	// The pilot stack raises the auth-login rate limit because every synthetic
+	// login shares the nginx container's address; wait for the rendered error so
+	// the request completes instead of being cancelled with a 499.
+	const loginError = userPage.getByRole('alert').filter({ hasText: 'Invalid email or password' });
+	await expect(loginError).toBeVisible({ timeout: 10_000 });
 	// Should stay on login page with an error, not redirect to /files
 	await expect(userPage).not.toHaveURL(`${BASE}/files`, { timeout: 5_000 });
 	await ctx.close();

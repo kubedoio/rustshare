@@ -33,6 +33,8 @@ jobs:
         run: bash scripts/test-release-qualified-image-digests.sh
       - name: Preserve Pilot Release upgrade and fresh-volume rollback contract
         run: bash scripts/test-pilot-upgrade-rollback-contract.sh
+      - name: Preserve Pilot Release auth-login rate-limit override
+        run: bash scripts/test-pilot-auth-rate-limit-contract.sh
 
   restore-compose-contract:
     name: Restore Compose Contract
