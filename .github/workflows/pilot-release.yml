@@ -125,9 +125,11 @@ jobs:
         env:
           RUSTSHARE_BACKEND_IMAGE: rustshare-backend:pilot
           RUSTSHARE_BACKEND_PULL_POLICY: never
-          # The synthetic Playwright suite logs in repeatedly from a single
-          # loopback proxy address (nginx), so the qualification stack needs a
-          # higher auth-login quota than the production default of 10/min.
+          # Every synthetic Playwright login reaches the backend through nginx,
+          # and the limiter keys on the proxy's private network address because
+          # forwarded header IPs are rejected as untrusted. All logins therefore
+          # share one per-IP bucket, so the qualification stack needs a higher
+          # auth-login quota than the production default of 10/min.
           RUSTSHARE_RATE_LIMIT_AUTH_LOGIN_PER_MINUTE: "120"
           JWT_SECRET: ${{ secrets.CI_JWT_SECRET != '' && secrets.CI_JWT_SECRET || steps.pilot-secrets.outputs.jwt_secret }}
           RUSTSHARE_SECRET_ENCRYPTION_KEY: ${{ secrets.CI_ENCRYPTION_KEY != '' && secrets.CI_ENCRYPTION_KEY || steps.pilot-secrets.outputs.encryption_key }}
@@ -465,9 +467,11 @@ jobs:
         env:
           RUSTSHARE_BACKEND_IMAGE: rustshare-backend:pilot
           RUSTSHARE_BACKEND_PULL_POLICY: never
-          # The synthetic Playwright suite logs in repeatedly from a single
-          # loopback proxy address (nginx), so the qualification stack needs a
-          # higher auth-login quota than the production default of 10/min.
+          # Every synthetic Playwright login reaches the backend through nginx,
+          # and the limiter keys on the proxy's private network address because
+          # forwarded header IPs are rejected as untrusted. All logins therefore
+          # share one per-IP bucket, so the qualification stack needs a higher
+          # auth-login quota than the production default of 10/min.
           RUSTSHARE_RATE_LIMIT_AUTH_LOGIN_PER_MINUTE: "120"
           # Prefer repository secrets when configured; otherwise use per-run generated values.
           JWT_SECRET: ${{ secrets.CI_JWT_SECRET != '' && secrets.CI_JWT_SECRET || steps.pilot-secrets.outputs.jwt_secret }}
