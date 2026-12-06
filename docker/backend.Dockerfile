@@ -9,9 +9,6 @@ WORKDIR /app/frontend
 
 ARG VITE_API_URL=/api/v1
 ARG VITE_WS_URL=/api/ws
-ARG VITE_BRANDING_NAME=
-ARG VITE_BRANDING_LOGO_URL=
-ARG VITE_BRANDING_THEME=
 ENV VITE_API_URL=$VITE_API_URL
 ENV VITE_WS_URL=$VITE_WS_URL
 
@@ -27,8 +24,11 @@ RUN npm install --legacy-peer-deps \
         *) echo "Unsupported frontend builder architecture: ${ARCH}" >&2; exit 1 ;; \
     esac
 
-# Branding only affects the build output, so keep it below the dependency
-# install to avoid invalidating the npm cache layer when branding changes.
+# Branding ARGs/ENVs live below the dependency install so changing them does
+# not invalidate the npm cache layer; they are still set before the build.
+ARG VITE_BRANDING_NAME=
+ARG VITE_BRANDING_LOGO_URL=
+ARG VITE_BRANDING_THEME=
 ENV VITE_BRANDING_NAME=$VITE_BRANDING_NAME
 ENV VITE_BRANDING_LOGO_URL=$VITE_BRANDING_LOGO_URL
 ENV VITE_BRANDING_THEME=$VITE_BRANDING_THEME
