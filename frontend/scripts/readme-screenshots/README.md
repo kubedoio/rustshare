@@ -66,7 +66,10 @@ node scripts/readme-screenshots/serve.mjs   # http://127.0.0.1:4174, no API fixt
   and writes a `*.failure.png` alongside any screenshot that fails. The static
   build is served under the fictional `app.northwind.demo:4174` host (mapped to
   `127.0.0.1` with Chromium's host-resolver rules) so generated share URLs look
-  like a real deployment instead of a loopback address.
+  like a real deployment instead of a loopback address. The browser clock is
+  pinned to `2026-12-06T09:00:00Z` so relative labels such as "17h ago" do not
+  change between runs, and stale `*.failure.png` files are removed before
+  capturing.
 
 ## Requirements
 
@@ -87,5 +90,7 @@ node scripts/readme-screenshots/serve.mjs   # http://127.0.0.1:4174, no API fixt
 - The only expected console message is a `404` for file thumbnails; the UI
   handles that by falling back to the file-type icon, so nothing broken appears
   on screen.
+- Failure screenshots are diagnostic only; `docs/assets/screenshots/*.failure.png`
+  is ignored by Git.
 - The harness only writes into `docs/assets/screenshots/`. It does not modify
   application source or API contracts.

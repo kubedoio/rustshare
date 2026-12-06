@@ -14,7 +14,7 @@
  * store, Docker daemon, or external service is involved.
  */
 
-import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
@@ -31,6 +31,10 @@ const HOST = 'app.northwind.demo';
 const BASE_URL = `http://${HOST}:${PORT}`;
 const VIEWPORT = { width: 1600, height: 1000 };
 const MAX_PNG_BYTES = 600 * 1024;
+// Freeze "now" for every page. Relative timestamps such as "17h ago" are
+// rendered from the browser clock, so an unpinned clock silently changes the
+// committed PNGs whenever the harness runs later. Timers keep running.
+const CAPTURE_TIME = '2026-12-06T09:00:00Z';
 
 const BUSY_SELECTORS =
 	'.animate-spin,.loading-spinner,.skeleton,[aria-busy="true"],main .animate-pulse';
@@ -50,6 +54,15 @@ async function assertBuildExists() {
 			`Missing static build at ${buildDir}. Run \`npm run screenshots:readme\` from frontend/ first.`
 		);
 	}
+}
+
+async function removeStaleFailureShots() {
+	const entries = await readdir(outputDir);
+	await Promise.all(
+		entries
+			.filter((name) => name.endsWith('.failure.png'))
+			.map((name) => rm(path.join(outputDir, name), { force: true }))
+	);
 }
 
 async function waitForReady(page, expectedTexts = [], timeout = 30_000) {
@@ -156,19 +169,23 @@ async function capture(page, name, prepare, expectedTexts) {
 async function main() {
 	await assertBuildExists();
 	await mkdir(outputDir, { recursive: true });
+	await removeStaleFailureShots();
 
 	const server = await createStaticServer({ root: buildDir, port: PORT });
 	const unmatched = [];
 	const failedRequests = [];
 	const consoleErrors = [];
 	const notFound = [];
-
-	const browser = await chromium.launch({
-		headless: true,
-		args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`]
-	});
+	let browser;
 
 	try {
+		// Launch inside the `try` so a missing or broken Chromium still closes the
+		// static server; otherwise the listening socket keeps the process alive.
+		browser = await chromium.launch({
+			headless: true,
+			args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`]
+		});
+
 		const context = await browser.newContext({
 			viewport: VIEWPORT,
 			deviceScaleFactor: 1,
@@ -245,6 +262,7 @@ async function main() {
 		async function withPage(name, prepare, expectedTexts) {
 			const page = await context.newPage();
 			try {
+				await page.clock.setFixedTime(CAPTURE_TIME);
 				return await capture(page, name, prepare, expectedTexts);
 			} finally {
 				await page.close();
@@ -259,7 +277,13 @@ async function main() {
 				async (page) => {
 					await page.goto(urlFor('/dashboard'), { waitUntil: 'domcontentloaded' });
 				},
-				['Workspace Overview', 'Quick actions', 'Recent activity', 'Northwind Q4 roadmap']
+				[
+					'Workspace Overview',
+					'Quick actions',
+					'Recent activity',
+					'Northwind Q4 roadmap',
+					'Elembra'
+				]
 			)
 		);
 
@@ -372,7 +396,9 @@ async function main() {
 			for (const request of [...new Set(notFound)]) console.log(`  ${request}`);
 		}
 	} finally {
-		await browser.close();
+		await browser?.close().catch(() => {
+			// A launch failure may leave nothing to close; preserve the original error.
+		});
 		await server.close();
 	}
 }
