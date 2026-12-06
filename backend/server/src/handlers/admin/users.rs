@@ -681,7 +681,7 @@ pub async fn delete_admin_user(
     let deleted = sqlx::query!("DELETE FROM users WHERE id = $1", user_id)
         .execute(&mut *tx)
         .await
-        .map_err(db_error)?;
+        .map_err(delete_user_error)?;
     if deleted.rows_affected() == 0 {
         return Err(admin_not_found("User not found"));
     }
@@ -719,4 +719,80 @@ fn user_write_error(error: sqlx::Error) -> AppError {
 fn db_error(e: sqlx::Error) -> AppError {
     tracing::error!("Database error: {:?}", e);
     admin_internal_error("Database error")
+}
+
+fn delete_user_error(error: sqlx::Error) -> AppError {
+    if matches!(
+        &error,
+        sqlx::Error::Database(db) if db.is_foreign_key_violation()
+    ) {
+        admin_conflict(
+            "Account has retained data or access records, or retention cannot be verified; disable it to revoke access. Hard deletion is not personal-data erasure",
+        )
+    } else {
+        db_error(error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::response::IntoResponse;
+
+    #[derive(Debug)]
+    struct StubDatabaseError {
+        foreign_key: bool,
+    }
+
+    impl std::fmt::Display for StubDatabaseError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("stub database error")
+        }
+    }
+
+    impl std::error::Error for StubDatabaseError {}
+
+    impl sqlx::error::DatabaseError for StubDatabaseError {
+        fn message(&self) -> &str {
+            "stub database error"
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            if self.foreign_key {
+                sqlx::error::ErrorKind::ForeignKeyViolation
+            } else {
+                sqlx::error::ErrorKind::Other
+            }
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+    }
+
+    fn stub_error(foreign_key: bool) -> sqlx::Error {
+        sqlx::Error::Database(Box::new(StubDatabaseError { foreign_key }))
+    }
+
+    #[test]
+    fn delete_user_error_maps_foreign_key_violation_to_conflict() {
+        let status = delete_user_error(stub_error(true)).into_response().status();
+        assert_eq!(status, StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn delete_user_error_maps_other_errors_to_internal_error() {
+        let status = delete_user_error(stub_error(false))
+            .into_response()
+            .status();
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    }
 }
