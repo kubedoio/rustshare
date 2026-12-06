@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="socialTitle socialDesc">
+  <title id="socialTitle">Elembra — Sovereign business memory for teams</title>
+  <desc id="socialDesc">Elembra social preview: product name, tagline, self-hosted permission-aware AI line, and the squared folder mark in copper on charcoal.</desc>
+
+  <rect width="1280" height="640" fill="#F6F3EE"/>
+
+  <!-- Charcoal field with the mark -->
+  <rect x="856" y="0" width="424" height="640" fill="#151515"/>
+  <rect x="856" y="0" width="424" height="6" fill="#C65A1E"/>
+
+  <g transform="translate(924 176) scale(4.5)">
+    <path fill="#C65A1E" d="M10 15h20v6H10zM10 21h44v28H10z"/>
+    <rect x="35" y="27" width="16" height="16" fill="#F6F3EE"/>
+    <rect x="39" y="31" width="8" height="8" fill="#C65A1E"/>
+  </g>
+
+  <!-- Copy -->
+  <text x="88" y="178" fill="#C65A1E" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="600" letter-spacing="3">SOVEREIGN BUSINESS MEMORY</text>
+  <text x="84" y="300" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="108" font-weight="700">Elembra</text>
+  <rect x="88" y="330" width="72" height="4" fill="#C65A1E"/>
+  <text x="88" y="394" fill="#3E3A35" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="34" font-weight="500">Sovereign business memory for teams</text>
+  <text x="88" y="452" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="24" font-weight="400">Self-hosted · Permission-aware AI · Files, Notes, Chat</text>
+</svg>

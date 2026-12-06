@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="Elembra mark">
+  <!-- Interim Elembra mark: squared folder with a node cutout. Sharp corners only. -->
+  <rect width="64" height="64" fill="#151515"/>
+  <path fill="#C65A1E" d="M10 15h20v6H10zM10 21h44v28H10z"/>
+  <rect x="35" y="27" width="16" height="16" fill="#151515"/>
+  <rect x="39" y="31" width="8" height="8" fill="#C65A1E"/>
+</svg>

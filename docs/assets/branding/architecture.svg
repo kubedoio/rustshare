@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" role="img" aria-labelledby="archTitle archDesc">
+  <title id="archTitle">Elembra platform architecture</title>
+  <desc id="archDesc">Browser and desktop clients reach the SvelteKit web UI and Axum API, which call the Elembra Platform Core. The core provides identity, authorization, the Application registry, ResourceRef source authorization and a durable outbox. Applications are Files, Notes, Chat powered by the separate signed Buzz engine, Memory/Search and Ask. PostgreSQL holds metadata, outbox and projections; RustFS stores S3-compatible content-addressed blobs. Every cross-application read is reauthorized by the owning application.</desc>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L12 6L0 12Z" fill="#C65A1E"/>
+    </marker>
+  </defs>
+
+  <rect width="1600" height="900" fill="#F6F3EE"/>
+
+  <!-- Header -->
+  <rect x="100" y="30" width="48" height="4" fill="#C65A1E"/>
+  <text x="100" y="66" fill="#C65A1E" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="600" letter-spacing="2.4">ARCHITECTURE</text>
+  <text x="100" y="112" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="38" font-weight="600">Elembra platform</text>
+  <text x="100" y="144" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="19" font-weight="400">One sovereign product composed of independently owned Applications.</text>
+
+  <!-- Clients -->
+  <rect x="570" y="170" width="460" height="72" fill="#151515"/>
+  <text x="800" y="200" fill="#F3EFE8" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="22" font-weight="600" text-anchor="middle">Browser / Desktop client</text>
+  <text x="800" y="225" fill="#C7BBAA" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400" text-anchor="middle">web · desktop sync</text>
+
+  <!-- Client to web/API split -->
+  <path d="M800 242V258M650 258H950M650 258V272M950 258V272" fill="none" stroke="#C7BBAA" stroke-width="2"/>
+  <path d="M650 258V272" fill="none" stroke="#C7BBAA" stroke-width="2" marker-end="url(#arrow)"/>
+  <path d="M950 258V272" fill="none" stroke="#C7BBAA" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Web UI and API -->
+  <rect x="520" y="278" width="260" height="88" fill="#FFFFFF" stroke="#DED6CA" stroke-width="2"/>
+  <text x="650" y="312" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="22" font-weight="600" text-anchor="middle">Web UI</text>
+  <text x="650" y="338" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400" text-anchor="middle">SvelteKit</text>
+
+  <rect x="820" y="278" width="260" height="88" fill="#FFFFFF" stroke="#DED6CA" stroke-width="2"/>
+  <text x="950" y="312" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="22" font-weight="600" text-anchor="middle">API</text>
+  <text x="950" y="338" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Axum</text>
+
+  <!-- Web/API to Platform Core -->
+  <path d="M650 366V384M950 366V384M650 384H950M800 384V392" fill="none" stroke="#C7BBAA" stroke-width="2"/>
+  <path d="M800 384V392" fill="none" stroke="#C7BBAA" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Platform Core -->
+  <rect x="100" y="398" width="1400" height="180" fill="#FBF9F5" stroke="#151515" stroke-width="2"/>
+  <rect x="100" y="398" width="1400" height="5" fill="#C65A1E"/>
+  <text x="124" y="436" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="24" font-weight="600">Platform Core</text>
+  <text x="1476" y="436" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400" text-anchor="end">shared authority context</text>
+
+  <rect x="124" y="452" width="258" height="96" fill="#EFE8DE"/>
+  <text x="140" y="484" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="600">Identity</text>
+  <text x="140" y="510" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400">tenants · principals</text>
+
+  <rect x="397" y="452" width="258" height="96" fill="#EFE8DE"/>
+  <text x="413" y="484" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="600">Authorization</text>
+  <text x="413" y="510" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400">context · grants</text>
+
+  <rect x="670" y="452" width="258" height="96" fill="#EFE8DE"/>
+  <text x="686" y="484" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="600">Application registry</text>
+  <text x="686" y="510" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400">enablement</text>
+
+  <rect x="943" y="452" width="258" height="96" fill="#EFE8DE"/>
+  <text x="959" y="484" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="600">ResourceRef</text>
+  <text x="959" y="510" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400">source authorization</text>
+
+  <rect x="1216" y="452" width="258" height="96" fill="#EFE8DE"/>
+  <text x="1232" y="484" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="600">Durable outbox</text>
+  <text x="1232" y="510" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400">at-least-once events</text>
+
+  <!-- Core to Applications -->
+  <path d="M234 578V604" fill="none" stroke="#C7BBAA" stroke-width="2" marker-end="url(#arrow)"/>
+  <path d="M517 578V604" fill="none" stroke="#C7BBAA" stroke-width="2" marker-end="url(#arrow)"/>
+  <path d="M800 578V604" fill="none" stroke="#C7BBAA" stroke-width="2" marker-end="url(#arrow)"/>
+  <path d="M1083 578V604" fill="none" stroke="#C7BBAA" stroke-width="2" marker-end="url(#arrow)"/>
+  <path d="M1366 578V604" fill="none" stroke="#C7BBAA" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Applications -->
+  <rect x="100" y="610" width="268" height="112" fill="#FFFFFF" stroke="#DED6CA" stroke-width="2"/>
+  <rect x="120" y="630" width="8" height="8" fill="#C65A1E"/>
+  <text x="138" y="644" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="22" font-weight="600">Files</text>
+  <text x="120" y="676" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400">files · versions</text>
+  <text x="120" y="698" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400">sharing</text>
+
+  <rect x="383" y="610" width="268" height="112" fill="#FFFFFF" stroke="#DED6CA" stroke-width="2"/>
+  <rect x="403" y="630" width="8" height="8" fill="#C65A1E"/>
+  <text x="421" y="644" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="22" font-weight="600">Notes</text>
+  <text x="403" y="676" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400">durable knowledge</text>
+  <text x="403" y="698" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400">file-backed</text>
+
+  <rect x="666" y="610" width="268" height="112" fill="#FFFFFF" stroke="#DED6CA" stroke-width="2"/>
+  <rect x="686" y="630" width="8" height="8" fill="#C65A1E"/>
+  <text x="704" y="644" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="22" font-weight="600">Chat</text>
+  <text x="686" y="676" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400">Buzz signed engine</text>
+  <text x="686" y="698" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400">separate boundary</text>
+
+  <rect x="949" y="610" width="268" height="112" fill="#FFFFFF" stroke="#DED6CA" stroke-width="2"/>
+  <rect x="969" y="630" width="8" height="8" fill="#C65A1E"/>
+  <text x="987" y="644" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="22" font-weight="600">Memory / Search</text>
+  <text x="969" y="676" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400">catalog · index</text>
+  <text x="969" y="698" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400">retrieval</text>
+
+  <rect x="1232" y="610" width="268" height="112" fill="#FFFFFF" stroke="#DED6CA" stroke-width="2"/>
+  <rect x="1252" y="630" width="8" height="8" fill="#C65A1E"/>
+  <text x="1270" y="644" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="22" font-weight="600">Ask</text>
+  <text x="1252" y="676" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400">permission-aware</text>
+  <text x="1252" y="698" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400">answers</text>
+
+  <!-- Applications to persistence -->
+  <path d="M800 722V742M490 742H1110" fill="none" stroke="#C7BBAA" stroke-width="2"/>
+  <path d="M490 742V756" fill="none" stroke="#C7BBAA" stroke-width="2" marker-end="url(#arrow)"/>
+  <path d="M1110 742V756" fill="none" stroke="#C7BBAA" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Backends -->
+  <rect x="200" y="762" width="580" height="64" fill="#EFE8DE"/>
+  <text x="224" y="790" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="20" font-weight="600">PostgreSQL</text>
+  <text x="224" y="814" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400">metadata · outbox · projections</text>
+
+  <rect x="820" y="762" width="580" height="64" fill="#EFE8DE"/>
+  <text x="844" y="790" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="20" font-weight="600">RustFS</text>
+  <text x="844" y="814" fill="#6C665F" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="400">S3-compatible · content-addressed blobs</text>
+
+  <!-- Authorization note -->
+  <rect x="100" y="844" width="1400" height="44" fill="#EFE8DE"/>
+  <rect x="100" y="844" width="5" height="44" fill="#C65A1E"/>
+  <text x="124" y="872" fill="#C65A1E" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="18" font-weight="600" letter-spacing="1.5">NOTE</text>
+  <text x="190" y="872" fill="#151515" font-family="Instrument Sans, IBM Plex Sans, system-ui, sans-serif" font-size="19" font-weight="500">every cross-application read is reauthorized by the owning application</text>
+</svg>
