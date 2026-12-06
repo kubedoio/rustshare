@@ -14,9 +14,6 @@ ARG VITE_BRANDING_LOGO_URL=
 ARG VITE_BRANDING_THEME=
 ENV VITE_API_URL=$VITE_API_URL
 ENV VITE_WS_URL=$VITE_WS_URL
-ENV VITE_BRANDING_NAME=$VITE_BRANDING_NAME
-ENV VITE_BRANDING_LOGO_URL=$VITE_BRANDING_LOGO_URL
-ENV VITE_BRANDING_THEME=$VITE_BRANDING_THEME
 
 # Copy package files first for better layer caching
 COPY frontend/package*.json ./
@@ -29,6 +26,12 @@ RUN npm install --legacy-peer-deps \
         arm64) npm install --no-save "@rolldown/binding-linux-arm64-gnu@1.0.0-rc.12" "lightningcss-linux-arm64-gnu@1.32.0" ;; \
         *) echo "Unsupported frontend builder architecture: ${ARCH}" >&2; exit 1 ;; \
     esac
+
+# Branding only affects the build output, so keep it below the dependency
+# install to avoid invalidating the npm cache layer when branding changes.
+ENV VITE_BRANDING_NAME=$VITE_BRANDING_NAME
+ENV VITE_BRANDING_LOGO_URL=$VITE_BRANDING_LOGO_URL
+ENV VITE_BRANDING_THEME=$VITE_BRANDING_THEME
 
 # Copy frontend source and build
 COPY frontend ./
