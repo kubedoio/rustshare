@@ -46,6 +46,11 @@ jobs:
           python3 scripts/test_prepare_pilot_scan_diagnostics.py
 
       - name: Build pilot backend image
+        env:
+          # Optional deployment-wide branding; unset variables keep defaults.
+          VITE_BRANDING_NAME: ${{ vars.VITE_BRANDING_NAME }}
+          VITE_BRANDING_LOGO_URL: ${{ vars.VITE_BRANDING_LOGO_URL }}
+          VITE_BRANDING_THEME: ${{ vars.VITE_BRANDING_THEME }}
         run: |
           set -euo pipefail
           IMAGE_EVIDENCE_DIR=/tmp/rustshare-pilot-evidence
@@ -89,6 +94,9 @@ jobs:
             -f docker/backend.Dockerfile \
             --build-arg NODE_BUILDER_IMAGE="${NODE_BUILDER_IMAGE}" \
             --build-arg RUST_BUILDER_IMAGE="${RUST_BUILDER_IMAGE}" \
+            --build-arg VITE_BRANDING_NAME="${VITE_BRANDING_NAME:-}" \
+            --build-arg VITE_BRANDING_LOGO_URL="${VITE_BRANDING_LOGO_URL:-}" \
+            --build-arg VITE_BRANDING_THEME="${VITE_BRANDING_THEME:-}" \
             --build-arg VERSION="pilot-${GITHUB_SHA:0:12}" \
             --build-arg REVISION="${GITHUB_SHA}" \
             -t rustshare-backend:pilot .

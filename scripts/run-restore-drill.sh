@@ -193,6 +193,9 @@ if [[ "${DRILL_BACKEND_IMAGE_PREBUILT}" == "true" ]]; then
 else
 	echo "Building isolated backend image from current workspace..."
 	docker build -f docker/backend.Dockerfile \
+		--build-arg VITE_BRANDING_NAME="${VITE_BRANDING_NAME:-}" \
+		--build-arg VITE_BRANDING_LOGO_URL="${VITE_BRANDING_LOGO_URL:-}" \
+		--build-arg VITE_BRANDING_THEME="${VITE_BRANDING_THEME:-}" \
 		--build-arg VERSION="${PILOT_BUILD_VERSION:-restore-drill}" \
 		--build-arg REVISION="${PILOT_SOURCE_SHA:-$(git rev-parse HEAD)}" \
 		-t "${DRILL_BACKEND_IMAGE}" .

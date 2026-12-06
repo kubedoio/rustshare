@@ -85,6 +85,13 @@ jobs:
           docker compose -f docker-compose.yml -f docker-compose.prod.yml config --format json > /tmp/production-compose.json
           jq -e '.services.nginx.ports == [{"mode":"ingress","host_ip":"127.0.0.1","target":80,"published":"8080","protocol":"tcp"}]' /tmp/production-compose.json
           jq -e '.services.backend.healthcheck.test == ["CMD", "/usr/local/bin/rustshare-server", "--healthcheck"]' /tmp/production-compose.json
+          jq -e '.services.backend.build.args | has("VITE_BRANDING_NAME") and has("VITE_BRANDING_LOGO_URL") and has("VITE_BRANDING_THEME")' /tmp/production-compose.json
+          jq -e '.services.backend.environment | has("RUSTSHARE_CALENDAR_GOOGLE_CLIENT_ID") and has("RUSTSHARE_CALENDAR_GOOGLE_CLIENT_SECRET") and has("RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_ID") and has("RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET")' /tmp/production-compose.json
+          VITE_BRANDING_NAME=ExampleOrg VITE_BRANDING_LOGO_URL=/branding/logo.svg VITE_BRANDING_THEME=ocean \
+            RUSTSHARE_CALENDAR_GOOGLE_CLIENT_ID=google-id RUSTSHARE_CALENDAR_GOOGLE_CLIENT_SECRET=google-secret \
+            RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_ID=ms-id RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET=ms-secret \
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml config --format json | \
+            jq -e '.services.backend.build.args.VITE_BRANDING_NAME == "ExampleOrg" and .services.backend.build.args.VITE_BRANDING_LOGO_URL == "/branding/logo.svg" and .services.backend.build.args.VITE_BRANDING_THEME == "ocean" and .services.backend.environment.RUSTSHARE_CALENDAR_GOOGLE_CLIENT_ID == "google-id" and .services.backend.environment.RUSTSHARE_CALENDAR_GOOGLE_CLIENT_SECRET == "google-secret" and .services.backend.environment.RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_ID == "ms-id" and .services.backend.environment.RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET == "ms-secret"'
           jq -e '.services.backend.environment.RUSTSHARE_MEMORY_FILES_RECONCILE_ENABLED == "false" and .services.backend.environment.RUSTSHARE_MEMORY_FILES_RECONCILE_PAGE_TIMEOUT_SECS == "300" and .services.backend.environment.RUSTSHARE_MEMORY_FILES_ORPHAN_CLEANUP_ENABLED == "false" and .services.backend.environment.RUSTSHARE_MEMORY_FILES_ORPHAN_CLEANUP_DRY_RUN == "true"' /tmp/production-compose.json
           RUSTSHARE_MEMORY_FILES_RECONCILE_ENABLED=true RUSTSHARE_MEMORY_FILES_RECONCILE_PAGE_TIMEOUT_SECS=90 \
             docker compose -f docker-compose.yml -f docker-compose.prod.yml config --format json | \

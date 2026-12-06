@@ -335,6 +335,9 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             USE_PRECOMPILED=true
+            VITE_BRANDING_NAME=${{ vars.VITE_BRANDING_NAME }}
+            VITE_BRANDING_LOGO_URL=${{ vars.VITE_BRANDING_LOGO_URL }}
+            VITE_BRANDING_THEME=${{ vars.VITE_BRANDING_THEME }}
             VERSION=${{ needs.validate-tag.outputs.version }}
             REVISION=${{ needs.validate-tag.outputs.commit }}
           cache-from: type=gha

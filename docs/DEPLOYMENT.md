@@ -353,6 +353,9 @@ These are passed as `ARG` values in `docker/backend.Dockerfile`:
 |----------|---------|---------|
 | `VITE_API_URL` | `/api/v1` | API base path |
 | `VITE_WS_URL` | `/api/ws` | WebSocket endpoint path |
+| `VITE_BRANDING_NAME` | `RustShare` | Deployment-wide product name (see `frontend/BRANDING.md`) |
+| `VITE_BRANDING_LOGO_URL` | — | Same-origin logo path such as `/branding/logo.svg` |
+| `VITE_BRANDING_THEME` | `rustshare` | `rustshare`, `ocean`, or `forest` |
 
 ### Dev-only overrides
 
