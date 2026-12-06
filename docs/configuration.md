@@ -113,10 +113,14 @@ reverse-proxy deployment. With it unset, forwarded IPs are ignored, the global
 limiter becomes one shared login bucket, and the per-IP failed-login lockout keys
 on the proxy address, so anyone can lock out all users. Trusting a network grants
 every host on that network the ability to attribute arbitrary client IPs, so the
-set must contain only proxy addresses. Confirm the proxy's actual source address
-(for example with `docker network inspect`, or the server's one-time untrusted
-peer warning) before narrowing the CIDR; Docker may allocate networks outside
-`172.16.0.0/12`.
+set must contain only proxy addresses. Determine the proxy's actual source address
+from the deployment topology (for example with `docker network inspect`) before
+narrowing the CIDR; Docker may allocate networks outside `172.16.0.0/12`. The
+server's untrusted-peer warning is not a reliable confirmation: it logs only the
+first untrusted peer that sent forwarded headers, and a directly reachable
+backend lets any client claim that slot, so cross-check the warned address
+against the actual topology or trust the network only when the backend is
+reachable solely through the proxy.
 
 | Variable | Description | Default |
 |----------|-------------|---------|

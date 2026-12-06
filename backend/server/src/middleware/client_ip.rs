@@ -244,15 +244,28 @@ fn forwarded_for_hop(headers: &HeaderMap, trusted_proxies: &TrustedProxies) -> O
     None
 }
 
-/// Parse a single `X-Real-IP` value under the same trust rule.
+/// Walk `X-Real-IP` right-to-left, skipping trusted proxy hops.
+///
+/// A proxy that appends its own header line must win over a client-supplied
+/// earlier line, so joined entries are processed from the right. The first
+/// non-empty unparseable entry is terminal and returns `None`; empty entries
+/// are skipped.
 fn x_real_ip_hop(headers: &HeaderMap, trusted_proxies: &TrustedProxies) -> Option<IpAddr> {
     let value = joined_header_value(headers, "x-real-ip")?;
-    let value = value.trim();
-    if value.is_empty() {
-        return None;
+    for entry in value.split(',').rev() {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        let Ok(ip) = entry.parse::<IpAddr>() else {
+            return None;
+        };
+        let ip = normalize_ip(ip);
+        if !trusted_proxies.is_trusted(ip) {
+            return Some(ip);
+        }
     }
-    let ip = normalize_ip(value.parse::<IpAddr>().ok()?);
-    (!trusted_proxies.is_trusted(ip)).then_some(ip)
+    None
 }
 
 /// Walk the comma-separated RFC 7239 `Forwarded` elements right-to-left.
@@ -476,6 +489,20 @@ mod tests {
     }
 
     #[test]
+    fn multiple_x_real_ip_header_lines_join_with_later_line_winning() {
+        // A proxy appending a new X-Real-IP line must win over a
+        // client-supplied earlier line.
+        let mut headers = HeaderMap::new();
+        headers.insert("x-real-ip", HeaderValue::from_static("1.2.3.4"));
+        headers.append("x-real-ip", HeaderValue::from_static("192.168.1.60"));
+        let connect_info = peer("172.18.0.2:54321");
+        let proxies = trusted("172.16.0.0/12");
+
+        let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
+        assert_eq!(ip, Some("192.168.1.60".parse().unwrap()));
+    }
+
+    #[test]
     fn unparseable_forwarded_for_value_is_terminal() {
         let headers = headers("forwarded", "for=203.0.113.60, for=unknown");
         let connect_info = peer("172.18.0.2:54321");
@@ -483,6 +510,18 @@ mod tests {
 
         let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
         assert_eq!(ip, Some("172.18.0.2".parse().unwrap()));
+    }
+
+    #[test]
+    fn malformed_forwarded_element_left_of_valid_rightmost_hop_is_ignored() {
+        // Parsing starts at the right, so a malformed client-supplied element
+        // on the left must not terminate the walk.
+        let headers = headers("forwarded", "for=unknown, for=203.0.113.60");
+        let connect_info = peer("172.18.0.2:54321");
+        let proxies = trusted("172.16.0.0/12");
+
+        let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
+        assert_eq!(ip, Some("203.0.113.60".parse().unwrap()));
     }
 
     #[test]
