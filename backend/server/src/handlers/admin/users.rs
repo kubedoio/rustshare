@@ -663,9 +663,7 @@ pub async fn delete_admin_user(
         .await
         .map_err(db_error)?
     {
-        return Err(admin_conflict(
-            "Account has retained data or access records, or retention cannot be verified; disable it to revoke access. Hard deletion is not personal-data erasure",
-        ));
+        return Err(admin_conflict(RETAINED_DEPENDENCIES_CONFLICT));
     }
     revoke_for_lifecycle(
         &mut tx,
@@ -707,6 +705,9 @@ pub async fn delete_admin_user(
 // Helpers
 // ---------------------------------------------------------------------------
 
+const RETAINED_DEPENDENCIES_CONFLICT: &str =
+    "Account has retained data or access records, or retention cannot be verified; disable it to revoke access. Hard deletion is not personal-data erasure";
+
 fn user_write_error(error: sqlx::Error) -> AppError {
     if matches!(&error, sqlx::Error::Database(db) if db.constraint() == Some("users_pending_invite_identifier_conflict"))
     {
@@ -722,15 +723,18 @@ fn db_error(e: sqlx::Error) -> AppError {
 }
 
 fn delete_user_error(error: sqlx::Error) -> AppError {
-    if matches!(
-        &error,
-        sqlx::Error::Database(db) if db.is_foreign_key_violation()
-    ) {
-        admin_conflict(
-            "Account has retained data or access records, or retention cannot be verified; disable it to revoke access. Hard deletion is not personal-data erasure",
-        )
-    } else {
-        db_error(error)
+    match error {
+        sqlx::Error::Database(db) if db.is_foreign_key_violation() => {
+            // Reaching this branch means the retained-dependency guard missed a
+            // reference (a race or a catalog gap), so record which constraint
+            // fired before reporting the documented retention conflict.
+            tracing::warn!(
+                constraint = db.constraint().unwrap_or("unknown"),
+                "Delete-time foreign-key conflict mapped to the retention 409"
+            );
+            admin_conflict(RETAINED_DEPENDENCIES_CONFLICT)
+        }
+        other => db_error(other),
     }
 }
 
@@ -784,8 +788,12 @@ mod tests {
 
     #[test]
     fn delete_user_error_maps_foreign_key_violation_to_conflict() {
-        let status = delete_user_error(stub_error(true)).into_response().status();
-        assert_eq!(status, StatusCode::CONFLICT);
+        match delete_user_error(stub_error(true)) {
+            AppError::Conflict(message) => {
+                assert!(message.contains("retained data or access records"));
+            }
+            other => panic!("expected the retention conflict, got {other:?}"),
+        }
     }
 
     #[test]
