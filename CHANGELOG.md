@@ -116,6 +116,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- Rewrite the top-level README around the Elembra name, brand mark, product
+  screenshots, and a Docker Compose quickstart; replace duplicated roadmap,
+  Phase 1, and desktop detail with links to the Customer Alpha runbook,
+  architecture doc, status page, and agent guides.
 - Accept the revised Phase 4.0 architecture (ADR-0040–0043) and aligned
   milestone/contract amendments following explicit approval on 2026-10-15;
   implementation evidence and separate operational activation gates remain.

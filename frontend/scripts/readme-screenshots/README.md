@@ -1,0 +1,89 @@
+# README screenshots
+
+Self-contained Playwright harness that captures the product screenshots used by
+the repository README. It runs against the production SvelteKit build and talks
+to **no real backend**: every `/api/v1/**` request is answered from
+`fixtures.mjs` with deterministic, entirely fictional demo data for the
+`northwind.demo` workspace.
+
+## What it produces
+
+PNGs are written to `docs/assets/screenshots/`:
+
+| File              | Route                        | Shows                                            |
+| ----------------- | ---------------------------- | ------------------------------------------------ |
+| `dashboard.png`   | `/dashboard`                 | Workspace overview, metrics, recent activity     |
+| `files.png`       | `/files`                     | File browser with folders and shared files       |
+| `sharing.png`     | `/files` (share dialog open) | Share dialog showing people, groups, permissions |
+| `note-editor.png` | `/apps/notes/<note-id>`      | Note open in the rich Markdown editor            |
+| `ask.png`         | `/ask`                       | Grounded answer with citations for a question    |
+
+## Usage
+
+From `frontend/`:
+
+```bash
+# Rebuild with same-origin API and Elembra branding, then capture every
+# screenshot.
+npm run screenshots:readme
+```
+
+Or run the steps manually:
+
+```bash
+cd frontend
+VITE_API_URL=/api/v1 \
+VITE_BRANDING_NAME=Elembra \
+VITE_BRANDING_LOGO_URL=/branding/logo.svg \
+npm run build
+node scripts/readme-screenshots/capture.mjs
+```
+
+`capture.mjs` starts the local static server itself; you do not need to run
+`serve.mjs` separately. `serve.mjs` only becomes useful when you want to poke at
+the mocked build by hand:
+
+```bash
+node scripts/readme-screenshots/serve.mjs   # http://127.0.0.1:4174
+```
+
+## How it works
+
+- **`fixtures.mjs`** — the fictional API surface (`/me`, `/applications`,
+  `/files`, `/folders/**`, `/shares/**`, `/activity`, `/memory/ask`, and
+  friends) plus `installApiFixtures(context)`, which registers a single
+  `context.route('**/api/v1/**', …)` handler. Unmatched requests are reported
+  and answered with `404` so a newly added UI request surfaces instead of
+  silently rendering an error state.
+- **`serve.mjs`** — a minimal static file server for `frontend/build` with SPA
+  fallback to `200.html`, so deep links such as `/apps/notes/<id>` resolve.
+- **`capture.mjs`** — launches Chromium, installs the fixtures before
+  navigation, neutralises the WebSocket so nothing waits on a socket, and
+  screenshots a fixed `1600×1000` viewport. It waits for meaningful content
+  (never skeletons/spinners), rejects error or "Redirecting to login" states,
+  and writes a `*.failure.png` alongside any screenshot that fails. The static
+  build is served under the fictional `app.northwind.demo:4174` host (mapped to
+  `127.0.0.1` with Chromium's host-resolver rules) so generated share URLs look
+  like a real deployment instead of a loopback address.
+
+## Requirements
+
+- A prior build using the branding env vars above (or just use the npm script).
+- Playwright's Chromium browser (`npx playwright install chromium`) available
+  through the `@playwright/test` dependency already in `package.json`.
+
+## Notes
+
+- All data is fictional. No real credentials, tokens, or personal data are
+  used, and the fixtures never contact a real service.
+- The build uses `VITE_BRANDING_NAME=Elembra` and
+  `VITE_BRANDING_LOGO_URL=/branding/logo.svg`; that logo is an exact copy of
+  `docs/assets/branding/elembra-mark.svg` served from
+  `frontend/static/branding/logo.svg`.
+- The files capture applies one scoped, screenshot-only CSS rule to keep the
+  "Items per page" label on one line. Application source is unchanged.
+- The only expected console message is a `404` for file thumbnails; the UI
+  handles that by falling back to the file-type icon, so nothing broken appears
+  on screen.
+- The harness only writes into `docs/assets/screenshots/`. It does not modify
+  application source or API contracts.

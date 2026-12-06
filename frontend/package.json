@@ -15,7 +15,8 @@
 		"test": "vitest run",
 		"test:watch": "vitest",
 		"test:e2e": "playwright test",
-		"test:buzz-config": "node --test scripts/alpha-validate-buzz-config.test.mjs scripts/buzz-observer-policy.test.mjs"
+		"test:buzz-config": "node --test scripts/alpha-validate-buzz-config.test.mjs scripts/buzz-observer-policy.test.mjs",
+		"screenshots:readme": "VITE_API_URL=/api/v1 VITE_BRANDING_NAME=Elembra VITE_BRANDING_LOGO_URL=/branding/logo.svg npm run build && node scripts/readme-screenshots/capture.mjs"
 	},
 	"devDependencies": {
 		"@eslint/compat": "^2.1.1",
