@@ -104,6 +104,10 @@ export async function createStaticServer({ root, host = '127.0.0.1', port = 4174
 			});
 			stream.pipe(response);
 		} catch (error) {
+			if (response.headersSent) {
+				response.destroy();
+				return;
+			}
 			response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
 			response.end(`Static server error: ${error instanceof Error ? error.message : 'unknown'}`);
 		}

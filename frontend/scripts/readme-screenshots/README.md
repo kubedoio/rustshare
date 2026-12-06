@@ -74,8 +74,9 @@ node scripts/readme-screenshots/serve.mjs   # http://127.0.0.1:4174, no API fixt
   change between runs, stale `*.failure.png` files are removed before
   capturing, and Chromium runs with GPU rasterization and LCD subpixel text
   disabled so repeated captures are byte-stable. Unmatched or failed API
-  requests, unexpected console errors (other than the documented thumbnail
-  404), and static 404s fail the run after the diagnostics are printed.
+  requests, unexpected console errors (other than the documented thumbnail and
+  note-calendar 404s), and static 404s fail the run after the diagnostics are
+  printed.
 
 ## Requirements
 
@@ -93,9 +94,9 @@ node scripts/readme-screenshots/serve.mjs   # http://127.0.0.1:4174, no API fixt
   `frontend/static/branding/logo.svg`.
 - The files capture applies one scoped, screenshot-only CSS rule to keep the
   "Items per page" label on one line. Application source is unchanged.
-- The only expected console message is a `404` for file thumbnails; the UI
-  handles that by falling back to the file-type icon, so nothing broken appears
-  on screen.
+- The only expected console messages are 404s for file thumbnails and the
+  optional note-calendar probe; the UI handles the first with a file-type icon
+  and the second as "no linked event", so nothing broken appears on screen.
 - Failure screenshots are diagnostic only; `docs/assets/screenshots/*.failure.png`
   is ignored by Git.
 - The harness only writes into `docs/assets/screenshots/`. It does not modify

@@ -40,6 +40,8 @@ const BUSY_SELECTORS =
 	'.animate-spin,.loading-spinner,.skeleton,[aria-busy="true"],main .animate-pulse';
 const BAD_TEXT =
 	/Redirecting to login|Failed to load|Something went wrong|This page could not be found/i;
+const GENERIC_404_CONSOLE_ERROR =
+	/^Failed to load resource: the server responded with a status of 404/;
 
 function urlFor(pathname) {
 	return `${BASE_URL}${pathname}`;
@@ -185,6 +187,7 @@ async function main() {
 	const failedRequests = [];
 	const consoleErrors = [];
 	const notFound = [];
+	let known404s = 0;
 	let browser;
 
 	try {
@@ -249,7 +252,10 @@ async function main() {
 		});
 
 		await installApiFixtures(context, {
-			onUnmatched: (request) => unmatched.push(request)
+			onUnmatched: (request) => unmatched.push(request),
+			onKnown404: () => {
+				known404s += 1;
+			}
 		});
 
 		context.on('requestfailed', (request) => {
@@ -394,13 +400,20 @@ async function main() {
 		const uniqueFailedRequests = [...new Set(failedRequests)];
 		const uniqueConsoleErrors = [...new Set(consoleErrors)];
 		const uniqueNotFound = [...new Set(notFound)];
-		// The product intentionally probes file thumbnails that the fixtures do not
-		// serve; the UI falls back to a file-type icon. Chromium logs that 404
-		// generically, so only this exact console message is tolerated.
-		const unexpectedConsoleErrors = uniqueConsoleErrors.filter(
-			(message) =>
-				!/^Failed to load resource: the server responded with a status of 404/.test(message)
+		// The product intentionally probes file thumbnails and note-calendar events
+		// that the fixtures do not serve; the UI handles both with fallbacks.
+		// Chromium logs each miss as a generic 404, so tolerate at most one such
+		// message per known probe and treat any remainder as a real error.
+		const generic404ConsoleErrors = consoleErrors.filter((message) =>
+			GENERIC_404_CONSOLE_ERROR.test(message)
 		);
+		const otherConsoleErrors = consoleErrors.filter(
+			(message) => !GENERIC_404_CONSOLE_ERROR.test(message)
+		);
+		const unexpectedConsoleErrors = [
+			...otherConsoleErrors,
+			...generic404ConsoleErrors.slice(known404s)
+		];
 
 		if (uniqueUnmatched.length > 0) {
 			console.log('\nUnmatched API fixture requests:');
