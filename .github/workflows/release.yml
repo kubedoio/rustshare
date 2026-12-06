@@ -810,8 +810,8 @@ jobs:
           name: ${{ needs.validate-tag.outputs.release_name }}
           prerelease: ${{ needs.validate-tag.outputs.is_prerelease }}
           # Prereleases must never become the repository's "Latest" release;
-          # stable releases keep the action's default latest-selection behavior.
-          make_latest: ${{ needs.validate-tag.outputs.is_prerelease == 'true' && 'false' || 'legacy' }}
+          # stable releases keep the previous implicit default of true.
+          make_latest: ${{ needs.validate-tag.outputs.is_prerelease == 'true' && 'false' || 'true' }}
           generate_release_notes: true
           files: |
             ./artifacts/rustshare-server-*
@@ -827,8 +827,8 @@ jobs:
           TAG: v${{ needs.validate-tag.outputs.version }}
         run: |
           set -euo pipefail
-          # The publish action can leave an existing release's flags unchanged,
-          # so prerelease publication explicitly re-applies them.
+          # Defensively re-apply the flags after creation and verify them, so
+          # prerelease status does not depend on the publish action's handling.
           gh release edit "${TAG}" --prerelease --latest=false
 
       - name: Verify release is marked prerelease

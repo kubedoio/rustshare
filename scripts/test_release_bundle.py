@@ -94,14 +94,14 @@ class ReleaseBundleTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as output:
             subprocess.run([str(SCRIPT), "--core-only", VERSION, "1" * 40, image, output], check=True, capture_output=True)
             archive = Path(output) / f"rustshare-v{VERSION}-deployment-bundle.tar.gz"
-            with tarfile.open(archive) as bundle:
-                prefix = PREFIX
-                self.assertEqual(bundle.extractfile(prefix + "container-images.txt").read().decode().splitlines(), [image])
-                self.assertNotIn(prefix + "container-images.qualification.txt", bundle.getnames())
-                instructions = bundle.extractfile(prefix + "INSTALL-RELEASE.md").read()
-                self.assertIn(b"init --core-only --release", instructions)
-                self.assertNotIn(b"init --with-chat", instructions)
-                self.assertNotIn(b"export ELEMBRA_CHAT_OBSERVER_IMAGE", instructions)
+            files = read_bundle(archive)
+            self.assertEqual(files[PREFIX + "container-images.txt"].decode().splitlines(), [image])
+            self.assertNotIn(PREFIX + "container-images.qualification.txt", files)
+            instructions = files[PREFIX + "INSTALL-RELEASE.md"]
+            self.assertIn(b"init --core-only --release", instructions)
+            self.assertNotIn(b"init --with-chat", instructions)
+            self.assertNotIn(b"export ELEMBRA_CHAT_OBSERVER_IMAGE", instructions)
+            self.assert_checksums(files)
             for invalid in ["localhost:5443/private/backend:latest", "user:password@registry.example/backend@sha256:" + "a" * 64]:
                 result = subprocess.run([str(SCRIPT), "--core-only", VERSION, "1" * 40, invalid, output], capture_output=True)
                 self.assertNotEqual(result.returncode, 0)
@@ -123,6 +123,7 @@ class ReleaseBundleTest(unittest.TestCase):
             self.assertIn(f"RUSTSHARE_BACKEND_IMAGE={public}", manifest)
             self.assertIn(f"RUSTSHARE_BACKEND_QUALIFICATION_IMAGE={staging}", manifest)
             self.assertIn(b"container-images.qualification.txt", files[PREFIX + "INSTALL-RELEASE.md"])
+            self.assertIn(b"must not be used on a clean host", files[PREFIX + "INSTALL-RELEASE.md"])
             self.assertIn(b"init --core-only --release", files[PREFIX + "INSTALL-RELEASE.md"])
             self.assertNotIn(b"export ELEMBRA_CHAT_OBSERVER_IMAGE", files[PREFIX + "INSTALL-RELEASE.md"])
             self.assert_checksums(files)
