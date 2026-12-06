@@ -153,9 +153,12 @@ impl Default for RateLimitConfig {
 /// still classified here so older clients do not silently bypass protections.
 ///
 /// Supports reverse proxy deployments:
-/// - Checks X-Forwarded-For, X-Real-IP, and Forwarded headers
-/// - Falls back to direct connection IP when no proxy headers present
-/// - Validates and rejects private/loopback IPs from headers (prevents spoofing)
+/// - Honors X-Forwarded-For, X-Real-IP, and Forwarded headers only when the
+///   immediate peer is a configured trusted proxy
+/// - Falls back to the direct connection IP otherwise (including when no
+///   trusted proxies are configured)
+/// - Derives the client from the rightmost non-trusted forwarded hop, which
+///   may legitimately be a private/loopback LAN address
 ///
 /// Returns 429 Too Many Requests when limit is exceeded.
 pub async fn rate_limit_middleware(
@@ -165,11 +168,12 @@ pub async fn rate_limit_middleware(
     request: Request,
     next: Next,
 ) -> Response {
-    // Extract real client IP (handles proxy headers)
-    let client_ip = extract_client_ip(&headers, Some(&ConnectInfo(addr))).unwrap_or_else(|| {
-        tracing::warn!("Could not extract client IP, using fallback");
-        addr.ip()
-    });
+    // Extract real client IP (handles proxy headers only from trusted peers).
+    let client_ip = extract_client_ip(&headers, Some(&ConnectInfo(addr)), &state.trusted_proxies)
+        .unwrap_or_else(|| {
+            tracing::warn!("Could not extract client IP, using fallback");
+            addr.ip()
+        });
     let method = request.method().clone();
     let path = request.uri().path();
 

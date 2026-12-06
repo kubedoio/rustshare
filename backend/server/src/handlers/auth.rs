@@ -2,7 +2,7 @@
 
 use anyhow::Context;
 use axum::{
-    extract::State,
+    extract::{ConnectInfo, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -11,6 +11,7 @@ use rustshare_auth::{PasswordHasher, DUMMY_HASH};
 use rustshare_core::domain::User;
 use rustshare_storage::MetadataStore;
 use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use crate::handlers::AppError;
@@ -193,6 +194,17 @@ fn build_login_response(token: String, user: User) -> LoginResponse {
     }
 }
 
+/// Resolve the client IP used by password login/logout from the peer and
+/// trusted-proxy configuration. Kept separate so router-level tests exercise
+/// exactly the same trust decision the handlers use.
+fn resolve_client_ip(
+    headers: &HeaderMap,
+    connect_info: Option<&ConnectInfo<SocketAddr>>,
+    trusted_proxies: &middleware::TrustedProxies,
+) -> Option<String> {
+    middleware::extract_client_ip(headers, connect_info, trusted_proxies).map(|ip| ip.to_string())
+}
+
 /// Login handler
 #[utoipa::path(
     post,
@@ -209,6 +221,7 @@ fn build_login_response(token: String, user: User) -> LoginResponse {
 )]
 pub async fn login(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     super::ValidatedJson(req): super::ValidatedJson<LoginRequest>,
 ) -> Result<Response, AppError> {
@@ -218,7 +231,7 @@ pub async fn login(
         ));
     }
 
-    let client_ip = middleware::extract_client_ip(&headers, None).map(|ip| ip.to_string());
+    let client_ip = resolve_client_ip(&headers, Some(&ConnectInfo(peer)), &state.trusted_proxies);
     if let Some(ref ip) = client_ip {
         check_ip_block(&state, ip).await?;
     }
@@ -302,6 +315,7 @@ pub async fn login(
 )]
 pub async fn logout(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     if let Some(session_token) =
@@ -318,7 +332,7 @@ pub async fn logout(
             .get(header::USER_AGENT)
             .and_then(|value| value.to_str().ok());
         let ip_address =
-            middleware::extract_client_ip(&headers, None).map(|value| value.to_string());
+            resolve_client_ip(&headers, Some(&ConnectInfo(peer)), &state.trusted_proxies);
 
         state
             .metadata_store
@@ -454,6 +468,48 @@ pub(crate) mod tests {
     use super::*;
     use sqlx::postgres::PgPoolOptions;
     use std::time::{Duration, Instant};
+
+    /// Regression for the login-path client-IP resolution: a request arriving
+    /// from a trusted proxy with a private LAN client in `X-Forwarded-For` must
+    /// resolve to that private client address (not `None` and not the proxy).
+    #[tokio::test]
+    async fn login_path_resolves_private_client_ip_behind_trusted_proxy() {
+        use axum::{body::Body, http::Request, routing::post, Router};
+        use tower::ServiceExt;
+
+        async fn probe(
+            State(trusted): State<Arc<crate::middleware::TrustedProxies>>,
+            ConnectInfo(peer): ConnectInfo<SocketAddr>,
+            headers: HeaderMap,
+        ) -> String {
+            resolve_client_ip(&headers, Some(&ConnectInfo(peer)), &trusted).unwrap_or_default()
+        }
+
+        let app = Router::new()
+            .route("/api/v1/auth/login", post(probe))
+            .with_state(Arc::new(
+                crate::middleware::TrustedProxies::parse("172.16.0.0/12")
+                    .expect("trusted proxy CIDR must parse"),
+            ));
+
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/v1/auth/login")
+            .header("x-forwarded-for", "192.168.1.50")
+            .extension(ConnectInfo(SocketAddr::from(([172, 18, 0, 2], 54321))))
+            .body(Body::empty())
+            .expect("request must build");
+
+        let response = app.oneshot(request).await.expect("router must respond");
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body must be readable");
+        assert_eq!(
+            String::from_utf8(body.to_vec()).expect("body must be UTF-8"),
+            "192.168.1.50"
+        );
+    }
 
     // Login tests use per-run unique emails (except deliberately identical
     // emails across tenants within a single test). Fixed emails would let a

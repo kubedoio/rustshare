@@ -84,6 +84,7 @@ RustShare supports any S3-compatible store (RustFS, AWS S3, etc.).
 | `SERVER_PORT` | HTTP server port. | `8080` | No |
 | `FRONTEND_DIST_DIR` | Path to the compiled frontend SPA for static serving. | `/app/frontend-build` | No |
 | `RUSTSHARE_PUBLIC_URL` | Public base URL of the server (share links, device auth, OAuth redirect URIs). Must be absolute; release builds reject the development default and require `https` for non-loopback hosts. | `http://localhost:5173` | Yes for external calendar/webhook features |
+| `RUSTSHARE_TRUSTED_PROXY_CIDRS` | Comma-separated IPv4/IPv6 CIDRs of reverse proxies whose `X-Forwarded-For`, `X-Real-IP`, and `Forwarded` headers are trusted. Empty trusts no proxy and ignores all forwarded headers. Forwarded headers are only honored when the immediate TCP peer is in this set; the rightmost non-trusted hop is treated as the client and may be a private/loopback LAN address. Invalid entries fail startup. | empty (Compose sets `172.16.0.0/12`) | No, but required for correct client IPs behind a proxy |
 | `BROADCAST_CAPACITY` | Internal WebSocket event broadcast channel capacity. | — | No |
 
 ---
@@ -99,6 +100,13 @@ RustShare supports any S3-compatible store (RustFS, AWS S3, etc.).
 ## Rate Limiting
 
 All rates are **per IP address per minute** using a token-bucket algorithm.
+
+Client IPs come from the immediate TCP peer. Forwarded headers are honored only
+when that peer is listed in `RUSTSHARE_TRUSTED_PROXY_CIDRS`; behind a reverse
+proxy you must set it to the proxy network, otherwise every request is keyed by
+the proxy address (one shared bucket for all users) and login lockout cannot see
+the real client. The bundled Compose stack defaults it to `172.16.0.0/12`; narrow
+that value to your actual proxy network/CIDR in production.
 
 | Variable | Description | Default |
 |----------|-------------|---------|
