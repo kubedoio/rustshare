@@ -912,8 +912,13 @@ function resolveApi(method, url) {
  *
  * `onUnmatched` receives `METHOD /path` for every API request the fixtures do
  * not answer, which keeps new UI requests from silently becoming UI errors.
+ * `onKnown404` reports intentional fixture 404s (file-thumbnail probes and the
+ * optional note-calendar probe, which the UI handles with fallbacks).
  */
-export async function installApiFixtures(context, { onUnmatched = () => {} } = {}) {
+export async function installApiFixtures(
+	context,
+	{ onUnmatched = () => {}, onKnown404 = () => {} } = {}
+) {
 	await context.route('**/api/v1/**', async (route) => {
 		const request = route.request();
 		const method = request.method();
@@ -928,6 +933,14 @@ export async function installApiFixtures(context, { onUnmatched = () => {} } = {
 				body: JSON.stringify({ error: 'Unmatched README screenshot fixture' })
 			});
 			return;
+		}
+
+		if (
+			result.status === 404 &&
+			(/^\/api\/v1\/files\/[^/]+\/thumbnail$/.test(url.pathname) ||
+				/^\/api\/v1\/calendar\/notes\/[^/]+\/event$/.test(url.pathname))
+		) {
+			onKnown404(`${method} ${url.pathname}`);
 		}
 
 		if (result.body === undefined) {
