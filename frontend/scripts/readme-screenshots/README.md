@@ -40,11 +40,13 @@ node scripts/readme-screenshots/capture.mjs
 ```
 
 `capture.mjs` starts the local static server itself; you do not need to run
-`serve.mjs` separately. `serve.mjs` only becomes useful when you want to poke at
-the mocked build by hand:
+`serve.mjs` separately. `serve.mjs` is only a static file server: it does not
+install the API fixtures, so opening it by hand shows error/login states for
+`/api/v1/**` requests. Use `npm run screenshots:readme` for the mocked
+experience, or run `serve.mjs` only to inspect the built frontend shell:
 
 ```bash
-node scripts/readme-screenshots/serve.mjs   # http://127.0.0.1:4174
+node scripts/readme-screenshots/serve.mjs   # http://127.0.0.1:4174, no API fixtures
 ```
 
 ## How it works
