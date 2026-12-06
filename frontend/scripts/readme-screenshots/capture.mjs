@@ -65,6 +65,15 @@ async function removeStaleFailureShots() {
 	);
 }
 
+async function assertElembraBranding(page) {
+	// The dashboard copy also says "Ask Elembra", so plain text matching cannot
+	// distinguish an Elembra build from the RustShare default. Anchor the check
+	// to the sidebar brand link and its configured logo instead.
+	const brand = page.locator('a[href="/dashboard"][aria-label="Elembra"]').first();
+	await brand.waitFor({ state: 'visible' });
+	await brand.locator('img[src="/branding/logo.svg"]').waitFor({ state: 'visible' });
+}
+
 async function waitForReady(page, expectedTexts = [], timeout = 30_000) {
 	for (const text of expectedTexts) {
 		await page.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout });
@@ -276,14 +285,9 @@ async function main() {
 				'dashboard.png',
 				async (page) => {
 					await page.goto(urlFor('/dashboard'), { waitUntil: 'domcontentloaded' });
+					await assertElembraBranding(page);
 				},
-				[
-					'Workspace Overview',
-					'Quick actions',
-					'Recent activity',
-					'Northwind Q4 roadmap',
-					'Elembra'
-				]
+				['Workspace Overview', 'Quick actions', 'Recent activity', 'Northwind Q4 roadmap']
 			)
 		);
 

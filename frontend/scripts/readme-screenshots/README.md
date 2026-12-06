@@ -40,9 +40,12 @@ node scripts/readme-screenshots/capture.mjs
 ```
 
 `capture.mjs` starts the local static server itself; you do not need to run
-`serve.mjs` separately. `serve.mjs` is only a static file server: it does not
-install the API fixtures, so opening it by hand shows error/login states for
-`/api/v1/**` requests. Use `npm run screenshots:readme` for the mocked
+`serve.mjs` separately. It refuses to overwrite the committed screenshots unless
+the sidebar brand link resolves to **Elembra** and `/branding/logo.svg`, so a
+plain `npm run build` without the branding variables fails loudly instead of
+silently replacing the README images. `serve.mjs` is only a static file server:
+it does not install the API fixtures, so opening it by hand shows error/login
+states for `/api/v1/**` requests. Use `npm run screenshots:readme` for the mocked
 experience, or run `serve.mjs` only to inspect the built frontend shell:
 
 ```bash
