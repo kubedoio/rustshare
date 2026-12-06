@@ -212,7 +212,10 @@ jobs:
           subject-path: release-assets/bundle/rustshare-v${{ env.VERSION }}-deployment-bundle.tar.gz
 
       # GITHUB_TOKEN tag creation does not recursively dispatch the tag-triggered release.yml.
-      - name: Publish GitHub release
+      # Alpha publications are always prereleases and must never become the
+      # repository's "Latest" release. The flags are re-asserted and verified
+      # after publication because an existing release can retain stale flags.
+      - name: Publish GitHub release as a prerelease (never latest)
         id: release
         uses: softprops/action-gh-release@v3
         env:
@@ -222,6 +225,7 @@ jobs:
           target_commitish: 218615ffc89b5277717b4689083044e0f647c7be
           name: RustShare v0.8.0-alpha.8
           prerelease: true
+          make_latest: 'false'
           body_path: release-assets/RELEASE-NOTES.md
           files: |
             release-assets/bundle/rustshare-v0.8.0-alpha.8-deployment-bundle.tar.gz
@@ -232,6 +236,27 @@ jobs:
             release-assets/publication/publication.env
             release-assets/RELEASE-NOTES.md
           fail_on_unmatched_files: true
+
+      - name: Re-assert prerelease status and non-latest publication
+        env:
+          RELEASE_TAG: v0.8.0-alpha.8
+        run: |
+          set -euo pipefail
+          # softprops/action-gh-release can leave an existing release's flags
+          # unchanged, so alpha publication explicitly re-applies them.
+          gh release edit "${RELEASE_TAG}" --prerelease --latest=false
+
+      - name: Verify release is marked prerelease
+        env:
+          RELEASE_TAG: v0.8.0-alpha.8
+        run: |
+          set -euo pipefail
+          is_prerelease="$(gh release view "${RELEASE_TAG}" --json isPrerelease --jq '.isPrerelease')"
+          if [[ "${is_prerelease}" != "true" ]]; then
+            echo "Release ${RELEASE_TAG} is not marked as a prerelease (isPrerelease=${is_prerelease})." >&2
+            exit 1
+          fi
+          echo "Release ${RELEASE_TAG} is confirmed as a prerelease." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record published release
         env:

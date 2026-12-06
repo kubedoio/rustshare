@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Enforce that alpha publications are marked as prereleases and never become the repository's latest release, with post-publication re-assertion and verification.
 - Reject administrator hard deletion of accounts with retained data or access records with HTTP 409, including foreign-key conflicts detected at delete time, preserving shared resources and historical actors; use disablement for offboarding.
 - Install an attested Pilot candidate through a private TLS staging registry with exact OCI digest preservation, and package a core-only Files, Notes and sharing deployment without Chat.
 - Add supported offline recovery for the sole enabled administrator, invalidating JWTs, browser sessions, and device tokens, plus an on-demand deployment resource snapshot.
