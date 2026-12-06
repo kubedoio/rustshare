@@ -18,7 +18,8 @@
 //!
 //! - Forwarded headers are never trusted without a known, trusted peer, so a
 //!   client cannot spoof its address by sending them directly.
-//! - Malformed header values are skipped safely.
+//! - Malformed header values terminate the walk and fall back to the immediate
+//!   peer instead of trusting entries further left.
 //! - IP extraction source is logged for debugging.
 //!
 //! ## Proxy Configuration Examples
@@ -27,13 +28,14 @@
 //! ```nginx
 //! location / {
 //!     proxy_pass http://localhost:8080;
-//!     proxy_set_header X-Forwarded-For $remote_addr;
+//!     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 //!     proxy_set_header X-Real-IP $remote_addr;
 //!     proxy_set_header Host $host;
 //! }
 //! ```
 //! Set `RUSTSHARE_TRUSTED_PROXY_CIDRS` to the network nginx connects from
-//! (for the bundled Compose stack, the proxy network CIDR).
+//! (for the bundled Compose stack, the proxy network CIDR). The immediate peer
+//! must be in that set before any forwarded header is honored.
 //!
 //! ### Cloudflare
 //! - X-Forwarded-For is automatically set by Cloudflare

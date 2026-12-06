@@ -146,7 +146,9 @@ services:
       # The backend publishes no host port; only the bundled nginx reaches it.
       # The default covers Compose's private networks, but operators MUST narrow
       # this to their proxy network/CIDR (and never trust a client-facing range).
-      RUSTSHARE_TRUSTED_PROXY_CIDRS: ${RUSTSHARE_TRUSTED_PROXY_CIDRS:-172.16.0.0/12}
+      # Use `${VAR-default}` (single dash) so an explicit empty value disables
+      # proxy trust instead of falling back to this default.
+      RUSTSHARE_TRUSTED_PROXY_CIDRS: ${RUSTSHARE_TRUSTED_PROXY_CIDRS-172.16.0.0/12}
       RUSTSHARE_DEFAULT_STORAGE_QUOTA_BYTES: ${RUSTSHARE_DEFAULT_STORAGE_QUOTA_BYTES:-10737418240}
       # Metadata backend configuration (postgres | rustfs | dual_write | rustfs_reads | localfs)
       RUSTSHARE_METADATA_BACKEND: ${RUSTSHARE_METADATA_BACKEND:-postgres}

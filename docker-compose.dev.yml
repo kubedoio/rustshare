@@ -16,4 +16,7 @@ services:
       rustfs:
         condition: service_healthy
     ports:
+      # Host clients reach the container through the Docker bridge gateway, which
+      # the base Compose trusted-proxy default covers. This published port is
+      # dev-only; never expose it publicly.
       - "8080:8080"

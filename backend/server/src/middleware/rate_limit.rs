@@ -171,6 +171,8 @@ pub async fn rate_limit_middleware(
     // Extract real client IP (handles proxy headers only from trusted peers).
     let client_ip = extract_client_ip(&headers, Some(&ConnectInfo(addr)), &state.trusted_proxies)
         .unwrap_or_else(|| {
+            // `ConnectInfo` is mandatory on this middleware, so this fallback is
+            // unreachable in practice; keep it as defence-in-depth.
             tracing::warn!("Could not extract client IP, using fallback");
             addr.ip()
         });

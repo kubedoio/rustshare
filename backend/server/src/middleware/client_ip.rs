@@ -39,7 +39,13 @@ impl TrustedProxies {
     /// deployment in an unexpectedly secure-but-broken (or unexpectedly
     /// trusting) state.
     pub fn from_env() -> Result<Self, String> {
-        let raw = std::env::var("RUSTSHARE_TRUSTED_PROXY_CIDRS").unwrap_or_default();
+        let raw = match std::env::var("RUSTSHARE_TRUSTED_PROXY_CIDRS") {
+            Ok(raw) => raw,
+            Err(std::env::VarError::NotPresent) => String::new(),
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err("RUSTSHARE_TRUSTED_PROXY_CIDRS must be valid UTF-8".to_string());
+            }
+        };
         Self::parse(&raw)
     }
 
@@ -62,6 +68,11 @@ impl TrustedProxies {
                 })?;
                 host_network(ip)
             };
+            if network.prefix_len() == 0 {
+                return Err(format!(
+                    "invalid RUSTSHARE_TRUSTED_PROXY_CIDRS entry {entry:?}: a /0 network trusts every peer and allows client-IP spoofing; configure only proxy networks"
+                ));
+            }
             networks.push(network);
         }
         Ok(Self { networks })
@@ -233,9 +244,7 @@ fn forwarded_for_hop(headers: &HeaderMap, trusted_proxies: &TrustedProxies) -> O
         if entry.is_empty() {
             continue;
         }
-        let Ok(ip) = entry.parse::<IpAddr>() else {
-            return None;
-        };
+        let ip = parse_ip_hop(entry)?;
         let ip = normalize_ip(ip);
         if !trusted_proxies.is_trusted(ip) {
             return Some(ip);
@@ -257,9 +266,7 @@ fn x_real_ip_hop(headers: &HeaderMap, trusted_proxies: &TrustedProxies) -> Optio
         if entry.is_empty() {
             continue;
         }
-        let Ok(ip) = entry.parse::<IpAddr>() else {
-            return None;
-        };
+        let ip = parse_ip_hop(entry)?;
         let ip = normalize_ip(ip);
         if !trusted_proxies.is_trusted(ip) {
             return Some(ip);
@@ -283,7 +290,7 @@ fn forwarded_header_hop(headers: &HeaderMap, trusted_proxies: &TrustedProxies) -
             let (name, raw_value) = pair.split_once('=')?;
             name.trim().eq_ignore_ascii_case("for").then_some(raw_value)
         })?;
-        let ip = parse_forwarded_for_value(raw_value)?;
+        let ip = parse_ip_hop(raw_value)?;
         let ip = normalize_ip(ip);
         if !trusted_proxies.is_trusted(ip) {
             return Some(ip);
@@ -292,28 +299,61 @@ fn forwarded_header_hop(headers: &HeaderMap, trusted_proxies: &TrustedProxies) -
     None
 }
 
-/// Parse the `for=` value of a `Forwarded` element.
+/// Parse one forwarded IP hop.
 ///
-/// Accepts bare IPv4/IPv6, quoted values, IPv4 with a port, and the RFC 7239
-/// bracketed IPv6 form (`[2001:db8::1]` / `[2001:db8::1]:8080`). Unknown or
-/// malformed values return `None`.
-fn parse_forwarded_for_value(raw: &str) -> Option<IpAddr> {
+/// Accepts bare IPv4/IPv6, quoted values, an IPv6 zone suffix (for example
+/// `fe80::1%eth0`), IPv4 with a port, and the RFC 7239 bracketed IPv6 forms
+/// (`[2001:db8::1]` / `[2001:db8::1]:8080`). Unknown or otherwise malformed
+/// values return `None`, which callers treat as terminal.
+fn parse_ip_hop(raw: &str) -> Option<IpAddr> {
     let value = raw.trim().trim_matches('"').trim();
-    if let Some(rest) = value.strip_prefix('[') {
-        // [2001:db8::1] or [2001:db8::1]:8080
-        return rest.split(']').next()?.parse::<IpAddr>().ok();
+    if value.is_empty() {
+        return None;
     }
+
+    if let Some(rest) = value.strip_prefix('[') {
+        let (host, suffix) = rest.split_once(']')?;
+        let host = match host.split_once('%') {
+            Some((host, zone)) if !zone.is_empty() => host,
+            Some(_) => return None,
+            None => host,
+        };
+        let ip = host.parse::<IpAddr>().ok()?;
+        if !ip.is_ipv6() {
+            return None;
+        }
+        if suffix.is_empty() {
+            return Some(ip);
+        }
+        let port = suffix.strip_prefix(':')?;
+        return is_port(port).then_some(ip);
+    }
+
     if let Ok(ip) = value.parse::<IpAddr>() {
         return Some(ip);
     }
-    // IPv4 with a port: 192.0.2.60:8080. An unbracketed IPv6 value must not
-    // be split at its last colon, so only accept a numeric final segment.
-    let (host, port) = value.rsplit_once(':')?;
-    if port.chars().all(|character| character.is_ascii_digit()) {
-        host.parse::<IpAddr>().ok()
-    } else {
-        None
+
+    // Unbracketed IPv6 zone ID: fe80::1%eth0. A port is only accepted for
+    // bracketed IPv6, so reject a zone suffix containing another colon.
+    if let Some((host, zone)) = value.split_once('%') {
+        if zone.is_empty() || zone.contains(':') {
+            return None;
+        }
+        let ip = host.parse::<IpAddr>().ok()?;
+        return ip.is_ipv6().then_some(ip);
     }
+
+    // IPv4 with a trailing port. Do not split an unbracketed IPv6 address.
+    let (host, port) = value.rsplit_once(':')?;
+    if !is_port(port) {
+        return None;
+    }
+    let ip = host.parse::<IpAddr>().ok()?;
+    ip.is_ipv4().then_some(ip)
+}
+
+fn is_port(value: &str) -> bool {
+    !value.is_empty() && value.chars().all(|character| character.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -367,6 +407,49 @@ mod tests {
 
         let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
         assert_eq!(ip, Some("10.0.0.5".parse().unwrap()));
+    }
+
+    #[test]
+    fn production_edge_proxy_chain_resolves_client_before_gateway() {
+        // Client -> host edge proxy -> bundled nginx -> backend. nginx appends
+        // the bridge gateway (trusted by the Compose default); the edge proxy's
+        // client hop to its left is the real address.
+        let headers = headers("x-forwarded-for", "203.0.113.99, 172.18.0.1");
+        let connect_info = peer("172.18.0.2:54321");
+        let proxies = trusted("172.16.0.0/12");
+
+        let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
+        assert_eq!(ip, Some("203.0.113.99".parse().unwrap()));
+    }
+
+    #[test]
+    fn xff_accepts_ipv4_with_port() {
+        let headers = headers("x-forwarded-for", "203.0.113.5:54321");
+        let connect_info = peer("172.18.0.2:54321");
+        let proxies = trusted("172.16.0.0/12");
+
+        let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
+        assert_eq!(ip, Some("203.0.113.5".parse().unwrap()));
+    }
+
+    #[test]
+    fn xff_accepts_bracketed_ipv6() {
+        let headers = headers("x-forwarded-for", "[2001:db8::1]");
+        let connect_info = peer("172.18.0.2:54321");
+        let proxies = trusted("172.16.0.0/12");
+
+        let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
+        assert_eq!(ip, Some("2001:db8::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn xff_accepts_ipv6_zone_id() {
+        let headers = headers("x-forwarded-for", "fe80::1%eth0");
+        let connect_info = peer("172.18.0.2:54321");
+        let proxies = trusted("172.16.0.0/12");
+
+        let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
+        assert_eq!(ip, Some("fe80::1".parse().unwrap()));
     }
 
     #[test]
@@ -513,6 +596,16 @@ mod tests {
     }
 
     #[test]
+    fn forwarded_element_without_for_is_terminal() {
+        let headers = headers("forwarded", "proto=https;by=203.0.113.43");
+        let connect_info = peer("172.18.0.2:54321");
+        let proxies = trusted("172.16.0.0/12");
+
+        let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
+        assert_eq!(ip, Some("172.18.0.2".parse().unwrap()));
+    }
+
+    #[test]
     fn malformed_forwarded_element_left_of_valid_rightmost_hop_is_ignored() {
         // Parsing starts at the right, so a malformed client-supplied element
         // on the left must not terminate the walk.
@@ -537,6 +630,32 @@ mod tests {
     #[test]
     fn fully_malformed_xff_falls_back_to_peer() {
         let headers = headers("x-forwarded-for", "not-an-ip");
+        let connect_info = peer("172.18.0.2:54321");
+        let proxies = trusted("172.16.0.0/12");
+
+        let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
+        assert_eq!(ip, Some("172.18.0.2".parse().unwrap()));
+    }
+
+    #[test]
+    fn empty_xff_does_not_fall_back_to_x_real_ip() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", HeaderValue::from_static(""));
+        headers.insert("x-real-ip", HeaderValue::from_static("192.168.1.60"));
+        let connect_info = peer("172.18.0.2:54321");
+        let proxies = trusted("172.16.0.0/12");
+
+        let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
+        assert_eq!(ip, Some("172.18.0.2".parse().unwrap()));
+    }
+
+    #[test]
+    fn non_utf8_forwarded_header_falls_back_to_peer() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            HeaderValue::from_bytes(b"\xff").expect("opaque header value must build"),
+        );
         let connect_info = peer("172.18.0.2:54321");
         let proxies = trusted("172.16.0.0/12");
 
@@ -623,6 +742,20 @@ mod tests {
     fn parse_rejects_invalid_entries() {
         let error = TrustedProxies::parse("172.16.0.0/33").expect_err("invalid CIDR must fail");
         assert!(error.contains("RUSTSHARE_TRUSTED_PROXY_CIDRS"));
+    }
+
+    #[test]
+    fn parse_rejects_ipv4_default_route() {
+        let error = TrustedProxies::parse("0.0.0.0/0").expect_err("IPv4 /0 must fail");
+        assert!(error.contains("0.0.0.0/0"));
+        assert!(error.contains("spoofing"));
+    }
+
+    #[test]
+    fn parse_rejects_ipv6_default_route() {
+        let error = TrustedProxies::parse("::/0").expect_err("IPv6 /0 must fail");
+        assert!(error.contains("::/0"));
+        assert!(error.contains("spoofing"));
     }
 
     #[test]
