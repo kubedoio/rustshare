@@ -192,7 +192,14 @@ async function main() {
 		// static server; otherwise the listening socket keeps the process alive.
 		browser = await chromium.launch({
 			headless: true,
-			args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`]
+			args: [
+				`--host-resolver-rules=MAP ${HOST} 127.0.0.1`,
+				// Keep rasterization in software and color-managed so repeated captures
+				// do not pick up GPU tile/antialiasing noise.
+				'--disable-gpu',
+				'--disable-lcd-text',
+				'--force-color-profile=srgb'
+			]
 		});
 
 		const context = await browser.newContext({
@@ -383,21 +390,52 @@ async function main() {
 			);
 		}
 
-		if (unmatched.length > 0) {
+		const uniqueUnmatched = [...new Set(unmatched)];
+		const uniqueFailedRequests = [...new Set(failedRequests)];
+		const uniqueConsoleErrors = [...new Set(consoleErrors)];
+		const uniqueNotFound = [...new Set(notFound)];
+		// The product intentionally probes file thumbnails that the fixtures do not
+		// serve; the UI falls back to a file-type icon. Chromium logs that 404
+		// generically, so only this exact console message is tolerated.
+		const unexpectedConsoleErrors = uniqueConsoleErrors.filter(
+			(message) =>
+				!/^Failed to load resource: the server responded with a status of 404/.test(message)
+		);
+
+		if (uniqueUnmatched.length > 0) {
 			console.log('\nUnmatched API fixture requests:');
-			for (const request of [...new Set(unmatched)]) console.log(`  ${request}`);
+			for (const request of uniqueUnmatched) console.log(`  ${request}`);
 		}
-		if (failedRequests.length > 0) {
+		if (uniqueFailedRequests.length > 0) {
 			console.log('\nFailed API requests:');
-			for (const request of [...new Set(failedRequests)]) console.log(`  ${request}`);
+			for (const request of uniqueFailedRequests) console.log(`  ${request}`);
 		}
-		if (consoleErrors.length > 0) {
+		if (uniqueConsoleErrors.length > 0) {
 			console.log('\nBrowser console errors:');
-			for (const message of [...new Set(consoleErrors)]) console.log(`  ${message}`);
+			for (const message of uniqueConsoleErrors) console.log(`  ${message}`);
 		}
-		if (notFound.length > 0) {
+		if (uniqueNotFound.length > 0) {
 			console.log('\nStatic 404 responses:');
-			for (const request of [...new Set(notFound)]) console.log(`  ${request}`);
+			for (const request of uniqueNotFound) console.log(`  ${request}`);
+		}
+
+		const problems = [];
+		if (uniqueUnmatched.length > 0) {
+			problems.push(`${uniqueUnmatched.length} unmatched API request(s)`);
+		}
+		if (uniqueFailedRequests.length > 0) {
+			problems.push(`${uniqueFailedRequests.length} failed API request(s)`);
+		}
+		if (unexpectedConsoleErrors.length > 0) {
+			problems.push(`${unexpectedConsoleErrors.length} unexpected console error(s)`);
+		}
+		if (uniqueNotFound.length > 0) {
+			problems.push(`${uniqueNotFound.length} static 404 response(s)`);
+		}
+		if (problems.length > 0) {
+			throw new Error(
+				`Screenshot capture finished with issues: ${problems.join('; ')}. See the log above.`
+			);
 		}
 	} finally {
 		await browser?.close().catch(() => {

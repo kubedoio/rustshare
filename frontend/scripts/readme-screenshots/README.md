@@ -57,9 +57,9 @@ node scripts/readme-screenshots/serve.mjs   # http://127.0.0.1:4174, no API fixt
 - **`fixtures.mjs`** — the fictional API surface (`/me`, `/applications`,
   `/files`, `/folders/**`, `/shares/**`, `/activity`, `/memory/ask`, and
   friends) plus `installApiFixtures(context)`, which registers a single
-  `context.route('**/api/v1/**', …)` handler. Unmatched requests are reported
-  and answered with `404` so a newly added UI request surfaces instead of
-  silently rendering an error state.
+  `context.route('**/api/v1/**', …)` handler. Unmatched requests are reported,
+  answered with `404`, and fail the run so a newly added UI request surfaces
+  instead of silently producing a broken screenshot.
 - **`serve.mjs`** — a minimal static file server for `frontend/build` with SPA
   fallback to `200.html`, so deep links such as `/apps/notes/<id>` resolve.
 - **`capture.mjs`** — launches Chromium, installs the fixtures before
@@ -71,8 +71,11 @@ node scripts/readme-screenshots/serve.mjs   # http://127.0.0.1:4174, no API fixt
   `127.0.0.1` with Chromium's host-resolver rules) so generated share URLs look
   like a real deployment instead of a loopback address. The browser clock is
   pinned to `2026-12-06T09:00:00Z` so relative labels such as "17h ago" do not
-  change between runs, and stale `*.failure.png` files are removed before
-  capturing.
+  change between runs, stale `*.failure.png` files are removed before
+  capturing, and Chromium runs with GPU rasterization and LCD subpixel text
+  disabled so repeated captures are byte-stable. Unmatched or failed API
+  requests, unexpected console errors (other than the documented thumbnail
+  404), and static 404s fail the run after the diagnostics are printed.
 
 ## Requirements
 
