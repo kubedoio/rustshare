@@ -2,14 +2,47 @@
 set -euo pipefail
 
 CORE_ONLY=false
-INIT_FLAGS="--with-chat --release"
-if [[ "${1:-}" == --core-only ]]; then
-	CORE_ONLY=true
+PUBLIC_BACKEND_IMAGE="${RUSTSHARE_PUBLIC_BACKEND_IMAGE:-}"
+POSITIONAL=()
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		--core-only)
+			CORE_ONLY=true
+			shift
+			;;
+		--public-image)
+			[[ $# -ge 2 ]] || { echo "--public-image requires a value" >&2; exit 2; }
+			PUBLIC_BACKEND_IMAGE="$2"
+			shift 2
+			;;
+		--public-image=*)
+			PUBLIC_BACKEND_IMAGE="${1#*=}"
+			shift
+			;;
+		--)
+			shift
+			POSITIONAL+=("$@")
+			break
+			;;
+		-*)
+			echo "Unknown option: $1" >&2
+			exit 2
+			;;
+		*)
+			POSITIONAL+=("$1")
+			shift
+			;;
+	esac
+done
+set -- "${POSITIONAL[@]}"
+
+if [[ "${CORE_ONLY}" == true ]]; then
 	INIT_FLAGS="--core-only --release"
-	shift
+else
+	INIT_FLAGS="--with-chat --release"
 fi
 if [[ ( "${CORE_ONLY}" == false && $# -ne 5 ) || ( "${CORE_ONLY}" == true && $# -ne 4 ) ]]; then
-	echo "Usage: $0 [--core-only] <version> <source-commit> <backend-image@digest> [<observer-image@digest>] <output-dir>" >&2
+	echo "Usage: $0 [--core-only] [--public-image <ghcr-backend@sha256:...>] <version> <source-commit> <backend-image@digest> [<observer-image@digest>] <output-dir>" >&2
 	exit 2
 fi
 
@@ -33,6 +66,19 @@ if [[ "${CORE_ONLY}" == true ]]; then
 else
 	[[ "${BACKEND_IMAGE}" =~ ^ghcr\.io/kubedoio/rustshare-backend@sha256:[0-9a-f]{64}$ ]] || { echo "Backend image must use a ghcr.io sha256 digest" >&2; exit 2; }
 	[[ "${OBSERVER_IMAGE}" =~ ^ghcr\.io/kubedoio/rustshare-chat-observer@sha256:[0-9a-f]{64}$ ]] || { echo "Observer image must use a ghcr.io sha256 digest" >&2; exit 2; }
+fi
+
+# The optional public backend reference is what an operator on a clean host
+# should pull. It must be the canonical GHCR repository and the exact same
+# content digest as the (possibly staging-registry) qualified image, so the
+# bundle cannot name an image that was never tested.
+CANONICAL_BACKEND_IMAGE="${BACKEND_IMAGE}"
+if [[ -n "${PUBLIC_BACKEND_IMAGE}" ]]; then
+	[[ "${PUBLIC_BACKEND_IMAGE}" =~ ^ghcr\.io/kubedoio/rustshare-backend@sha256:[0-9a-f]{64}$ ]] \
+		|| { echo "Public backend image must use a ghcr.io/kubedoio/rustshare-backend sha256 digest" >&2; exit 2; }
+	[[ "${PUBLIC_BACKEND_IMAGE##*@}" == "${BACKEND_IMAGE##*@}" ]] \
+		|| { echo "Public backend image digest must match the qualified backend image digest" >&2; exit 2; }
+	CANONICAL_BACKEND_IMAGE="${PUBLIC_BACKEND_IMAGE}"
 fi
 
 mkdir -p "${OUT_DIR}"
@@ -67,16 +113,35 @@ cp "${ROOT}/docs/runbooks/customer-alpha.md" \
 	"${ROOT}/docs/runbooks/elembra-alpha.md" \
 	"${ROOT}/docs/runbooks/docker-resource-safety.md" "${BUNDLE_DIR}/docs/runbooks/"
 
-printf '%s\n' "${BACKEND_IMAGE}" >"${BUNDLE_DIR}/container-images.txt"
+printf '%s\n' "${CANONICAL_BACKEND_IMAGE}" >"${BUNDLE_DIR}/container-images.txt"
 if [[ "${CORE_ONLY}" == false ]]; then printf '%s\n' "${OBSERVER_IMAGE}" >>"${BUNDLE_DIR}/container-images.txt"; fi
+if [[ -n "${PUBLIC_BACKEND_IMAGE}" ]]; then
+	printf '%s\n' "${BACKEND_IMAGE}" >"${BUNDLE_DIR}/container-images.qualification.txt"
+	if [[ "${CORE_ONLY}" == false ]]; then printf '%s\n' "${OBSERVER_IMAGE}" >>"${BUNDLE_DIR}/container-images.qualification.txt"; fi
+fi
 cat >"${BUNDLE_DIR}/RELEASE-MANIFEST.env" <<EOF
 VERSION=${VERSION}
 SOURCE_COMMIT=${SOURCE_COMMIT}
 DEPLOYMENT_TOOLING_COMMIT=$(git -C "${ROOT}" rev-parse HEAD)
 ELEMBRA_CORE_ONLY=${CORE_ONLY}
-RUSTSHARE_BACKEND_IMAGE=${BACKEND_IMAGE}
+RUSTSHARE_BACKEND_IMAGE=${CANONICAL_BACKEND_IMAGE}
 ELEMBRA_CHAT_OBSERVER_IMAGE=${OBSERVER_IMAGE}
 EOF
+if [[ -n "${PUBLIC_BACKEND_IMAGE}" ]]; then
+	cat >>"${BUNDLE_DIR}/RELEASE-MANIFEST.env" <<EOF
+RUSTSHARE_BACKEND_QUALIFICATION_IMAGE=${BACKEND_IMAGE}
+RUSTSHARE_BUNDLE_PUBLIC_IMAGE_REFERENCE=true
+EOF
+fi
+
+if [[ -n "${PUBLIC_BACKEND_IMAGE}" ]]; then
+	IMAGE_REFERENCE_GUIDANCE="The canonical public image references are in \`container-images.txt\`.
+\`container-images.qualification.txt\` records the exact staging references used by
+the qualification runner and must not be used on a clean host."
+else
+	IMAGE_REFERENCE_GUIDANCE="The immutable image references are in \`container-images.txt\`."
+fi
+
 cat >"${BUNDLE_DIR}/INSTALL-RELEASE.md" <<EOF
 # RustShare deployment bundle v${VERSION}
 
@@ -88,7 +153,7 @@ Verify the bundle contents before installation:
 sha256sum -c SHA256SUMS
 \`\`\`
 
-The immutable image references are in \`container-images.txt\`. From this
+${IMAGE_REFERENCE_GUIDANCE} From this
 directory, initialize the deployment and start it. For a private registry, first
 authenticate Docker using approved operator credentials (\`docker login REGISTRY\`):
 
