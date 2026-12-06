@@ -96,7 +96,13 @@ export async function createStaticServer({ root, host = '127.0.0.1', port = 4174
 				'cache-control':
 					path.basename(filePath) === '200.html' ? 'no-store' : 'public, max-age=3600'
 			});
-			createReadStream(filePath).pipe(response);
+			const stream = createReadStream(filePath);
+			stream.on('error', () => {
+				// Headers are already sent, so abort the response rather than letting an
+				// unhandled stream error take down the diagnostic server.
+				response.destroy();
+			});
+			stream.pipe(response);
 		} catch (error) {
 			response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
 			response.end(`Static server error: ${error instanceof Error ? error.message : 'unknown'}`);
