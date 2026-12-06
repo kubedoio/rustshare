@@ -793,7 +793,10 @@ jobs:
                 tag: tag
               });
               core.setOutput('exists', 'true');
-              console.log(`Release for ${tag} already exists. Skipping.`);
+              core.setFailed(
+                `Release for ${tag} already exists. validate-tag established it was absent at run start; ` +
+                `a release appearing mid-run is anomalous and this run refuses to proceed.`
+              );
             } catch (e) {
               if (e.status === 404) {
                 core.setOutput('exists', 'false');
@@ -832,7 +835,7 @@ jobs:
           gh release edit "${TAG}" --prerelease --latest=false
 
       - name: Verify release is marked prerelease
-        if: steps.check_release.outputs.exists == 'false' && needs.validate-tag.outputs.is_prerelease == 'true'
+        if: needs.validate-tag.outputs.is_prerelease == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ needs.validate-tag.outputs.version }}

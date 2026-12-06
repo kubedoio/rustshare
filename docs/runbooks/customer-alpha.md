@@ -149,3 +149,12 @@ This milestone is a controlled pilot gate, not a general production claim.
 Obsidian/vault sync remains excluded while issue #236 is open. Device
 management is limited to encrypted identity export/import; a full device
 administration portal is not part of Alpha.
+
+**`v0.8.0-alpha.8` bundle reference limitation.** The `container-images.txt`
+inside that release's deployment bundle records the qualification-time staging
+reference (`localhost:5443/rustshare/backend@sha256:842177cf…`), not the public
+registry path. On a clean host, do not use that internal file as-is. Take the
+published backend reference from the release asset `container-images.txt` (or
+the release notes) and pin
+`ghcr.io/kubedoio/rustshare-backend@sha256:842177cf3410e2a551108062e735eb484f82eca3a3ed5db7db2ff69d32d56760`.
+The installation steps above are unchanged.

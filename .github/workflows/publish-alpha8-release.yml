@@ -262,6 +262,7 @@ jobs:
           target_commitish: 218615ffc89b5277717b4689083044e0f647c7be
           name: RustShare v0.8.0-alpha.8
           prerelease: true
+          # Fresh-publication only: release.yml is the effective future enforcement.
           make_latest: 'false'
           body_path: release-assets/RELEASE-NOTES.md
           files: |

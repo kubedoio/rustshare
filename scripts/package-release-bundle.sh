@@ -37,7 +37,7 @@ while [[ $# -gt 0 ]]; do
 			;;
 	esac
 done
-set -- "${POSITIONAL[@]}"
+set -- ${POSITIONAL[@]+"${POSITIONAL[@]}"}
 
 if [[ "${CORE_ONLY}" == true ]]; then
 	INIT_FLAGS="--core-only --release"

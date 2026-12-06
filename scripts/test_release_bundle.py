@@ -13,6 +13,8 @@ BACKEND = "ghcr.io/kubedoio/rustshare-backend@sha256:" + "a" * 64
 OBSERVER = "ghcr.io/kubedoio/rustshare-chat-observer@sha256:" + "b" * 64
 VERSION = "0.8.0-alpha.8"
 PREFIX = f"rustshare-v{VERSION}-deployment-bundle/"
+# Legacy invocations must not inherit an ambient public reference from CI.
+LEGACY_ENV = {**os.environ, "RUSTSHARE_PUBLIC_BACKEND_IMAGE": ""}
 
 
 def read_bundle(archive: Path) -> dict:
@@ -48,6 +50,7 @@ class ReleaseBundleTest(unittest.TestCase):
                 check=True,
                 capture_output=True,
                 text=True,
+                env=LEGACY_ENV,
             )
             archive = Path(output) / "rustshare-v0.8.0-alpha.8-deployment-bundle.tar.gz"
             checksum = archive.with_suffix(archive.suffix + ".sha256")
@@ -92,7 +95,7 @@ class ReleaseBundleTest(unittest.TestCase):
     def test_core_bundle_accepts_only_pinned_private_registry(self):
         image = "localhost:5443/private/backend@sha256:" + "c" * 64
         with tempfile.TemporaryDirectory() as output:
-            subprocess.run([str(SCRIPT), "--core-only", VERSION, "1" * 40, image, output], check=True, capture_output=True)
+            subprocess.run([str(SCRIPT), "--core-only", VERSION, "1" * 40, image, output], check=True, capture_output=True, env=LEGACY_ENV)
             archive = Path(output) / f"rustshare-v{VERSION}-deployment-bundle.tar.gz"
             files = read_bundle(archive)
             self.assertEqual(files[PREFIX + "container-images.txt"].decode().splitlines(), [image])
@@ -103,7 +106,7 @@ class ReleaseBundleTest(unittest.TestCase):
             self.assertNotIn(b"export ELEMBRA_CHAT_OBSERVER_IMAGE", instructions)
             self.assert_checksums(files)
             for invalid in ["localhost:5443/private/backend:latest", "user:password@registry.example/backend@sha256:" + "a" * 64]:
-                result = subprocess.run([str(SCRIPT), "--core-only", VERSION, "1" * 40, invalid, output], capture_output=True)
+                result = subprocess.run([str(SCRIPT), "--core-only", VERSION, "1" * 40, invalid, output], capture_output=True, env=LEGACY_ENV)
                 self.assertNotEqual(result.returncode, 0)
 
     def test_public_core_bundle_separates_canonical_and_qualification_refs(self):
@@ -187,12 +190,48 @@ class ReleaseBundleTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, public)
                 self.assertIn("Public backend image", result.stderr, public)
 
+    def test_public_image_flag_overrides_environment(self):
+        staging = "localhost:5443/private/backend@sha256:" + "c" * 64
+        env_ref = "ghcr.io/kubedoio/rustshare-backend@sha256:" + "a" * 64
+        flag_ref = "ghcr.io/kubedoio/rustshare-backend@sha256:" + "c" * 64
+        cases = [
+            # Flag digest differs from the environment digest: the flag wins.
+            (env_ref, flag_ref),
+            # Same digest in both: still expect the flag value to be recorded.
+            (flag_ref, flag_ref),
+        ]
+        with tempfile.TemporaryDirectory() as output:
+            for env_value, flag_value in cases:
+                with self.subTest(env=env_value, flag=flag_value):
+                    subprocess.run(
+                        [str(SCRIPT), "--core-only", "--public-image", flag_value, VERSION, "1" * 40, staging, output],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                        env={**os.environ, "RUSTSHARE_PUBLIC_BACKEND_IMAGE": env_value},
+                    )
+                    files = read_bundle(Path(output) / f"rustshare-v{VERSION}-deployment-bundle.tar.gz")
+                    self.assertEqual(files[PREFIX + "container-images.txt"].decode().splitlines(), [flag_value])
+                    self.assert_checksums(files)
+
+    def test_rejects_unknown_option(self):
+        staging = "localhost:5443/private/backend@sha256:" + "c" * 64
+        with tempfile.TemporaryDirectory() as output:
+            result = subprocess.run(
+                [str(SCRIPT), "--bogus", "--core-only", VERSION, "1" * 40, staging, output],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("Unknown option", result.stderr)
+
     def test_rejects_mutable_image_tags(self):
         with tempfile.TemporaryDirectory() as output:
             result = subprocess.run(
                 [str(SCRIPT), VERSION, "1" * 40, "ghcr.io/kubedoio/rustshare-backend:alpha8", OBSERVER, output],
                 capture_output=True,
                 text=True,
+                env=LEGACY_ENV,
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("sha256 digest", result.stderr)
