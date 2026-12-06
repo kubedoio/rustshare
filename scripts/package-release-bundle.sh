@@ -3,6 +3,7 @@ set -euo pipefail
 
 CORE_ONLY=false
 PUBLIC_BACKEND_IMAGE="${RUSTSHARE_PUBLIC_BACKEND_IMAGE:-}"
+PUBLIC_IMAGE_REQUESTED=false
 POSITIONAL=()
 while [[ $# -gt 0 ]]; do
 	case "$1" in
@@ -12,10 +13,12 @@ while [[ $# -gt 0 ]]; do
 			;;
 		--public-image)
 			[[ $# -ge 2 ]] || { echo "--public-image requires a value" >&2; exit 2; }
+			PUBLIC_IMAGE_REQUESTED=true
 			PUBLIC_BACKEND_IMAGE="$2"
 			shift 2
 			;;
 		--public-image=*)
+			PUBLIC_IMAGE_REQUESTED=true
 			PUBLIC_BACKEND_IMAGE="${1#*=}"
 			shift
 			;;
@@ -43,6 +46,11 @@ else
 fi
 if [[ ( "${CORE_ONLY}" == false && $# -ne 5 ) || ( "${CORE_ONLY}" == true && $# -ne 4 ) ]]; then
 	echo "Usage: $0 [--core-only] [--public-image <ghcr-backend@sha256:...>] <version> <source-commit> <backend-image@digest> [<observer-image@digest>] <output-dir>" >&2
+	echo "       --public-image may also be set with RUSTSHARE_PUBLIC_BACKEND_IMAGE; an explicitly empty --public-image is rejected." >&2
+	exit 2
+fi
+if [[ "${PUBLIC_IMAGE_REQUESTED}" == true && -z "${PUBLIC_BACKEND_IMAGE}" ]]; then
+	echo "--public-image requires a non-empty image reference" >&2
 	exit 2
 fi
 
@@ -135,9 +143,13 @@ EOF
 fi
 
 if [[ -n "${PUBLIC_BACKEND_IMAGE}" ]]; then
+	if [[ "${BACKEND_IMAGE}" == "${CANONICAL_BACKEND_IMAGE}" ]]; then
+		QUALIFICATION_GUIDANCE="\`container-images.qualification.txt\` records the same canonical references used by the qualification runner."
+	else
+		QUALIFICATION_GUIDANCE="\`container-images.qualification.txt\` records the exact staging references used by the qualification runner and must not be used on a clean host."
+	fi
 	IMAGE_REFERENCE_GUIDANCE="The canonical public image references are in \`container-images.txt\`.
-\`container-images.qualification.txt\` records the exact staging references used by
-the qualification runner and must not be used on a clean host."
+${QUALIFICATION_GUIDANCE}"
 else
 	IMAGE_REFERENCE_GUIDANCE="The immutable image references are in \`container-images.txt\`."
 fi

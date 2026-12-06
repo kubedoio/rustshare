@@ -809,6 +809,9 @@ jobs:
           tag_name: v${{ needs.validate-tag.outputs.version }}
           name: ${{ needs.validate-tag.outputs.release_name }}
           prerelease: ${{ needs.validate-tag.outputs.is_prerelease }}
+          # Prereleases must never become the repository's "Latest" release;
+          # stable releases keep the action's default latest-selection behavior.
+          make_latest: ${{ needs.validate-tag.outputs.is_prerelease == 'true' && 'false' || 'legacy' }}
           generate_release_notes: true
           files: |
             ./artifacts/rustshare-server-*
@@ -816,3 +819,28 @@ jobs:
             ./artifacts/container-images.txt
             ./artifacts/rustshare-v${{ needs.validate-tag.outputs.version }}-deployment-bundle.tar.gz
             ./artifacts/rustshare-v${{ needs.validate-tag.outputs.version }}-deployment-bundle.tar.gz.sha256
+
+      - name: Re-assert prerelease status and non-latest publication
+        if: steps.check_release.outputs.exists == 'false' && needs.validate-tag.outputs.is_prerelease == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.validate-tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          # The publish action can leave an existing release's flags unchanged,
+          # so prerelease publication explicitly re-applies them.
+          gh release edit "${TAG}" --prerelease --latest=false
+
+      - name: Verify release is marked prerelease
+        if: steps.check_release.outputs.exists == 'false' && needs.validate-tag.outputs.is_prerelease == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.validate-tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          is_prerelease="$(gh release view "${TAG}" --json isPrerelease --jq '.isPrerelease')"
+          if [[ "${is_prerelease}" != "true" ]]; then
+            echo "Release ${TAG} is not marked as a prerelease (isPrerelease=${is_prerelease})." >&2
+            exit 1
+          fi
+          echo "Release ${TAG} is confirmed as a prerelease." >> "$GITHUB_STEP_SUMMARY"

@@ -26,10 +26,20 @@ def read_bundle(archive: Path) -> dict:
 
 class ReleaseBundleTest(unittest.TestCase):
     def assert_checksums(self, files: dict) -> None:
+        listed = set()
         for line in files[PREFIX + "SHA256SUMS"].decode().splitlines():
             digest, relative = line.split("  ", 1)
             member_path = PREFIX + relative.removeprefix("./")
+            listed.add(member_path)
             self.assertEqual(digest, hashlib.sha256(files[member_path]).hexdigest(), member_path)
+        # Reverse direction: every bundled file except SHA256SUMS must be
+        # covered, so a silently dropped entry cannot pass.
+        unlisted = {
+            name
+            for name in files
+            if name != PREFIX + "SHA256SUMS" and name not in listed
+        }
+        self.assertEqual(unlisted, set())
 
     def test_bundle_is_checksummed_and_has_install_inputs(self):
         with tempfile.TemporaryDirectory() as output:
@@ -137,7 +147,23 @@ class ReleaseBundleTest(unittest.TestCase):
             self.assertIn(f"ELEMBRA_CHAT_OBSERVER_IMAGE={observer}", manifest)
             self.assertIn(b"export ELEMBRA_CHAT_OBSERVER_IMAGE", files[PREFIX + "INSTALL-RELEASE.md"])
             self.assertIn(b"init --with-chat --release", files[PREFIX + "INSTALL-RELEASE.md"])
+            # Public and qualified references are identical here, so the
+            # guidance must not describe them as staging-only.
+            self.assertIn(b"same canonical references", files[PREFIX + "INSTALL-RELEASE.md"])
+            self.assertNotIn(b"must not be used on a clean host", files[PREFIX + "INSTALL-RELEASE.md"])
             self.assert_checksums(files)
+
+    def test_explicitly_empty_public_image_is_rejected(self):
+        staging = "localhost:5443/private/backend@sha256:" + "c" * 64
+        with tempfile.TemporaryDirectory() as output:
+            for args in (["--public-image", ""], ["--public-image="]):
+                result = subprocess.run(
+                    [str(SCRIPT), "--core-only", *args, VERSION, "1" * 40, staging, output],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(result.returncode, 0, args)
+                self.assertIn("non-empty", result.stderr, args)
 
     def test_public_image_reference_is_validated(self):
         staging = "localhost:5443/private/backend@sha256:" + "c" * 64

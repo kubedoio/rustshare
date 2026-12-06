@@ -191,6 +191,34 @@ jobs:
 
           printf '%s\n' "${release_tag}" "${IMAGE}@${IMAGE_DIGEST}" > release-assets/container-images.txt
 
+      - name: Verify promoted digest and bundle image reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="ghcr.io/kubedoio/rustshare-backend@${IMAGE_DIGEST}"
+
+          # The promoted tag and the digest-pinned reference must both resolve
+          # to the exact digest published by the protected image workflow.
+          release_tag="${IMAGE}:${VERSION}"
+          for ref in "${release_tag}" "${IMAGE}@${IMAGE_DIGEST}"; do
+            output="$(docker buildx imagetools inspect "${ref}")"
+            digest="$(awk '$1 == "Digest:" { print $2 }' <<<"${output}")"
+            if [[ "${digest}" != "${IMAGE_DIGEST}" ]]; then
+              echo "${ref} resolves to ${digest}, expected ${IMAGE_DIGEST}." >&2
+              exit 1
+            fi
+          done
+
+          # The bundle an operator downloads must name the canonical public
+          # digest, not a qualification-time staging reference.
+          bundle="release-assets/bundle/rustshare-v${VERSION}-deployment-bundle.tar.gz"
+          actual="$(tar -xOf "${bundle}" "rustshare-v${VERSION}-deployment-bundle/container-images.txt" | sed -n '1p')"
+          if [[ "${actual}" != "${expected}" ]]; then
+            echo "Bundle container-images.txt names '${actual}', expected '${expected}'." >&2
+            exit 1
+          fi
+          echo "Promoted ${release_tag} and bundle reference both resolve to ${expected}." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Write supported profile and known limitations
         run: |
           cat > release-assets/RELEASE-NOTES.md <<'EOF'

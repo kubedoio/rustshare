@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
-- Enforce that alpha publications are marked as prereleases and never become the repository's latest release, with post-publication re-assertion and verification.
+- Enforce prerelease status for alpha publications across both the tag-driven release workflow and the one-shot alpha publication workflow, re-asserting non-latest publication and verifying `isPrerelease` afterwards.
 - Record canonical public GHCR image references in deployment bundles while keeping qualification-runner staging references in a separate file, so a clean host can pull the published images.
 - Reject administrator hard deletion of accounts with retained data or access records with HTTP 409, including foreign-key conflicts detected at delete time, preserving shared resources and historical actors; use disablement for offboarding.
 - Install an attested Pilot candidate through a private TLS staging registry with exact OCI digest preservation, and package a core-only Files, Notes and sharing deployment without Chat.
