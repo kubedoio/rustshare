@@ -1,6 +1,12 @@
 use axum::{extract::ConnectInfo, http::HeaderMap};
 use ipnet::IpNet;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Emit at most one process-wide upgrade warning when forwarded headers arrive
+/// from an untrusted peer. Without it, an upgraded proxy deployment that forgot
+/// to configure trusted CIDRs silently keys all clients to the proxy address.
+static WARNED_UNTRUSTED_FORWARDED_HEADERS: AtomicBool = AtomicBool::new(false);
 
 /// Networks whose forwarded headers are trusted.
 ///
@@ -121,7 +127,10 @@ fn normalize_ip(ip: IpAddr) -> IpAddr {
 /// 3. `Forwarded` (RFC 7239), only when both headers above are absent.
 /// 4. The immediate peer address.
 ///
-/// Malformed header entries are skipped safely.
+/// Empty list segments (for example a trailing comma) are skipped. The first
+/// non-empty but unparseable hop encountered from the right is terminal:
+/// resolution returns `None` so the caller falls back to the peer, rather than
+/// continuing further left into client-controlled entries.
 pub fn extract_client_ip(
     headers: &HeaderMap,
     connect_info: Option<&ConnectInfo<SocketAddr>>,
@@ -136,6 +145,9 @@ pub fn extract_client_ip(
 
     let peer_ip = normalize_ip(peer.ip());
     if !trusted_proxies.is_trusted(peer_ip) {
+        if has_forwarded_headers(headers) {
+            warn_untrusted_forwarded_headers_once(peer_ip);
+        }
         tracing::debug!(
             "Direct connection IP {} is not a trusted proxy; ignoring forwarded headers",
             peer_ip
@@ -170,42 +182,101 @@ pub fn extract_client_ip(
     }
 }
 
+/// Whether any forwarded client-IP header is present.
+fn has_forwarded_headers(headers: &HeaderMap) -> bool {
+    ["x-forwarded-for", "x-real-ip", "forwarded"]
+        .iter()
+        .any(|name| headers.contains_key(*name))
+}
+
+/// Warn once per process that forwarded headers are being ignored.
+fn warn_untrusted_forwarded_headers_once(peer_ip: IpAddr) {
+    if !WARNED_UNTRUSTED_FORWARDED_HEADERS.swap(true, Ordering::Relaxed) {
+        tracing::warn!(
+            peer = %peer_ip,
+            "Ignoring forwarded client-IP headers from an untrusted peer. If this server is behind a reverse proxy, set RUSTSHARE_TRUSTED_PROXY_CIDRS to the proxy network; otherwise every client shares one login rate-limit bucket and the failed-login lockout keys on the proxy address."
+        );
+    }
+}
+
+/// Join all header lines for `name` in order with `", "`.
+///
+/// HTTP allows a header to arrive as multiple lines. A proxy that appends its
+/// own line must not be shadowed by a client-supplied earlier line, so callers
+/// process the joined value right-to-left. Returns `None` only when the header
+/// is absent; a present header with no UTF-8 values yields an empty string.
+fn joined_header_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    if !headers.contains_key(name) {
+        return None;
+    }
+    let mut joined = String::new();
+    for value in headers.get_all(name) {
+        let Ok(value) = value.to_str() else {
+            continue;
+        };
+        if !joined.is_empty() {
+            joined.push_str(", ");
+        }
+        joined.push_str(value);
+    }
+    Some(joined)
+}
+
 /// Walk `X-Forwarded-For` right-to-left, skipping trusted proxy hops.
+///
+/// The first non-empty unparseable hop is terminal and returns `None`; empty
+/// list segments are skipped.
 fn forwarded_for_hop(headers: &HeaderMap, trusted_proxies: &TrustedProxies) -> Option<IpAddr> {
-    let value = headers.get("x-forwarded-for")?.to_str().ok()?;
-    value
-        .split(',')
-        .rev()
-        .filter_map(|entry| entry.trim().parse::<IpAddr>().ok())
-        .map(normalize_ip)
-        .find(|ip| !trusted_proxies.is_trusted(*ip))
+    let value = joined_header_value(headers, "x-forwarded-for")?;
+    for entry in value.split(',').rev() {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        let Ok(ip) = entry.parse::<IpAddr>() else {
+            return None;
+        };
+        let ip = normalize_ip(ip);
+        if !trusted_proxies.is_trusted(ip) {
+            return Some(ip);
+        }
+    }
+    None
 }
 
 /// Parse a single `X-Real-IP` value under the same trust rule.
 fn x_real_ip_hop(headers: &HeaderMap, trusted_proxies: &TrustedProxies) -> Option<IpAddr> {
-    let value = headers.get("x-real-ip")?.to_str().ok()?;
-    let ip = normalize_ip(value.trim().parse::<IpAddr>().ok()?);
+    let value = joined_header_value(headers, "x-real-ip")?;
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let ip = normalize_ip(value.parse::<IpAddr>().ok()?);
     (!trusted_proxies.is_trusted(ip)).then_some(ip)
 }
 
 /// Walk the comma-separated RFC 7239 `Forwarded` elements right-to-left.
+///
+/// The first non-empty element without a parseable `for=` value is terminal and
+/// returns `None`; empty list segments are skipped.
 fn forwarded_header_hop(headers: &HeaderMap, trusted_proxies: &TrustedProxies) -> Option<IpAddr> {
-    let value = headers.get("forwarded")?.to_str().ok()?;
-    value
-        .split(',')
-        .rev()
-        .filter_map(|element| {
-            element.split(';').find_map(|pair| {
-                let (name, raw_value) = pair.split_once('=')?;
-                if name.trim().eq_ignore_ascii_case("for") {
-                    parse_forwarded_for_value(raw_value)
-                } else {
-                    None
-                }
-            })
-        })
-        .map(normalize_ip)
-        .find(|ip| !trusted_proxies.is_trusted(*ip))
+    let value = joined_header_value(headers, "forwarded")?;
+    for element in value.split(',').rev() {
+        let element = element.trim();
+        if element.is_empty() {
+            continue;
+        }
+        let raw_value = element.split(';').find_map(|pair| {
+            let (name, raw_value) = pair.split_once('=')?;
+            name.trim().eq_ignore_ascii_case("for").then_some(raw_value)
+        })?;
+        let ip = parse_forwarded_for_value(raw_value)?;
+        let ip = normalize_ip(ip);
+        if !trusted_proxies.is_trusted(ip) {
+            return Some(ip);
+        }
+    }
+    None
 }
 
 /// Parse the `for=` value of a `Forwarded` element.
@@ -345,13 +416,83 @@ mod tests {
     }
 
     #[test]
-    fn malformed_xff_entries_are_skipped() {
-        let headers = headers("x-forwarded-for", "not-an-ip, 10.0.0.9, garbage");
+    fn malformed_rightmost_xff_entry_is_terminal_and_falls_back_to_peer() {
+        // A rightmost value the proxy cannot parse must stop the walk: falling
+        // through to further-left entries would let a client control the result.
+        let headers = headers("x-forwarded-for", "10.0.0.9, garbage");
+        let connect_info = peer("172.18.0.2:54321");
+        let proxies = trusted("172.16.0.0/12");
+
+        let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
+        assert_eq!(ip, Some("172.18.0.2".parse().unwrap()));
+    }
+
+    #[test]
+    fn malformed_entries_left_of_valid_rightmost_hop_are_ignored() {
+        // Parsing starts at the right, so malformed client-supplied entries on
+        // the left are never reached.
+        let headers = headers("x-forwarded-for", "not-an-ip, 10.0.0.9");
         let connect_info = peer("172.18.0.2:54321");
         let proxies = trusted("172.16.0.0/12");
 
         let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
         assert_eq!(ip, Some("10.0.0.9".parse().unwrap()));
+    }
+
+    #[test]
+    fn empty_xff_segments_are_skipped_not_terminal() {
+        let headers = headers("x-forwarded-for", "10.0.0.9, , ");
+        let connect_info = peer("172.18.0.2:54321");
+        let proxies = trusted("172.16.0.0/12");
+
+        let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
+        assert_eq!(ip, Some("10.0.0.9".parse().unwrap()));
+    }
+
+    #[test]
+    fn multiple_xff_header_lines_join_with_later_line_winning() {
+        // A proxy appending a new header line must win over a client-supplied
+        // earlier line.
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", HeaderValue::from_static("1.2.3.4"));
+        headers.append("x-forwarded-for", HeaderValue::from_static("192.168.1.50"));
+        let connect_info = peer("172.18.0.2:54321");
+        let proxies = trusted("172.16.0.0/12");
+
+        let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
+        assert_eq!(ip, Some("192.168.1.50".parse().unwrap()));
+    }
+
+    #[test]
+    fn multiple_forwarded_header_lines_join_with_later_line_winning() {
+        let mut headers = HeaderMap::new();
+        headers.insert("forwarded", HeaderValue::from_static("for=203.0.113.60"));
+        headers.append("forwarded", HeaderValue::from_static("for=192.168.1.70"));
+        let connect_info = peer("172.18.0.2:54321");
+        let proxies = trusted("172.16.0.0/12");
+
+        let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
+        assert_eq!(ip, Some("192.168.1.70".parse().unwrap()));
+    }
+
+    #[test]
+    fn unparseable_forwarded_for_value_is_terminal() {
+        let headers = headers("forwarded", "for=203.0.113.60, for=unknown");
+        let connect_info = peer("172.18.0.2:54321");
+        let proxies = trusted("172.16.0.0/12");
+
+        let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
+        assert_eq!(ip, Some("172.18.0.2".parse().unwrap()));
+    }
+
+    #[test]
+    fn unparseable_x_real_ip_falls_back_to_peer() {
+        let headers = headers("x-real-ip", "not-an-ip");
+        let connect_info = peer("172.18.0.2:54321");
+        let proxies = trusted("172.16.0.0/12");
+
+        let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
+        assert_eq!(ip, Some("172.18.0.2".parse().unwrap()));
     }
 
     #[test]

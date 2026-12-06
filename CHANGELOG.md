@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 - Resolve client IPs through configurable trusted proxies (`RUSTSHARE_TRUSTED_PROXY_CIDRS`), so password-login rate limiting, failed-login lockout, and security-event IPs use the real client behind nginx instead of one shared proxy bucket; forwarded headers are ignored from untrusted peers and Compose ships a default proxy CIDR that operators must narrow.
+- **Upgrade note:** reverse-proxy deployments must set `RUSTSHARE_TRUSTED_PROXY_CIDRS` to the proxy network **before** upgrading. With it unset, forwarded client IPs are intentionally ignored: all users share one login rate-limit bucket and the per-IP failed-login lockout keys on the proxy address, so a few failures can lock out everyone.
 - Reject administrator hard deletion of accounts with retained data or access records with HTTP 409, including foreign-key conflicts detected at delete time, preserving shared resources and historical actors; use disablement for offboarding.
 - Install an attested Pilot candidate through a private TLS staging registry with exact OCI digest preservation, and package a core-only Files, Notes and sharing deployment without Chat.
 - Add supported offline recovery for the sole enabled administrator, invalidating JWTs, browser sessions, and device tokens, plus an on-demand deployment resource snapshot.

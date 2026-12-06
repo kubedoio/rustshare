@@ -286,7 +286,9 @@ Rate limiting is applied per IP address and can be backed by Redis (distributed)
 
 **Client IP trust boundary:** the backend uses the immediate TCP peer address by default. Forwarded headers (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`) are honored only when that peer belongs to `RUSTSHARE_TRUSTED_PROXY_CIDRS`; the resolver walks the forwarded chain right-to-left, skips trusted proxy hops, and treats the first non-trusted hop as the client. That hop may be a private/loopback LAN address. A request without a known peer never trusts forwarded headers.
 
-Behind a reverse proxy you **must** configure this variable or every request is keyed by the proxy address: the global rate limiter becomes one shared bucket for all users and the per-IP login lockout cannot identify the real client. Never list a client-facing range; only the proxy network. The bundled Compose stack defaults to `172.16.0.0/12`, which operators must narrow to their deployment's proxy network/CIDR.
+Trusting a network grants every host on that network the ability to assert arbitrary client IPs, so the set must contain only proxies. Confirm the proxy's actual source address (for example with `docker network inspect`, or the server's one-time untrusted-peer warning) before narrowing the CIDR; Docker may allocate networks outside `172.16.0.0/12`.
+
+Behind a reverse proxy you **must** configure this variable before upgrading: otherwise every request is keyed by the proxy address, the global rate limiter becomes one shared bucket for all users, and the per-IP login lockout cannot identify the real client, so anyone can lock everyone out. The bundled Compose stack defaults to `172.16.0.0/12`, which operators must narrow to their deployment's proxy network/CIDR.
 
 | Route Category | Default Limit | Purpose |
 |----------------|---------------|---------|
