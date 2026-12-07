@@ -43,7 +43,7 @@ tower-http = { version = "0.7", features = ["trace", "cors", "limit"] }
 
 # Database
 # Use OS trust roots instead of the unpatched webpki-roots 0.26 compatibility crate.
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres", "uuid", "chrono", "json", "macros", "migrate", "ipnetwork"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres", "uuid", "chrono", "json", "macros", "migrate", "ipnetwork"] }
 rusqlite = { version = "0.32", features = ["bundled", "chrono", "uuid"] }
 
 # Serialization
