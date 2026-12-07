@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Bump `serde_json` to 1.0.157 to address RUSTSEC-2026-0649 (deserializing `RawValue` from a `Map` could produce content that is not a single valid JSON value).
 - Enforce prerelease status for alpha publications across both the tag-driven release workflow and the one-shot alpha publication workflow, re-asserting non-latest publication and verifying `isPrerelease` afterwards.
 - Record canonical public GHCR image references in deployment bundles while keeping qualification-runner staging references in a separate file, so a clean host can pull the published images.
 - Reject administrator hard deletion of accounts with retained data or access records with HTTP 409, including foreign-key conflicts detected at delete time, preserving shared resources and historical actors; use disablement for offboarding.
