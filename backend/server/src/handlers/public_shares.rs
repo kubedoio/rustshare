@@ -462,7 +462,12 @@ pub async fn download_shared_file(
         .map_err(|e| AppError::internal(format!("Failed to retrieve file: {}", e)))?;
 
     // Extract request metadata
-    let ip_address = Some(addr.ip().to_string());
+    let ip_address = crate::middleware::extract_client_ip(
+        &headers,
+        Some(&ConnectInfo(addr)),
+        &state.trusted_proxies,
+    )
+    .map(|ip| ip.to_string());
     let user_agent = headers
         .get("user-agent")
         .and_then(|v| v.to_str().ok())
@@ -655,7 +660,12 @@ pub async fn download_shared_folder_file(
         .await
         .map_err(|e| AppError::internal(format!("Failed to retrieve file: {}", e)))?;
 
-    let ip_address = Some(addr.ip().to_string());
+    let ip_address = crate::middleware::extract_client_ip(
+        &headers,
+        Some(&ConnectInfo(addr)),
+        &state.trusted_proxies,
+    )
+    .map(|ip| ip.to_string());
     let user_agent = headers
         .get("user-agent")
         .and_then(|v| v.to_str().ok())
@@ -802,7 +812,12 @@ pub async fn upload_shared_folder_file(
         )
         .await?;
 
-    let ip_address = Some(addr.ip().to_string());
+    let ip_address = crate::middleware::extract_client_ip(
+        &headers,
+        Some(&ConnectInfo(addr)),
+        &state.trusted_proxies,
+    )
+    .map(|ip| ip.to_string());
     let user_agent = headers
         .get("user-agent")
         .and_then(|v| v.to_str().ok())

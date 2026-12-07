@@ -81,7 +81,6 @@ use rustshare_server::buzz_gateway::{BuzzAccessCheckRequest, BuzzGatewayClient};
 use rustshare_server::buzz_observation::BuzzObservationService;
 use rustshare_server::config::ChatProvisioningMode;
 use rustshare_server::handlers::collab::CollabRooms;
-use rustshare_server::middleware::RateLimitConfig;
 use rustshare_server::oidc_runtime::OidcRuntimeCache;
 use rustshare_server::outbox_dispatcher::OutboxStatus;
 use rustshare_server::routes::{admin_routes, chat_integration_routes};
@@ -1325,7 +1324,8 @@ async fn setup_app_state(pool: PgPool, bootstrap: Option<Arc<ChatBootstrapServic
         user_share_service,
         ai_service: None,
         upload_service: None,
-        rate_limit_config: Arc::new(RateLimitConfig::new()),
+        rate_limit_config: Arc::new(rustshare_server::middleware::RateLimitConfig::new()),
+        trusted_proxies: Arc::new(rustshare_server::middleware::TrustedProxies::empty()),
         secret_key,
         oidc_runtime_cache: OidcRuntimeCache::new(),
         poll_rate_limiter: Arc::new(tokio::sync::Mutex::new(HashMap::new())),

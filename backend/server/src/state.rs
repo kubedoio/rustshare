@@ -201,6 +201,9 @@ pub struct AppState {
     pub ai_service: Option<Arc<AppAiService>>,
     pub upload_service: Option<Arc<AppUploadService>>,
     pub rate_limit_config: Arc<middleware::RateLimitConfig>,
+    /// Immediate proxy peers whose forwarded headers are trusted. Parsed once
+    /// at startup from `RUSTSHARE_TRUSTED_PROXY_CIDRS`.
+    pub trusted_proxies: Arc<middleware::TrustedProxies>,
     pub secret_key: rustshare_crypto::SecretEncryptionKey,
     pub oidc_runtime_cache: OidcRuntimeCache,
     pub poll_rate_limiter: Arc<Mutex<HashMap<String, Instant>>>,

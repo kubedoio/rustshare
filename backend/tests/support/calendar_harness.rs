@@ -481,6 +481,7 @@ async fn setup_test_env_with_pool_inner(
         ai_service: None,
         upload_service: None,
         rate_limit_config: Arc::new(rustshare_server::middleware::RateLimitConfig::new()),
+        trusted_proxies: Arc::new(rustshare_server::middleware::TrustedProxies::empty()),
         secret_key,
         oidc_runtime_cache: rustshare_server::oidc_runtime::OidcRuntimeCache::new(),
         poll_rate_limiter: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
