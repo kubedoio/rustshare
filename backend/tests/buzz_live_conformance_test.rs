@@ -75,7 +75,6 @@ use rustshare_server::config::{ChatProvisioningMode, OutboxWorkerConfig};
 use rustshare_server::handlers::chat_app::{list_channels, ChannelInfo};
 use rustshare_server::handlers::extractors::AuthenticatedUser;
 use rustshare_server::memory_projection::MemoryChatProjectionConsumer;
-use rustshare_server::middleware::RateLimitConfig;
 use rustshare_server::oidc_runtime::OidcRuntimeCache;
 use rustshare_server::outbox_dispatcher::{OutboxDispatcher, OutboxStatus};
 use rustshare_server::services::ask_workspace::AskWorkspaceService;
@@ -923,7 +922,8 @@ async fn setup_app_state(
         user_share_service,
         ai_service: None,
         upload_service: None,
-        rate_limit_config: Arc::new(RateLimitConfig::new()),
+        rate_limit_config: Arc::new(rustshare_server::middleware::RateLimitConfig::new()),
+        trusted_proxies: Arc::new(rustshare_server::middleware::TrustedProxies::empty()),
         secret_key,
         oidc_runtime_cache: OidcRuntimeCache::new(),
         poll_rate_limiter: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
