@@ -97,6 +97,9 @@ updates:
           - "*"
         exclude-patterns:
           - "rand"
+          - "sqlx"
+          - "nostr"
+          - "utoipa"
         update-types:
           - "major"
     open-pull-requests-limit: 5
