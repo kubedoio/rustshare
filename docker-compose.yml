@@ -50,6 +50,10 @@ services:
       args:
         VITE_API_URL: /api/v1
         VITE_WS_URL: /api/ws
+        # Deployment-wide build-time branding; empty values keep the defaults.
+        VITE_BRANDING_NAME: ${VITE_BRANDING_NAME:-}
+        VITE_BRANDING_LOGO_URL: ${VITE_BRANDING_LOGO_URL:-}
+        VITE_BRANDING_THEME: ${VITE_BRANDING_THEME:-}
     restart: unless-stopped
     # Liveness probe on the backend's plain /health endpoint. Do not use
     # /health/ready here: gating other services on backend readiness would
@@ -80,6 +84,12 @@ services:
       # environment out of the release guard.
       RUSTSHARE_PUBLIC_URL: ${RUSTSHARE_PUBLIC_URL:-http://localhost}
       RUSTSHARE_ALLOW_DEV_PUBLIC_URL: ${RUSTSHARE_ALLOW_DEV_PUBLIC_URL:-}
+      # Calendar OAuth provider credentials. Empty/unset leaves the provider
+      # disabled (connect returns 503); see .env.example for registration.
+      RUSTSHARE_CALENDAR_GOOGLE_CLIENT_ID: ${RUSTSHARE_CALENDAR_GOOGLE_CLIENT_ID:-}
+      RUSTSHARE_CALENDAR_GOOGLE_CLIENT_SECRET: ${RUSTSHARE_CALENDAR_GOOGLE_CLIENT_SECRET:-}
+      RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_ID: ${RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_ID:-}
+      RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET: ${RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET:-}
       RUSTFS_ENDPOINT: http://rustfs:9000
       RUSTFS_PUBLIC_ENDPOINT: ${RUSTFS_PUBLIC_ENDPOINT:-http://localhost:9000}
       RUSTFS_REGION: us-east-1

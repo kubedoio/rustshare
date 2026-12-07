@@ -24,6 +24,15 @@ RUN npm install --legacy-peer-deps \
         *) echo "Unsupported frontend builder architecture: ${ARCH}" >&2; exit 1 ;; \
     esac
 
+# Branding ARGs/ENVs live below the dependency install so changing them does
+# not invalidate the npm cache layer; they are still set before the build.
+ARG VITE_BRANDING_NAME=
+ARG VITE_BRANDING_LOGO_URL=
+ARG VITE_BRANDING_THEME=
+ENV VITE_BRANDING_NAME="$VITE_BRANDING_NAME"
+ENV VITE_BRANDING_LOGO_URL="$VITE_BRANDING_LOGO_URL"
+ENV VITE_BRANDING_THEME="$VITE_BRANDING_THEME"
+
 # Copy frontend source and build
 COPY frontend ./
 RUN npm run build
