@@ -353,6 +353,10 @@ them with `scripts/pre-flight.sh` or manually with `openssl rand -base64 32`.
 | `OIDC_CLIENT_ID` | — | OIDC client ID |
 | `OIDC_CLIENT_SECRET` | — | OIDC client secret |
 | `OIDC_REDIRECT_URL` | — | OIDC callback URL |
+| `RUSTSHARE_CALENDAR_GOOGLE_CLIENT_ID` | — | Google Calendar OAuth client ID. Both Google credentials must be set for the connect button to work; empty/absent disables the provider (connect returns 503, not a startup error). |
+| `RUSTSHARE_CALENDAR_GOOGLE_CLIENT_SECRET` | — | Google Calendar OAuth client secret |
+| `RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_ID` | — | Microsoft/Outlook OAuth client ID. Both Microsoft credentials must be set for the connect button to work; empty/absent disables the provider (connect returns 503, not a startup error). |
+| `RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET` | — | Microsoft/Outlook OAuth client secret |
 
 ### Frontend / build-time
 
@@ -362,6 +366,9 @@ These are passed as `ARG` values in `docker/backend.Dockerfile`:
 |----------|---------|---------|
 | `VITE_API_URL` | `/api/v1` | API base path |
 | `VITE_WS_URL` | `/api/ws` | WebSocket endpoint path |
+| `VITE_BRANDING_NAME` | `RustShare` | Deployment-wide product name (see `frontend/BRANDING.md`) |
+| `VITE_BRANDING_LOGO_URL` | — | Same-origin logo path such as `/branding/logo.svg` |
+| `VITE_BRANDING_THEME` | `rustshare` | `rustshare`, `ocean`, or `forest` |
 
 ### Dev-only overrides
 
