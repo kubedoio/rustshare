@@ -27,9 +27,9 @@
 
 <div class="space-y-4">
 	<div class="flex items-center justify-between">
-		<span class="text-sm text-base-content/60"
-			>{groups.length} group{groups.length !== 1 ? 's' : ''}</span
-		>
+		<span class="text-sm text-base-content/60">
+			{groups.length} group{groups.length !== 1 ? 's' : ''}
+		</span>
 		<button class="btn btn-primary btn-sm" onclick={onCreate}>New Group</button>
 	</div>
 
@@ -52,9 +52,9 @@
 						</td>
 						<td class="font-data text-sm text-base-content/70">{group.description ?? '—'}</td>
 						<td>
-							<span class="badge badge-ghost font-data badge-sm tabular-nums"
-								>{group.member_count}</span
-							>
+							<span class="badge badge-ghost font-data badge-sm tabular-nums">
+								{group.member_count}
+							</span>
 						</td>
 						<td class="font-data text-sm text-base-content/60">
 							{new Date(group.created_at).toLocaleDateString()}

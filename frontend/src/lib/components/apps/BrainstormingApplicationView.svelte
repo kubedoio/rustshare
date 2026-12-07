@@ -172,9 +172,9 @@
 							bind:value={searchTerm}
 						/>
 					</label>
-					<button class="btn justify-between btn-outline btn-sm lg:w-36" disabled
-						>{filterLabel}</button
-					>
+					<button class="btn justify-between btn-outline btn-sm lg:w-36" disabled>
+						{filterLabel}
+					</button>
 					<div class="ml-auto flex items-center gap-2">
 						<span class="text-xs font-medium text-base-content/60">{sortLabel}</span>
 						<div class="join">

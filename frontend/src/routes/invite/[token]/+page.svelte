@@ -127,8 +127,9 @@
 				<a
 					href="/login"
 					class="inline-block text-sm font-bold text-brand-400 transition-colors hover:text-brand-300"
-					>Back to Login →</a
 				>
+					Back to Login →
+				</a>
 			</div>
 		{:else if submitted}
 			<!-- Success State -->
@@ -221,8 +222,10 @@
 									class="flex h-5 w-5 items-center justify-center rounded-full text-[10px] {currentStep ===
 									'form'
 										? 'bg-brand-500 text-white'
-										: 'bg-white/10 text-white/50'}">1</span
+										: 'bg-white/10 text-white/50'}"
 								>
+									1
+								</span>
 								Your Details
 							</button>
 							<div class="h-px flex-1 bg-white/10"></div>
@@ -237,8 +240,10 @@
 									class="flex h-5 w-5 items-center justify-center rounded-full text-[10px] {currentStep ===
 									'terms'
 										? 'bg-brand-500 text-white'
-										: 'bg-white/10 text-white/50'}">2</span
+										: 'bg-white/10 text-white/50'}"
 								>
+									2
+								</span>
 								Terms
 							</button>
 						</div>
@@ -246,9 +251,9 @@
 
 					{#if currentStep === 'form'}
 						<div>
-							<label class="mb-1.5 block text-xs font-semibold text-white/60" for="inv-name"
-								>Full Name</label
-							>
+							<label class="mb-1.5 block text-xs font-semibold text-white/60" for="inv-name">
+								Full Name
+							</label>
 							<input
 								id="inv-name"
 								type="text"
@@ -259,9 +264,9 @@
 						</div>
 
 						<div>
-							<label class="mb-1.5 block text-xs font-semibold text-white/60" for="inv-email"
-								>Email Address</label
-							>
+							<label class="mb-1.5 block text-xs font-semibold text-white/60" for="inv-email">
+								Email Address
+							</label>
 							<input
 								id="inv-email"
 								type="email"
@@ -272,9 +277,9 @@
 						</div>
 
 						<div>
-							<label class="mb-1.5 block text-xs font-semibold text-white/60" for="inv-password"
-								>Password</label
-							>
+							<label class="mb-1.5 block text-xs font-semibold text-white/60" for="inv-password">
+								Password
+							</label>
 							<input
 								id="inv-password"
 								type="password"
@@ -285,9 +290,9 @@
 						</div>
 
 						<div>
-							<label class="mb-1.5 block text-xs font-semibold text-white/60" for="inv-confirm"
-								>Confirm Password</label
-							>
+							<label class="mb-1.5 block text-xs font-semibold text-white/60" for="inv-confirm">
+								Confirm Password
+							</label>
 							<input
 								id="inv-confirm"
 								type="password"
@@ -309,8 +314,10 @@
 									}
 									submitError = '';
 									currentStep = 'terms';
-								}}>Continue to Terms &amp; Conditions →</button
+								}}
 							>
+								Continue to Terms &amp; Conditions →
+							</button>
 						{:else}
 							{#if submitError}
 								<p class="rounded-xl bg-red-500/10 px-3 py-2 text-xs font-medium text-red-400">
@@ -361,8 +368,10 @@
 							<button
 								type="button"
 								class="flex-1 rounded-xl border border-white/10 px-4 py-2.5 text-sm font-semibold text-white/60 transition-all hover:bg-white/5"
-								onclick={() => (currentStep = 'form')}>← Back</button
+								onclick={() => (currentStep = 'form')}
 							>
+								← Back
+							</button>
 							<button
 								type="button"
 								class="flex-1 rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-brand-500/30 transition-all hover:bg-brand-600 active:scale-[0.98] disabled:opacity-60"
@@ -377,8 +386,10 @@
 					<p class="text-center text-xs text-white/30">
 						Already have an account? <a
 							href="/login"
-							class="font-semibold text-brand-400 hover:text-brand-300">Sign in</a
+							class="font-semibold text-brand-400 hover:text-brand-300"
 						>
+							Sign in
+						</a>
 					</p>
 				</div>
 			</div>

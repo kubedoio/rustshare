@@ -393,8 +393,10 @@
 							stroke="currentColor"
 							stroke-width="2"
 							stroke-linecap="round"
-							stroke-linejoin="round"><path d="m18 15-6-6-6 6" /></svg
+							stroke-linejoin="round"
 						>
+							<path d="m18 15-6-6-6 6" />
+						</svg>
 					</button>
 					<button
 						type="button"
@@ -540,9 +542,9 @@
 			<!-- Storage Text -->
 			<div class="flex min-w-0 flex-1 flex-col justify-center">
 				<div class="mb-0.5 flex items-center gap-2">
-					<span class="text-meta font-bold tracking-wider text-base-content/80 uppercase"
-						>Storage</span
-					>
+					<span class="text-meta font-bold tracking-wider text-base-content/80 uppercase">
+						Storage
+					</span>
 					{#if $currentUser?.storage_quota}
 						<span
 							class="rounded-sm bg-brand-500/10 px-1.5 py-0.5 text-2xs font-bold text-brand-600"

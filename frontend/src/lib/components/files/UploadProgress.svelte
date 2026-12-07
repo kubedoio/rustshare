@@ -230,8 +230,10 @@
 							<button
 								class="btn btn-ghost btn-xs"
 								aria-label="Cancel upload of {task.fileName}"
-								onclick={() => onCancel(task.id)}>Cancel</button
+								onclick={() => onCancel(task.id)}
 							>
+								Cancel
+							</button>
 						{/if}
 					</div>
 				</div>

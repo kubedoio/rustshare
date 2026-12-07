@@ -121,8 +121,10 @@
 			onclick={() => {
 				open = true;
 				formError = '';
-			}}>+ New channel</button
+			}}
 		>
+			+ New channel
+		</button>
 	{:else}
 		<form
 			class="space-y-2"
@@ -171,8 +173,10 @@
 				<button
 					type="submit"
 					class="btn btn-primary btn-xs"
-					disabled={pending || pendingRetry !== null}>Create channel</button
+					disabled={pending || pendingRetry !== null}
 				>
+					Create channel
+				</button>
 				<button
 					type="button"
 					class="btn btn-ghost btn-xs"
@@ -181,8 +185,10 @@
 						open = false;
 						formError = '';
 						pendingRetry = null;
-					}}>Cancel</button
+					}}
 				>
+					Cancel
+				</button>
 			</div>
 		</form>
 	{/if}
@@ -191,9 +197,9 @@
 	{#if pendingRetry && !pending}
 		<div role="status" class="text-warning">
 			<p>Creation is uncertain. Retry only the same signed request.</p>
-			<button type="button" class="btn btn-sm" onclick={() => void retry()}
-				>Retry same request</button
-			>
+			<button type="button" class="btn btn-sm" onclick={() => void retry()}>
+				Retry same request
+			</button>
 		</div>
 	{/if}
 </div>

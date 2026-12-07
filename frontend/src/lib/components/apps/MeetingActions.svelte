@@ -329,19 +329,25 @@
 				<button
 					class="btn btn-ghost btn-xs"
 					disabled={loading || working}
-					onclick={() => void refresh()}>Refresh actions</button
-				><button
+					onclick={() => void refresh()}
+				>
+					Refresh actions
+				</button><button
 					class="btn btn-outline btn-xs"
 					disabled={working || !!pendingUpdate}
-					onclick={() => void openForm(null)}>Create action</button
+					onclick={() => void openForm(null)}
 				>
+					Create action
+				</button>
 			</div>
 		</div>
 		{#if error}<p class="text-sm text-error" role="alert">{error}</p>{/if}
 		{#if pendingUpdate && !working}<button
 				class="btn self-start btn-sm"
-				onclick={() => void update()}>Retry change</button
-			>{/if}
+				onclick={() => void update()}
+			>
+				Retry change
+			</button>{/if}
 		{#if showForm}
 			<form
 				class="flex flex-col gap-3 rounded border border-base-300 p-3"
@@ -354,22 +360,22 @@
 					class="flex flex-col gap-3"
 					disabled={working || !!pendingUpdate || (!editing && !!pendingCreate)}
 				>
-					<label class="form-control"
-						><span class="label-text">Action title</span><input
+					<label class="form-control">
+						<span class="label-text">Action title</span><input
 							class="input-bordered input w-full input-sm"
 							bind:value={title}
 							required
 							maxlength="255"
-						/></label
-					>
-					<label class="form-control"
-						><span class="label-text">Action description</span><textarea
+						/>
+					</label>
+					<label class="form-control">
+						<span class="label-text">Action description</span><textarea
 							class="textarea-bordered textarea w-full"
 							bind:value={description}
-							maxlength="16384"></textarea></label
-					>
-					<label class="form-control"
-						><span class="label-text">Responsible person</span><select
+							maxlength="16384"></textarea>
+					</label>
+					<label class="form-control">
+						<span class="label-text">Responsible person</span><select
 							class="select-bordered select w-full select-sm"
 							value={assigneeId}
 							onchange={(event) => {
@@ -379,66 +385,70 @@
 							<option value="">Unassigned</option>
 							{#if assigneeId && !people.some((person) => person.id === assigneeId)}<option
 									value={assigneeId}
-									>{editing?.assignee?.display_name ?? 'Current assignee unavailable'}</option
-								>{/if}
-							{#each people as person (person.id)}<option value={person.id}
-									>{person.display_name}</option
-								>{/each}
-						</select></label
-					>
+								>
+									{editing?.assignee?.display_name ?? 'Current assignee unavailable'}
+								</option>{/if}
+							{#each people as person (person.id)}<option value={person.id}>
+									{person.display_name}
+								</option>{/each}
+						</select>
+					</label>
 					{#if !peoplePage || people.length < peopleTotal}<button
 							type="button"
 							class="btn self-start btn-ghost btn-xs"
 							disabled={loadingOptions}
-							onclick={() => void loadOptions('people')}>Load more people</button
-						>{/if}
-					<label class="form-control"
-						><span class="label-text">Due date</span><input
+							onclick={() => void loadOptions('people')}
+						>
+							Load more people
+						</button>{/if}
+					<label class="form-control">
+						<span class="label-text">Due date</span><input
 							type="date"
 							class="input-bordered input w-full input-sm"
 							bind:value={dueDate}
-						/></label
-					>
+						/>
+					</label>
 					<p class="text-xs text-base-content/60">
 						Due dates are calendar days, without a time or timezone conversion.
 					</p>
-					<label class="form-control"
-						><span class="label-text">Related Decision</span><select
+					<label class="form-control">
+						<span class="label-text">Related Decision</span><select
 							class="select-bordered select w-full select-sm"
 							value={decisionId}
 							onchange={(event) => {
 								decisionId = event.currentTarget.value;
 							}}
 						>
-							<option value=""
-								>{editing && !editing.related_decision_available
+							<option value="">
+								{editing && !editing.related_decision_available
 									? 'Keep existing reference, if any'
-									: 'None'}</option
-							>
+									: 'None'}
+							</option>
 							{#if decisionId && !decisions.some((link) => link.decision?.id === decisionId)}<option
 									value={decisionId}
-									>{editing?.related_decision?.title ?? 'Current Decision'}</option
-								>{/if}
+								>
+									{editing?.related_decision?.title ?? 'Current Decision'}
+								</option>{/if}
 							{#each decisions as link (link.id)}{#if link.available && link.decision}<option
-										value={link.decision.id}>{link.decision.title}</option
-									>{/if}{/each}
-						</select></label
-					>
+										value={link.decision.id}
+									>
+										{link.decision.title}
+									</option>{/if}{/each}
+						</select>
+					</label>
 					{#if !decisionsPage || decisions.length < decisionsTotal}<button
 							type="button"
 							class="btn self-start btn-ghost btn-xs"
 							disabled={loadingOptions}
-							onclick={() => void loadOptions('decisions')}>Load more Decisions</button
-						>{/if}
+							onclick={() => void loadOptions('decisions')}
+						>
+							Load more Decisions
+						</button>{/if}
 				</fieldset>
 				<div class="flex gap-2">
-					<button class="btn btn-primary btn-sm" disabled={working || !title.trim()}
-						>{editing
-							? 'Save action'
-							: pendingCreate
-								? 'Retry creation'
-								: 'Save new action'}</button
-					>
+					<button class="btn btn-primary btn-sm" disabled={working || !title.trim()}>
+						{editing ? 'Save action' : pendingCreate ? 'Retry creation' : 'Save new action'}
+					</button>
 					<button
 						type="button"
 						class="btn btn-ghost btn-sm"
@@ -446,8 +456,10 @@
 						onclick={() => {
 							showForm = false;
 							editing = null;
-						}}>Close</button
+						}}
 					>
+						Close
+					</button>
 				</div>
 			</form>
 		{/if}
@@ -470,22 +482,27 @@
 							</p>
 							{#if action.related_decision_available && action.related_decision}<a
 									class="link text-xs"
-									href={action.related_decision.open_url}>{action.related_decision.title}</a
-								>{/if}
+									href={action.related_decision.open_url}
+								>
+									{action.related_decision.title}
+								</a>{/if}
 						</div>
 						<div class="flex gap-1">
 							<button
 								class="btn btn-ghost btn-xs"
 								disabled={working || !!pendingUpdate}
 								aria-label={`Edit ${action.title}`}
-								onclick={() => void openForm(action)}>Edit</button
-							><button
+								onclick={() => void openForm(action)}
+							>
+								Edit
+							</button><button
 								class="btn btn-outline btn-xs"
 								disabled={working || !!pendingUpdate}
 								aria-label={`${action.state === 'open' ? 'Complete' : 'Reopen'} ${action.title}`}
 								onclick={() => void toggle(action)}
-								>{action.state === 'open' ? 'Complete' : 'Reopen'}</button
 							>
+								{action.state === 'open' ? 'Complete' : 'Reopen'}
+							</button>
 						</div>
 					</li>
 				{/each}
@@ -494,7 +511,9 @@
 		{#if total > actions.length}<button
 				class="btn self-start btn-ghost btn-xs"
 				disabled={loading || working}
-				onclick={() => void loadPage(meetingId, page + 1, true)}>Load more actions</button
-			>{/if}
+				onclick={() => void loadPage(meetingId, page + 1, true)}
+			>
+				Load more actions
+			</button>{/if}
 	</div>
 </section>

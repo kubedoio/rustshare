@@ -168,8 +168,10 @@
 				onchange={changeStatus}
 			>
 				<option value="all">All statuses</option><option value="active">Enabled</option><option
-					value="disabled">Disabled</option
+					value="disabled"
 				>
+					Disabled
+				</option>
 			</select>
 			<button class="btn btn-primary btn-sm" type="submit">Search</button>
 		</form>
@@ -183,15 +185,15 @@
 					<tbody>
 						{#each users as user (user.id)}
 							<tr>
-								<td
-									><input
+								<td>
+									<input
 										type="checkbox"
 										class="checkbox checkbox-sm"
 										aria-label="Select {user.display_name || user.username}"
 										checked={selected.some((item) => item.id === user.id)}
 										onchange={() => toggleUser(user)}
-									/></td
-								>
+									/>
+								</td>
 								<td>{user.display_name || user.username}</td><td>{user.email}</td>
 								<td>{user.disabled_at ? 'Disabled' : 'Enabled'}</td>
 							</tr>
@@ -202,20 +204,24 @@
 			<div class="mt-3 flex items-center justify-between gap-3">
 				<p>{total} users · Page {page} of {Math.max(1, Math.ceil(total / perPage))}</p>
 				<div class="flex gap-2">
-					<button class="btn btn-sm" disabled={page <= 1} onclick={() => (page -= 1)}
-						>Previous</button
-					><button class="btn btn-sm" disabled={page * perPage >= total} onclick={() => (page += 1)}
-						>Next</button
+					<button class="btn btn-sm" disabled={page <= 1} onclick={() => (page -= 1)}>
+						Previous
+					</button><button
+						class="btn btn-sm"
+						disabled={page * perPage >= total}
+						onclick={() => (page += 1)}
 					>
+						Next
+					</button>
 				</div>
 			</div>
 		{/if}
 		{#if selected.length}
 			<div class="mt-4 flex flex-wrap items-center gap-3">
 				<span>{selected.length} selected</span>
-				<button class="btn btn-error btn-sm" disabled={offboardBusy} onclick={previewOffboarding}
-					>{offboardBusy ? 'Preparing…' : 'Preview offboarding'}</button
-				>
+				<button class="btn btn-error btn-sm" disabled={offboardBusy} onclick={previewOffboarding}>
+					{offboardBusy ? 'Preparing…' : 'Preview offboarding'}
+				</button>
 			</div>
 		{/if}
 		{#if offboardError}<p class="mt-2 text-error" role="alert">{offboardError}</p>{/if}
@@ -236,13 +242,17 @@
 			<button
 				class="btn btn-sm"
 				disabled={inviteBusy || !inviteInput.trim()}
-				onclick={() => runBulkInvite(true)}>Dry run</button
+				onclick={() => runBulkInvite(true)}
 			>
+				Dry run
+			</button>
 			<button
 				class="btn btn-primary btn-sm"
 				disabled={inviteBusy || !inviteInput.trim() || invitePreviewInput !== inviteInput}
-				onclick={() => runBulkInvite(false)}>Send invitations</button
+				onclick={() => runBulkInvite(false)}
 			>
+				Send invitations
+			</button>
 		</div>
 		{#if invitePreviewInput !== null && invitePreviewInput !== inviteInput}<p
 				class="mt-2 text-warning"
@@ -286,8 +296,9 @@
 				class="btn btn-error"
 				disabled={offboardBusy || offboardApplied || !offboardRows?.length}
 				onclick={applyOffboarding}
-				>{offboardBusy ? 'Applying…' : offboardApplied ? 'Applied' : 'Confirm disable'}</button
 			>
+				{offboardBusy ? 'Applying…' : offboardApplied ? 'Applied' : 'Confirm disable'}
+			</button>
 		</div>
 	</div>
 </dialog>

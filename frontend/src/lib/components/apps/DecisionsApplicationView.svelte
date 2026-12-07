@@ -352,8 +352,9 @@
 										</span>
 										<div class="flex items-center gap-2 text-xs text-base-content/55">
 											{#if decision.metadata?.decision_date}
-												<span>{new Date(decision.metadata.decision_date).toLocaleDateString()}</span
-												>
+												<span>
+													{new Date(decision.metadata.decision_date).toLocaleDateString()}
+												</span>
 											{/if}
 											{#if decision.metadata?.status}
 												<span class="capitalize">{decision.metadata.status}</span>
@@ -387,8 +388,9 @@
 										</span>
 										<div class="flex items-center gap-2 text-xs text-base-content/55">
 											{#if decision.metadata?.decision_date}
-												<span>{new Date(decision.metadata.decision_date).toLocaleDateString()}</span
-												>
+												<span>
+													{new Date(decision.metadata.decision_date).toLocaleDateString()}
+												</span>
 											{/if}
 											{#if decision.metadata?.status}
 												<span class="capitalize">{decision.metadata.status}</span>

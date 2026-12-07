@@ -86,9 +86,9 @@
 		</span>
 
 		{#if isCurrent}
-			<span class="rounded-full bg-base-300/50 px-2 py-0.5 text-xs text-base-content/60"
-				>Current</span
-			>
+			<span class="rounded-full bg-base-300/50 px-2 py-0.5 text-xs text-base-content/60">
+				Current
+			</span>
 		{:else if isInvalid}
 			<span class="rounded-full bg-error/10 px-2 py-0.5 text-xs text-error">Invalid</span>
 		{/if}
