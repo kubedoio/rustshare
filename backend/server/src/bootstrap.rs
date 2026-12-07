@@ -764,6 +764,17 @@ pub async fn init_app() -> Result<AppState> {
     let rate_limit_config = Arc::new(crate::middleware::RateLimitConfig::new());
     info!("Rate limiting initialized");
 
+    let trusted_proxies =
+        Arc::new(crate::middleware::TrustedProxies::from_env().map_err(anyhow::Error::msg)?);
+    if trusted_proxies.is_empty() {
+        info!("No trusted reverse proxies configured; forwarded client-IP headers are ignored");
+    } else {
+        info!(
+            networks = trusted_proxies.len(),
+            "Trusted reverse-proxy networks configured; forwarded client-IP headers are honored only from those peers"
+        );
+    }
+
     let default_tenant_config = DefaultTenantConfig::from_env();
     // AR-01: report the resolved default-tenant configuration state
     // explicitly (set-to / unset / unparsable). This is a log-only
@@ -1210,6 +1221,7 @@ pub async fn init_app() -> Result<AppState> {
         ai_service: services.ai_service,
         upload_service: Some(services.upload_service),
         rate_limit_config,
+        trusted_proxies,
         secret_key: (*services.secret_key).clone(),
         oidc_runtime_cache: OidcRuntimeCache::new(),
         poll_rate_limiter: Arc::new(Mutex::new(HashMap::new())),

@@ -206,6 +206,15 @@ carried through a private tunnel.
 3. The included nginx config validates and preserves `X-Forwarded-Proto: https`
    when forwarding to the backend.
 
+4. **Preserve the real client in `X-Forwarded-For`.** The edge proxy must append
+   the client address: Caddy does this by default, and nginx uses
+   `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. The bundled
+   nginx then appends its own hop before forwarding to the backend. Set
+   `RUSTSHARE_TRUSTED_PROXY_CIDRS` to cover every trusted proxy hop; the Compose
+   default covers the Compose network and the Docker bridge gateway. If the edge
+   proxy does not set `X-Forwarded-For`, all clients resolve to the proxy and
+   share one login rate-limit bucket and lockout key.
+
 ### RustFS Upgrades
 
 RustFS is pinned by digest because it owns persistent data. To upgrade it:
