@@ -447,7 +447,8 @@ async fn child_login_suite_matches_with_and_without_env_file() {
         // `handlers::auth::tests::login_*` test requires updating it (or
         // excluding the new test from the filter if it is not DB-backed).
         assert!(
-            run.output.contains("7 passed; 0 failed"),
+            run.output
+                .contains("test result: ok. 7 passed; 0 failed"),
             "expected the seven non-timing login tests, including the trusted-proxy client-IP router regression, to run and pass:\n{}",
             run.output
         );

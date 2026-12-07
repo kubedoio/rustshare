@@ -512,6 +512,19 @@ mod tests {
     }
 
     #[test]
+    fn ipv4_mapped_xff_hops_are_normalized() {
+        // An IPv4-mapped trusted hop must be skipped and an IPv4-mapped client
+        // hop must key on the same IPv4 address as a plain-IPv4 hop, so CIDR
+        // matching and rate-limit buckets do not split across representations.
+        let headers = headers("x-forwarded-for", "::ffff:192.168.1.50, ::ffff:172.18.0.2");
+        let connect_info = peer("172.18.0.3:54321");
+        let proxies = trusted("172.16.0.0/12");
+
+        let ip = extract_client_ip(&headers, Some(&connect_info), &proxies);
+        assert_eq!(ip, Some("192.168.1.50".parse().unwrap()));
+    }
+
+    #[test]
     fn malformed_rightmost_xff_entry_is_terminal_and_falls_back_to_peer() {
         // A rightmost value the proxy cannot parse must stop the walk: falling
         // through to further-left entries would let a client control the result.
