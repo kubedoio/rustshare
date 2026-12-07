@@ -344,6 +344,10 @@ them with `scripts/pre-flight.sh` or manually with `openssl rand -base64 32`.
 | `OIDC_CLIENT_ID` | — | OIDC client ID |
 | `OIDC_CLIENT_SECRET` | — | OIDC client secret |
 | `OIDC_REDIRECT_URL` | — | OIDC callback URL |
+| `RUSTSHARE_CALENDAR_GOOGLE_CLIENT_ID` | — | Google Calendar OAuth client ID. Both Google credentials must be set for the connect button to work; empty/absent disables the provider (connect returns 503, not a startup error). |
+| `RUSTSHARE_CALENDAR_GOOGLE_CLIENT_SECRET` | — | Google Calendar OAuth client secret |
+| `RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_ID` | — | Microsoft/Outlook OAuth client ID. Both Microsoft credentials must be set for the connect button to work; empty/absent disables the provider (connect returns 503, not a startup error). |
+| `RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET` | — | Microsoft/Outlook OAuth client secret |
 
 ### Frontend / build-time
 
