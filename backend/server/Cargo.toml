@@ -110,8 +110,8 @@ slug = "0.1.6"
 regex = "1.12"
 serde_yaml = { package = "yaml_serde", version = "0.10" }
 validator = { workspace = true }
-metrics = "0.24"
-metrics-exporter-prometheus = "0.18"
+metrics = "0.25"
+metrics-exporter-prometheus = "0.19"
 ammonia = "4"
 
 [[test]]
