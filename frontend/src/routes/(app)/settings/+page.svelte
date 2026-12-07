@@ -594,8 +594,9 @@
 													{#if session.is_current}
 														<span
 															class="inline-flex items-center rounded bg-success/10 px-2 py-0.5 text-xs font-medium text-success"
-															>Current</span
 														>
+															Current
+														</span>
 													{/if}
 												</div>
 												<p class="mt-1 text-xs text-base-content/50">
@@ -755,9 +756,9 @@
 									<Smartphone size={32} class="mx-auto mb-2 text-base-content/20" />
 									<p class="text-sm text-base-content/60">No active device tokens</p>
 									<p class="mt-1 text-xs text-base-content/40">
-										Use the <a href="/device" class="text-brand-500 hover:underline"
-											>Pair This Device</a
-										> link below to connect a desktop or mobile client.
+										Use the <a href="/device" class="text-brand-500 hover:underline">
+											Pair This Device
+										</a> link below to connect a desktop or mobile client.
 									</p>
 								</div>
 							{:else}
@@ -1003,8 +1004,10 @@
 						<p class="text-center text-xs text-base-content/50">
 							This shows a lightweight audit snapshot. For detailed file history, visit your <a
 								href="/files"
-								class="text-brand-500 hover:underline">Library</a
-							>.
+								class="text-brand-500 hover:underline"
+							>
+								Library
+							</a>.
 						</p>
 					</div>
 				</div>

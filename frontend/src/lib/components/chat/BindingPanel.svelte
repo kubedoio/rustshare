@@ -160,8 +160,10 @@
 				confirmLegacy = false;
 				backupJson = '';
 				passphrase = '';
-			}}>{localKey ? 'Use stored Chat identity' : 'Create new Chat identity'}</button
+			}}
 		>
+			{localKey ? 'Use stored Chat identity' : 'Create new Chat identity'}
+		</button>
 		<button
 			type="button"
 			class="btn btn-sm"
@@ -171,8 +173,10 @@
 				mode = 'import';
 				confirmLegacy = false;
 				passphrase = '';
-			}}>Import existing Chat identity</button
+			}}
 		>
+			Import existing Chat identity
+		</button>
 	</div>
 	{#if mode === 'import'}
 		<label for="chat-onboarding-backup" class="mb-1 block text-sm">Encrypted key backup</label>
@@ -185,11 +189,11 @@
 				confirmLegacy = false;
 			}}
 			bind:value={backupJson}></textarea>
-		<label class="mb-3 flex items-start gap-2 text-sm"
-			><input type="checkbox" bind:checked={confirmLegacy} disabled={busy} />For a legacy backup
+		<label class="mb-3 flex items-start gap-2 text-sm">
+			<input type="checkbox" bind:checked={confirmLegacy} disabled={busy} />For a legacy backup
 			without account metadata, I confirm this is my Chat identity for this account. The server will
-			still verify key possession and binding eligibility.</label
-		>
+			still verify key possession and binding eligibility.
+		</label>
 	{/if}
 	<div class="mb-2 flex gap-2">
 		<input

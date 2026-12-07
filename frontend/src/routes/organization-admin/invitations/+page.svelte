@@ -89,38 +89,44 @@
 		<div class="overflow-x-auto rounded-lg border border-base-300">
 			<table class="table table-zebra">
 				<caption class="sr-only">Organization invitations</caption>
-				<thead
-					><tr
-						><th>Recipient</th><th>Status</th><th>Sent / created</th><th>Expires</th><th>Actions</th
-						></tr
-					></thead
-				>
-				<tbody
-					>{#each invitations as invitation (invitation.id)}
-						<tr
-							><td
-								>{invitation.recipient_display_name || invitation.recipient_email}<br /><span
-									class="text-xs text-base-content/60">{invitation.recipient_email}</span
-								></td
-							><td><span class="badge badge-outline">{invitation.status}</span></td><td
-								>{new Date(
+				<thead>
+					<tr>
+						<th>Recipient</th><th>Status</th><th>Sent / created</th><th>Expires</th><th>Actions</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each invitations as invitation (invitation.id)}
+						<tr>
+							<td>
+								{invitation.recipient_display_name || invitation.recipient_email}<br /><span
+									class="text-xs text-base-content/60"
+								>
+									{invitation.recipient_email}
+								</span>
+							</td><td><span class="badge badge-outline">{invitation.status}</span></td><td>
+								{new Date(
 									invitation.delivery_attempted_at ?? invitation.created_at
-								).toLocaleString()}</td
-							><td>{new Date(invitation.expires_at).toLocaleDateString()}</td><td class="flex gap-2"
-								>{#if ['pending', 'sent', 'failed'].includes(invitation.status)}<button
+								).toLocaleString()}
+							</td><td>{new Date(invitation.expires_at).toLocaleDateString()}</td><td
+								class="flex gap-2"
+							>
+								{#if ['pending', 'sent', 'failed'].includes(invitation.status)}<button
 										class="btn btn-sm"
 										disabled={busyId !== ''}
 										onclick={() => resend(invitation)}
-										>{busyId === invitation.id ? 'Sending…' : 'Resend'}</button
-									><button
+									>
+										{busyId === invitation.id ? 'Sending…' : 'Resend'}
+									</button><button
 										class="btn btn-error btn-sm"
 										disabled={busyId !== ''}
-										onclick={() => cancel(invitation)}>Cancel</button
-									>{:else}—{/if}</td
-							></tr
-						>
-					{:else}<tr><td colspan="5" class="text-center">No invitations.</td></tr>{/each}</tbody
-				>
+										onclick={() => cancel(invitation)}
+									>
+										Cancel
+									</button>{:else}—{/if}
+							</td>
+						</tr>
+					{:else}<tr><td colspan="5" class="text-center">No invitations.</td></tr>{/each}
+				</tbody>
 			</table>
 		</div>
 		<div class="flex items-center justify-between">
@@ -132,15 +138,19 @@
 					onclick={() => {
 						page -= 1;
 						void load(page);
-					}}>Previous</button
-				><button
+					}}
+				>
+					Previous
+				</button><button
 					class="btn btn-sm"
 					disabled={page * perPage >= total || busyId !== ''}
 					onclick={() => {
 						page += 1;
 						void load(page);
-					}}>Next</button
+					}}
 				>
+					Next
+				</button>
 			</div>
 		</div>
 	{/if}

@@ -251,8 +251,9 @@
 					</th>
 					<th
 						class="w-12 px-2 py-2 text-left text-meta font-semibold tracking-wider text-base-content/60 uppercase"
-						>Preview</th
 					>
+						Preview
+					</th>
 					<SortableTableHeader
 						label="Name"
 						field="name"

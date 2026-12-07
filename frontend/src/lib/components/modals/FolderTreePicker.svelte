@@ -81,9 +81,9 @@
 			<Home size={18} />
 			<span class="font-medium">Home</span>
 			{#if currentFolderId === null}
-				<span class="ml-auto rounded-full bg-base-300/50 px-2 py-0.5 text-xs text-base-content/60"
-					>Current</span
-				>
+				<span class="ml-auto rounded-full bg-base-300/50 px-2 py-0.5 text-xs text-base-content/60">
+					Current
+				</span>
 			{/if}
 		</button>
 

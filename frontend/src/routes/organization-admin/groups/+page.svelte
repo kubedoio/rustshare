@@ -115,9 +115,9 @@
 				bind:value={description}
 			/>
 		</div>
-		<button class="btn btn-primary" disabled={busy || !name.trim()}
-			>{busy ? 'Saving…' : 'Create group'}</button
-		>
+		<button class="btn btn-primary" disabled={busy || !name.trim()}>
+			{busy ? 'Saving…' : 'Create group'}
+		</button>
 	</form>
 	{#if error}<div class="alert alert-error" role="alert">{error}</div>{/if}
 	{#if loading}<p role="status" aria-live="polite">Loading groups…</p>
@@ -130,30 +130,33 @@
 					{#each groups as group (group.id)}
 						<tr>
 							<td>
-								<a class="link font-medium link-hover" href="/organization-admin/groups/{group.id}"
-									>{group.name}</a
-								>
-								{#if group.archived_at}<span class="ml-2 badge badge-sm badge-warning"
-										>Archived</span
-									>{/if}
+								<a class="link font-medium link-hover" href="/organization-admin/groups/{group.id}">
+									{group.name}
+								</a>
+								{#if group.archived_at}<span class="ml-2 badge badge-sm badge-warning">
+										Archived
+									</span>{/if}
 							</td>
 							<td>{group.description || '—'}</td>
 							<td>{group.member_count}</td>
 							<td class="flex gap-2">
-								<a class="btn btn-ghost btn-xs" href="/organization-admin/groups/{group.id}"
-									>Manage members</a
-								>
+								<a class="btn btn-ghost btn-xs" href="/organization-admin/groups/{group.id}">
+									Manage members
+								</a>
 								<button
 									class="btn btn-outline btn-xs"
 									disabled={busy}
 									onclick={() => setArchived(group)}
-									>{group.archived_at ? 'Restore' : 'Archive'}</button
 								>
+									{group.archived_at ? 'Restore' : 'Archive'}
+								</button>
 								<button
 									class="btn btn-error btn-xs"
 									disabled={busy}
-									onclick={() => removeGroup(group)}>Delete</button
+									onclick={() => removeGroup(group)}
 								>
+									Delete
+								</button>
 							</td>
 						</tr>
 					{:else}
@@ -171,15 +174,19 @@
 					onclick={() => {
 						page -= 1;
 						void load(page);
-					}}>Previous</button
-				><button
+					}}
+				>
+					Previous
+				</button><button
 					class="btn btn-sm"
 					disabled={page * perPage >= total || busy}
 					onclick={() => {
 						page += 1;
 						void load(page);
-					}}>Next</button
+					}}
 				>
+					Next
+				</button>
 			</div>
 		</div>
 	{/if}

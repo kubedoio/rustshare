@@ -245,16 +245,20 @@
 					onclick={() => {
 						showCreate = !showCreate;
 						showPicker = false;
-					}}>Create Decision</button
+					}}
 				>
+					Create Decision
+				</button>
 				<button
 					class="btn btn-outline btn-sm"
 					disabled={working}
 					onclick={() => {
 						showPicker = !showPicker;
 						showCreate = false;
-					}}>Link Decision</button
+					}}
 				>
+					Link Decision
+				</button>
 			</div>
 		</div>
 		{#if error}<p class="text-sm text-error" role="alert">{error}</p>{/if}
@@ -270,36 +274,38 @@
 						A previous attempt may have completed. Retry the same details to recover it, or start a
 						new draft for a separate decision.
 					</p>{/if}
-				<label class="form-control"
-					><span class="label-text">Decision title</span><input
+				<label class="form-control">
+					<span class="label-text">Decision title</span><input
 						class="input-bordered input input-sm"
 						bind:value={title}
 						required
 						disabled={working || (retrying && pendingRequest !== null)}
-					/></label
-				>
-				<label class="form-control"
-					><span class="label-text">Category</span><input
+					/>
+				</label>
+				<label class="form-control">
+					<span class="label-text">Category</span><input
 						class="input-bordered input input-sm"
 						bind:value={category}
 						disabled={working || (retrying && pendingRequest !== null)}
-					/></label
-				>
-				<label class="form-control"
-					><span class="label-text">Decision content</span><textarea
+					/>
+				</label>
+				<label class="form-control">
+					<span class="label-text">Decision content</span><textarea
 						class="textarea-bordered textarea"
 						bind:value={content}
-						disabled={working || (retrying && pendingRequest !== null)}></textarea></label
-				>
+						disabled={working || (retrying && pendingRequest !== null)}></textarea>
+				</label>
 				<div class="flex gap-2">
-					<button class="btn btn-primary btn-sm" disabled={working || !title.trim()}
-						>{working ? 'Creating…' : retrying ? 'Retry creation' : 'Create decision'}</button
-					>{#if retrying}<button
+					<button class="btn btn-primary btn-sm" disabled={working || !title.trim()}>
+						{working ? 'Creating…' : retrying ? 'Retry creation' : 'Create decision'}
+					</button>{#if retrying}<button
 							type="button"
 							class="btn btn-ghost btn-sm"
 							disabled={working}
-							onclick={newDraft}>Start a new draft</button
-						>{/if}
+							onclick={newDraft}
+						>
+							Start a new draft
+						</button>{/if}
 				</div>
 			</form>
 		{/if}
@@ -326,8 +332,10 @@
 						<span class="truncate text-sm">{candidate.title}</span><button
 							class="btn btn-ghost btn-xs"
 							disabled={working}
-							onclick={() => void link(candidate)}>Link</button
+							onclick={() => void link(candidate)}
 						>
+							Link
+						</button>
 					</li>{/each}
 			</ul>
 		{/if}
@@ -338,26 +346,29 @@
 					<li class="flex items-center justify-between gap-3 py-2">
 						{#if link.available && link.decision}
 							<div class="min-w-0 flex-1">
-								<a class="link text-sm link-hover" href={link.decision.open_url}
-									>{link.decision.title || link.decision.name}</a
-								>
+								<a class="link text-sm link-hover" href={link.decision.open_url}>
+									{link.decision.title || link.decision.name}
+								</a>
 								<p class="text-xs text-base-content/60">
 									{link.decision.status || 'Unspecified'}{#if link.decision.decision_date}
-										· <time datetime={link.decision.decision_date}
-											>{link.decision.decision_date.slice(0, 10)}</time
-										>{/if}
+										· <time datetime={link.decision.decision_date}>
+											{link.decision.decision_date.slice(0, 10)}
+										</time>{/if}
 									{#if link.decision.owner_display_name}
 										· Owner: {link.decision.owner_display_name}{/if}
 								</p>
 							</div>
-						{:else}<span class="text-sm text-base-content/55">Linked decision unavailable</span
-							>{/if}
+						{:else}<span class="text-sm text-base-content/55">
+								Linked decision unavailable
+							</span>{/if}
 						<button
 							class="btn btn-ghost btn-xs"
 							aria-label="Remove decision link"
 							disabled={working}
-							onclick={() => void unlink(link.id)}>Remove</button
+							onclick={() => void unlink(link.id)}
 						>
+							Remove
+						</button>
 					</li>
 				{/each}
 			</ul>
@@ -365,7 +376,9 @@
 		{#if total > links.length}<button
 				class="btn self-start btn-ghost btn-xs"
 				disabled={loading}
-				onclick={() => void loadPage(meetingId, page + 1, true)}>Load more decisions</button
-			>{/if}
+				onclick={() => void loadPage(meetingId, page + 1, true)}
+			>
+				Load more decisions
+			</button>{/if}
 	</div>
 </section>

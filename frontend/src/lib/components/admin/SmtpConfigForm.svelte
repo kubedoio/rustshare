@@ -153,9 +153,9 @@
 							<span class="label-text">
 								Password
 								{#if $query.data?.password}
-									<span class="ml-1 text-xs text-base-content/50"
-										>(stored — leave blank to keep)</span
-									>
+									<span class="ml-1 text-xs text-base-content/50">
+										(stored — leave blank to keep)
+									</span>
 								{/if}
 							</span>
 						</label>

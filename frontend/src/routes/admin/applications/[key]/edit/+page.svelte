@@ -325,9 +325,9 @@
 				<div class="grid gap-4">
 					<div class="grid gap-4 sm:grid-cols-2">
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="application-id"
-								>Application Key</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="application-id">
+								Application Key
+							</label>
 							<input
 								id="application-id"
 								type="text"
@@ -338,9 +338,9 @@
 							<p class="text-[10px] text-base-content/40">Application key cannot be changed.</p>
 						</div>
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="display-name"
-								>Display Name *</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="display-name">
+								Display Name *
+							</label>
 							<input
 								id="display-name"
 								type="text"
@@ -353,9 +353,9 @@
 					</div>
 
 					<div class="flex flex-col gap-1">
-						<label class="text-xs font-semibold text-base-content/70" for="description"
-							>Description</label
-						>
+						<label class="text-xs font-semibold text-base-content/70" for="description">
+							Description
+						</label>
 						<textarea
 							id="description"
 							class="textarea-bordered textarea textarea-sm"
@@ -374,9 +374,9 @@
 							</select>
 						</div>
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="renderer"
-								>Renderer</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="renderer">
+								Renderer
+							</label>
 							<input
 								id="renderer"
 								type="text"
@@ -391,9 +391,9 @@
 
 					<div class="grid gap-4 sm:grid-cols-2">
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="root-path"
-								>Root Path</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="root-path">
+								Root Path
+							</label>
 							<input
 								id="root-path"
 								type="text"
@@ -405,9 +405,9 @@
 							</p>
 						</div>
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="default-template"
-								>Default Template</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="default-template">
+								Default Template
+							</label>
 							<select
 								id="default-template"
 								class="select-bordered select select-sm"
@@ -461,8 +461,9 @@
 							</span>
 						</div>
 						<div class="flex flex-col gap-1">
-							<span class="text-xs font-semibold text-base-content/70">Preserve Unknown Fields</span
-							>
+							<span class="text-xs font-semibold text-base-content/70">
+								Preserve Unknown Fields
+							</span>
 							<span class="text-sm text-base-content">
 								{$applicationQuery.data.ui_config.okf.preserveUnknownFields ? 'Yes' : 'No'}
 							</span>
@@ -474,9 +475,9 @@
 							</span>
 						</div>
 						<div class="flex flex-col gap-1">
-							<span class="text-xs font-semibold text-base-content/70"
-								>Permission-Aware Indexing</span
-							>
+							<span class="text-xs font-semibold text-base-content/70">
+								Permission-Aware Indexing
+							</span>
 							<span class="text-sm text-base-content">
 								{$applicationQuery.data.ai_indexing?.permission_aware ? 'Yes' : 'No'}
 							</span>
@@ -503,8 +504,9 @@
 							bind:checked={sidebarEnabled}
 							id="sidebar-enabled"
 						/>
-						<label for="sidebar-enabled" class="text-sm text-base-content/80">Show in sidebar</label
-						>
+						<label for="sidebar-enabled" class="text-sm text-base-content/80">
+							Show in sidebar
+						</label>
 					</div>
 
 					<div class="grid gap-4 sm:grid-cols-3">
@@ -551,9 +553,9 @@
 							bind:checked={dashboardEnabled}
 							id="dashboard-enabled"
 						/>
-						<label for="dashboard-enabled" class="text-sm text-base-content/80"
-							>Show on dashboard</label
-						>
+						<label for="dashboard-enabled" class="text-sm text-base-content/80">
+							Show on dashboard
+						</label>
 					</div>
 
 					<div class="grid gap-4 sm:grid-cols-2">
@@ -567,9 +569,9 @@
 							/>
 						</div>
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="card-title"
-								>Card Title</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="card-title">
+								Card Title
+							</label>
 							<input
 								id="card-title"
 								type="text"
@@ -581,9 +583,9 @@
 					</div>
 
 					<div class="flex flex-col gap-1">
-						<label class="text-xs font-semibold text-base-content/70" for="card-description"
-							>Card Description</label
-						>
+						<label class="text-xs font-semibold text-base-content/70" for="card-description">
+							Card Description
+						</label>
 						<textarea
 							id="card-description"
 							class="textarea-bordered textarea textarea-sm"
@@ -594,9 +596,9 @@
 
 					<div class="grid gap-4 sm:grid-cols-2">
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="summary-mode"
-								>Widget Type</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="summary-mode">
+								Widget Type
+							</label>
 							<select
 								id="summary-mode"
 								class="select-bordered select select-sm"
@@ -610,9 +612,9 @@
 							</select>
 						</div>
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="max-items"
-								>Max Items</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="max-items">
+								Max Items
+							</label>
 							<input
 								id="max-items"
 								type="number"
@@ -632,13 +634,14 @@
 								bind:checked={dashboardWidgetEnabled}
 								id="widget-enabled"
 							/>
-							<label for="widget-enabled" class="text-sm text-base-content/80">Widget enabled</label
-							>
+							<label for="widget-enabled" class="text-sm text-base-content/80">
+								Widget enabled
+							</label>
 						</div>
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="widget-size"
-								>Size</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="widget-size">
+								Size
+							</label>
 							<select
 								id="widget-size"
 								class="select-bordered select select-sm"
@@ -650,9 +653,9 @@
 							</select>
 						</div>
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="widget-desktop"
-								>Desktop Columns</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="widget-desktop">
+								Desktop Columns
+							</label>
 							<input
 								id="widget-desktop"
 								type="number"
@@ -663,9 +666,9 @@
 							/>
 						</div>
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="widget-tablet"
-								>Tablet Columns</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="widget-tablet">
+								Tablet Columns
+							</label>
 							<input
 								id="widget-tablet"
 								type="number"
@@ -678,9 +681,9 @@
 					</div>
 					<div class="grid gap-4 sm:grid-cols-2">
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="widget-mobile"
-								>Mobile Columns</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="widget-mobile">
+								Mobile Columns
+							</label>
 							<input
 								id="widget-mobile"
 								type="number"
@@ -709,9 +712,9 @@
 				</h2>
 				<div class="grid gap-4 sm:grid-cols-3">
 					<div class="flex flex-col gap-1">
-						<label class="text-xs font-semibold text-base-content/70" for="primary-action-label"
-							>Label</label
-						>
+						<label class="text-xs font-semibold text-base-content/70" for="primary-action-label">
+							Label
+						</label>
 						<input
 							id="primary-action-label"
 							type="text"
@@ -720,9 +723,9 @@
 						/>
 					</div>
 					<div class="flex flex-col gap-1">
-						<label class="text-xs font-semibold text-base-content/70" for="primary-action-action"
-							>Action</label
-						>
+						<label class="text-xs font-semibold text-base-content/70" for="primary-action-action">
+							Action
+						</label>
 						<input
 							id="primary-action-action"
 							type="text"
@@ -731,9 +734,9 @@
 						/>
 					</div>
 					<div class="flex flex-col gap-1">
-						<label class="text-xs font-semibold text-base-content/70" for="primary-action-template"
-							>Template</label
-						>
+						<label class="text-xs font-semibold text-base-content/70" for="primary-action-template">
+							Template
+						</label>
 						<select
 							id="primary-action-template"
 							class="select-bordered select select-sm"
@@ -764,9 +767,9 @@
 							<label for="page-enabled" class="text-sm text-base-content/80">Page enabled</label>
 						</div>
 						<div class="flex flex-col gap-1 sm:col-span-1">
-							<label class="text-xs font-semibold text-base-content/70" for="page-route"
-								>Route</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="page-route">
+								Route
+							</label>
 							<input
 								id="page-route"
 								type="text"
@@ -775,9 +778,9 @@
 							/>
 						</div>
 						<div class="flex flex-col gap-1 sm:col-span-1">
-							<label class="text-xs font-semibold text-base-content/70" for="page-renderer"
-								>Page Renderer</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="page-renderer">
+								Page Renderer
+							</label>
 							<input
 								id="page-renderer"
 								type="text"
@@ -788,9 +791,9 @@
 					</div>
 					<div class="grid gap-4 sm:grid-cols-2">
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="application-layout"
-								>Layout</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="application-layout">
+								Layout
+							</label>
 							<select
 								id="application-layout"
 								class="select-bordered select select-sm"
@@ -805,9 +808,9 @@
 							</select>
 						</div>
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="empty-state-action"
-								>Empty State Action</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="empty-state-action">
+								Empty State Action
+							</label>
 							<input
 								id="empty-state-action"
 								type="text"
@@ -817,9 +820,9 @@
 						</div>
 					</div>
 					<div class="flex flex-col gap-1">
-						<label class="text-xs font-semibold text-base-content/70" for="empty-state-title"
-							>Empty State Title</label
-						>
+						<label class="text-xs font-semibold text-base-content/70" for="empty-state-title">
+							Empty State Title
+						</label>
 						<input
 							id="empty-state-title"
 							type="text"
@@ -828,9 +831,9 @@
 						/>
 					</div>
 					<div class="flex flex-col gap-1">
-						<label class="text-xs font-semibold text-base-content/70" for="empty-state-description"
-							>Empty State Description</label
-						>
+						<label class="text-xs font-semibold text-base-content/70" for="empty-state-description">
+							Empty State Description
+						</label>
 						<textarea
 							id="empty-state-description"
 							class="textarea-bordered textarea textarea-sm"
@@ -839,9 +842,9 @@
 					</div>
 					<div class="grid gap-4 sm:grid-cols-3">
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="page-search"
-								>Search Placeholder</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="page-search">
+								Search Placeholder
+							</label>
 							<input
 								id="page-search"
 								type="text"
@@ -850,9 +853,9 @@
 							/>
 						</div>
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="page-filter"
-								>Filter Label</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="page-filter">
+								Filter Label
+							</label>
 							<input
 								id="page-filter"
 								type="text"
@@ -861,9 +864,9 @@
 							/>
 						</div>
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="page-sort"
-								>Sort Label</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="page-sort">
+								Sort Label
+							</label>
 							<input
 								id="page-sort"
 								type="text"
@@ -874,9 +877,9 @@
 					</div>
 					<div class="grid gap-4 sm:grid-cols-2">
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="item-singular"
-								>Item Singular</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="item-singular">
+								Item Singular
+							</label>
 							<input
 								id="item-singular"
 								type="text"
@@ -885,9 +888,9 @@
 							/>
 						</div>
 						<div class="flex flex-col gap-1">
-							<label class="text-xs font-semibold text-base-content/70" for="item-plural"
-								>Item Plural</label
-							>
+							<label class="text-xs font-semibold text-base-content/70" for="item-plural">
+								Item Plural
+							</label>
 							<input
 								id="item-plural"
 								type="text"

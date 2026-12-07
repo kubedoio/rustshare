@@ -101,39 +101,44 @@
 				void save();
 			}}
 		>
-			<label class="form-control"
-				><span class="label-text">Decision status</span><select
+			<label class="form-control">
+				<span class="label-text">Decision status</span><select
 					class="select-bordered select select-sm"
 					value={currentStatus}
 					onchange={(event) => (currentStatus = event.currentTarget.value)}
 					disabled={saving}
-					><option value="proposed">Proposed</option><option value="accepted">Accepted</option
-					><option value="rejected">Rejected</option><option value="deprecated">Deprecated</option
-					><option value="superseded">Superseded</option></select
-				></label
-			>
-			<label class="form-control"
-				><span class="label-text">Decision date</span><input
+				>
+					<option value="proposed">Proposed</option><option value="accepted">
+						Accepted
+					</option><option value="rejected">Rejected</option><option value="deprecated">
+						Deprecated
+					</option><option value="superseded">Superseded</option>
+				</select>
+			</label>
+			<label class="form-control">
+				<span class="label-text">Decision date</span><input
 					type="date"
 					class="input-bordered input input-sm"
 					bind:value={currentDate}
 					required={!!decisionDate}
 					disabled={saving}
-				/></label
-			>
-			<button class="btn btn-primary btn-sm" disabled={saving}
-				>{saving ? 'Saving…' : 'Save decision details'}</button
-			>
+				/>
+			</label>
+			<button class="btn btn-primary btn-sm" disabled={saving}>
+				{saving ? 'Saving…' : 'Save decision details'}
+			</button>
 		</form>
 		{#if meetings.length}
 			<ul class="divide-y divide-base-300">
 				{#each meetings as meeting (meeting.id)}<li class="flex flex-wrap items-center gap-3 py-2">
-						<a class="link text-sm link-hover" href={`/apps/meetings/${meeting.id}`}
-							>{meeting.is_origin ? 'Origin meeting: ' : 'Meeting: '}{meeting.title}</a
-						>{#if meeting.calendar_event_id}<a
+						<a class="link text-sm link-hover" href={`/apps/meetings/${meeting.id}`}>
+							{meeting.is_origin ? 'Origin meeting: ' : 'Meeting: '}{meeting.title}
+						</a>{#if meeting.calendar_event_id}<a
 								class="link text-xs link-hover"
-								href={`/apps/calendar?event_id=${meeting.calendar_event_id}`}>Calendar event</a
-							>{/if}
+								href={`/apps/calendar?event_id=${meeting.calendar_event_id}`}
+							>
+								Calendar event
+							</a>{/if}
 					</li>{/each}
 			</ul>
 		{/if}
@@ -141,7 +146,8 @@
 				class="btn self-start btn-ghost btn-xs"
 				disabled={loading}
 				onclick={() => void loadMeetings(decisionId, nextPage!, true)}
-				>Load more meeting context</button
-			>{/if}
+			>
+				Load more meeting context
+			</button>{/if}
 	</div>
 </section>
