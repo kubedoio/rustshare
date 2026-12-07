@@ -14,7 +14,7 @@
 |--------|------------|
 | Unauthorized file access | JWT session cookies, ACL checks on every download, share-token validation, tenant-scoped queries |
 | Cross-tenant data access | Repository-level `tenant_id` filtering; optional `X-Tenant-ID` validation/tenant derivation for anonymous public routes; tenant-scoped share-session JWT claims |
-| Credential stuffing / brute force | Argon2id password hashing, per-IP rate limiting on login |
+| Credential stuffing / brute force | Argon2id password hashing, per-IP rate limiting on login, and a DB-backed per-IP failed-login lockout |
 | Session hijacking | HttpOnly cookies, server-side session records, CSRF tokens for mutations |
 | Data exposure at rest | AES-256-GCM encryption of sensitive fields via `RUSTSHARE_SECRET_ENCRYPTION_KEY` |
 | Share-link abuse | Optional password protection, expiry dates, access logging, rate limiting |
@@ -131,6 +131,7 @@ Tenant isolation is enforced primarily at the repository and service layers:
 - When `tenant_id` is provided, lookup is tenant-scoped and case-insensitive.
 - When omitted for backward compatibility, unscoped login rejects ambiguous emails that exist in multiple tenants.
 - The users table enforces per-tenant, case-insensitive email uniqueness.
+- Failed-login accounting and the DB-backed lockout key on the resolved client IP. When the backend is behind a reverse proxy, set `RUSTSHARE_TRUSTED_PROXY_CIDRS` to the proxy network so the forwarded client IP is trusted; otherwise the lockout keys on the proxy address and is effectively shared/inert.
 
 ### Object-Store Integrity
 
@@ -282,6 +283,12 @@ The included `docker/nginx.conf` sets:
 ## 10. Rate Limiting
 
 Rate limiting is applied per IP address and can be backed by Redis (distributed) or in-memory (single-node).
+
+**Client IP trust boundary:** the backend uses the immediate TCP peer address by default. Forwarded headers (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`) are honored only when that peer belongs to `RUSTSHARE_TRUSTED_PROXY_CIDRS`; the resolver walks the forwarded chain right-to-left, skips trusted proxy hops, and treats the first non-trusted hop as the client. That hop may be a private/loopback LAN address. A request without a known peer never trusts forwarded headers.
+
+Trusting a network grants every host on that network the ability to assert arbitrary client IPs, so the set must contain only proxies. A client whose own address falls inside a trusted CIDR is treated as a proxy hop: without a forwarded header it resolves to that trusted address and shares one bucket, and with a forged `X-Forwarded-For` entry it can attribute an arbitrary client IP. That is another reason only proxies belong in the set. Determine the proxy's actual source address from the deployment topology (for example with `docker network inspect`) before narrowing the CIDR; Docker may allocate networks outside `172.16.0.0/12`. The server's untrusted-peer warning is not a reliable confirmation: it logs only the first untrusted peer that sent forwarded headers, and a directly reachable backend lets any client claim that slot. Cross-check the warned address against the actual topology, or trust that network only when the backend is reachable solely through the proxy.
+
+Behind a reverse proxy you **must** configure this variable before upgrading: otherwise every request is keyed by the proxy address, the global rate limiter becomes one shared bucket for all users, and the per-IP login lockout cannot identify the real client, so anyone can lock everyone out. The bundled Compose stack defaults to `172.16.0.0/12`, which operators must narrow to their deployment's proxy network/CIDR.
 
 | Route Category | Default Limit | Purpose |
 |----------------|---------------|---------|
