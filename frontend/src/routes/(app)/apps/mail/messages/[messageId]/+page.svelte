@@ -551,9 +551,9 @@
 					<ul class="mt-2 flex flex-col gap-2">
 						{#each relatedEvents as event (event.event_id)}
 							<li class="flex flex-wrap items-center justify-between gap-2">
-								<span class="text-sm"
-									>{event.title} · {formatAbsoluteDateTime(event.starts_at)}</span
-								>
+								<span class="text-sm">
+									{event.title} · {formatAbsoluteDateTime(event.starts_at)}
+								</span>
 								<button
 									type="button"
 									class="btn btn-outline btn-xs"
@@ -573,11 +573,11 @@
 						: 'border-warning/30 bg-warning/5'}"
 					role="status"
 				>
-					<span class="text-sm"
-						>{calendarLinkCreated
+					<span class="text-sm">
+						{calendarLinkCreated
 							? 'Calendar event created and linked.'
-							: 'Calendar event created; Mail link unavailable.'}</span
-					>
+							: 'Calendar event created; Mail link unavailable.'}
+					</span>
 					{#if !calendarLinkCreated}
 						<button
 							type="button"
@@ -586,8 +586,10 @@
 								createdCalendarEvent = { id: pendingCalendarLinkEventId! };
 								calendarError = '';
 								calendarCreateOpen = true;
-							}}>Retry Mail link</button
+							}}
 						>
+							Retry Mail link
+						</button>
 					{/if}
 					<button
 						type="button"
@@ -611,9 +613,9 @@
 							>
 								<ShieldAlert size={16} class="shrink-0 text-warning" />
 								<span class="flex-1">Images were blocked to protect your privacy.</span>
-								<button class="btn btn-outline btn-xs" onclick={() => (remoteImagesAllowed = true)}
-									>Load remote images</button
-								>
+								<button class="btn btn-outline btn-xs" onclick={() => (remoteImagesAllowed = true)}>
+									Load remote images
+								</button>
 							</div>
 						{:else if remoteImagesAllowed}
 							<div
@@ -621,9 +623,9 @@
 							>
 								<ShieldAlert size={14} class="shrink-0" />
 								<span class="flex-1">Remote images loaded for this message.</span>
-								<button class="btn btn-ghost btn-xs" onclick={() => (remoteImagesAllowed = false)}
-									>Block images</button
-								>
+								<button class="btn btn-ghost btn-xs" onclick={() => (remoteImagesAllowed = false)}>
+									Block images
+								</button>
 							</div>
 						{/if}
 						<div class="prose max-w-none">{@html body.content}</div>
@@ -654,8 +656,10 @@
 									<a
 										class="btn btn-outline btn-xs"
 										href={mailApi.attachmentDownloadUrl(messageId!, attachment.id)}
-										download><Download size={12} /> Download</a
+										download
 									>
+										<Download size={12} /> Download
+									</a>
 									{#if attachment.file_id}
 										<button
 											type="button"
@@ -871,8 +875,10 @@
 					type="button"
 					class="btn btn-outline btn-sm"
 					disabled={calendarSaving}
-					onclick={() => (calendarCreateOpen = false)}>Cancel</button
+					onclick={() => (calendarCreateOpen = false)}
 				>
+					Cancel
+				</button>
 				<button type="submit" class="btn btn-primary btn-sm" disabled={calendarSaving}>
 					{calendarSaving ? 'Saving…' : createdCalendarEvent ? 'Retry Mail link' : 'Create event'}
 				</button>

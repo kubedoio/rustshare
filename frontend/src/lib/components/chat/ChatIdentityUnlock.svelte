@@ -156,8 +156,10 @@
 			onclick={() => {
 				passphrase = '';
 				mode = 'recover';
-			}}>Recover from backup</button
+			}}
 		>
+			Recover from backup
+		</button>
 	{:else}
 		<label class="mb-1 block text-xs" for="chat-key-backup">Key backup</label>
 		<textarea
@@ -193,8 +195,10 @@
 					importError = '';
 					unlockError = '';
 					mode = 'locked';
-				}}>Back to unlock</button
+				}}
 			>
+				Back to unlock
+			</button>
 		{/if}
 	{/if}
 </div>

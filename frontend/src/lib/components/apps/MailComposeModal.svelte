@@ -395,13 +395,9 @@
 							onclick={handleSave}
 						>
 							<Save size={14} />
-							<span
-								>{saving
-									? 'Saving...'
-									: mode === 'draft-edit'
-										? 'Save changes'
-										: 'Save draft'}</span
-							>
+							<span>
+								{saving ? 'Saving...' : mode === 'draft-edit' ? 'Save changes' : 'Save draft'}
+							</span>
 						</button>
 						<button
 							type="submit"

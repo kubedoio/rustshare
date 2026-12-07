@@ -68,9 +68,10 @@
 	<div class="flex items-center justify-between border-b border-base-300 px-4 py-2">
 		<h2 class="text-sm font-semibold">Thread</h2>
 		<div class="flex items-center gap-2">
-			<span class="text-xs text-base-content/50"
-				>{replies.length} {replies.length === 1 ? 'reply' : 'replies'}</span
-			>
+			<span class="text-xs text-base-content/50">
+				{replies.length}
+				{replies.length === 1 ? 'reply' : 'replies'}
+			</span>
 			<button
 				type="button"
 				class="btn h-7 w-7 btn-ghost p-0 btn-xs"
@@ -137,8 +138,10 @@
 									class="badge badge-ghost badge-sm"
 									aria-label="React {emoji}"
 									disabled={busyTarget === rootId}
-									onclick={() => onReact(rootId, emoji)}>{emoji}</button
+									onclick={() => onReact(rootId, emoji)}
 								>
+									{emoji}
+								</button>
 							{/each}
 						{/if}
 					</div>
@@ -185,8 +188,10 @@
 										class="badge badge-ghost badge-sm"
 										aria-label="React {emoji}"
 										disabled={busyTarget === event.id}
-										onclick={() => onReact(event.id, emoji)}>{emoji}</button
+										onclick={() => onReact(event.id, emoji)}
 									>
+										{emoji}
+									</button>
 								{/each}
 							{/if}
 						</div>

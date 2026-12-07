@@ -69,9 +69,9 @@
 		<div class="card-body p-4">
 			<div class="flex flex-wrap items-end gap-3">
 				<div class="form-control">
-					<label class="label py-0" for="audit-type"
-						><span class="label-text text-xs">Type</span></label
-					>
+					<label class="label py-0" for="audit-type">
+						<span class="label-text text-xs">Type</span>
+					</label>
 					<select
 						id="audit-type"
 						class="select-bordered select w-40 select-sm"
@@ -103,9 +103,9 @@
 				</div>
 
 				<div class="form-control">
-					<label class="label py-0" for="audit-from"
-						><span class="label-text text-xs">From</span></label
-					>
+					<label class="label py-0" for="audit-from">
+						<span class="label-text text-xs">From</span>
+					</label>
 					<input
 						id="audit-from"
 						type="date"
@@ -119,8 +119,9 @@
 				</div>
 
 				<div class="form-control">
-					<label class="label py-0" for="audit-to"><span class="label-text text-xs">To</span></label
-					>
+					<label class="label py-0" for="audit-to">
+						<span class="label-text text-xs">To</span>
+					</label>
 					<input
 						id="audit-to"
 						type="date"

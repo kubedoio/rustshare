@@ -297,9 +297,9 @@
 
 					<form onsubmit={handleSubmit} class="space-y-4">
 						<div>
-							<label for="email" class="mb-1.5 block text-sm font-semibold text-base-content"
-								>Email</label
-							>
+							<label for="email" class="mb-1.5 block text-sm font-semibold text-base-content">
+								Email
+							</label>
 							<input
 								id="email"
 								type="email"
@@ -312,9 +312,9 @@
 						</div>
 
 						<div>
-							<label for="password" class="mb-1.5 block text-sm font-semibold text-base-content"
-								>Password</label
-							>
+							<label for="password" class="mb-1.5 block text-sm font-semibold text-base-content">
+								Password
+							</label>
 							<input
 								id="password"
 								type="password"

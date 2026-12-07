@@ -798,9 +798,9 @@
 					{#if pendingConversationRetry && !conversationBusy}
 						<div role="status" class="mt-1 text-warning">
 							<p>The operation’s acceptance is uncertain. Retry only the same signed request.</p>
-							<button type="button" class="btn btn-sm" onclick={() => void retryConversationOp()}
-								>Retry same request</button
-							>
+							<button type="button" class="btn btn-sm" onclick={() => void retryConversationOp()}>
+								Retry same request
+							</button>
 						</div>
 					{/if}
 				</div>

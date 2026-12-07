@@ -98,8 +98,10 @@
 		<div>
 			<label
 				for="board-name"
-				class="label-text mb-1 block text-xs font-semibold text-base-content/70">Board name</label
+				class="label-text mb-1 block text-xs font-semibold text-base-content/70"
 			>
+				Board name
+			</label>
 			<input
 				id="board-name"
 				bind:this={inputElement}
@@ -118,9 +120,9 @@
 		{/if}
 
 		<div class="flex justify-end gap-2 pt-2">
-			<button type="button" class="btn btn-ghost btn-sm" onclick={onClose} disabled={isSubmitting}
-				>Cancel</button
-			>
+			<button type="button" class="btn btn-ghost btn-sm" onclick={onClose} disabled={isSubmitting}>
+				Cancel
+			</button>
 			<button
 				type="submit"
 				class="btn btn-primary btn-sm"

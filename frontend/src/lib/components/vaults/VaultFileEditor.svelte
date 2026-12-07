@@ -348,9 +348,9 @@
 				<p class="text-xs text-base-content/50">
 					rev {currentServerRev ?? file.server_rev}
 					{#if !isEditableVaultPolicy(policy)}
-						<span class="ml-2 rounded-full bg-warning/10 px-2 py-0.5 text-warning"
-							>read-only vault</span
-						>
+						<span class="ml-2 rounded-full bg-warning/10 px-2 py-0.5 text-warning">
+							read-only vault
+						</span>
 					{/if}
 					{#if hasConflict}
 						<span class="ml-2 rounded-full bg-error/10 px-2 py-0.5 text-error">stale</span>
