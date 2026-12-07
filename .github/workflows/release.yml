@@ -834,6 +834,9 @@ jobs:
           # prerelease status does not depend on the publish action's handling.
           gh release edit "${TAG}" --prerelease --latest=false
 
+      # Stable releases are not asserted here by design: a stable release that
+      # was mistakenly flagged as a prerelease is only hidden from "Latest",
+      # while a prerelease becoming "Latest" is the failure guarded against.
       - name: Verify release is marked prerelease
         if: needs.validate-tag.outputs.is_prerelease == 'true'
         env:
