@@ -242,6 +242,8 @@ VITE_API_URL=/api/v1
 VITE_WS_URL=/api/ws
 ```
 
+For deployment-wide branding variables (`VITE_BRANDING_*`), see [`frontend/BRANDING.md`](../frontend/BRANDING.md).
+
 ---
 
 ## 5. WebSocket / Real-Time Sync Not Working

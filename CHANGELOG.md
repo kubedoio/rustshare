@@ -35,6 +35,8 @@ All notable changes to this project will be documented in this file.
 - Import bounded iCalendar files into an explicitly selected Calendar source after previewing new, unchanged, changed, and unsupported events; preserve supported UTC timestamps, all-day dates, IANA event times, and UTC recurrence while rejecting lossy timezone and recurrence forms.
 - Load Application settings contributions reactively so direct navigation works while the shell registry is still loading.
 - Configure deployment-wide product name, local logo and one of three approved brand palettes at frontend build time.
+- Forward the documented deployment-wide branding variables through the bundled Compose, Pilot, release and restore-drill image builds so configured names, logos and palettes actually reach the shipped frontend.
+- Forward Google and Microsoft calendar OAuth client credentials through the bundled Compose deployment, treating blank values as provider-disabled.
 - Adopt OKF v0.2 generation metadata for new and edited notes, preserve trust signals and legacy timestamps, and document the v0.2 frontmatter fields.
 - Reply to Chat messages with canonical NIP-10 thread tags, browse thread history from the relay, react to messages with toggleable emoji counts and authors, and delete messages through the relay's authorized deletion operations, with every mutation confirmed against relay state and uncertain acknowledgments retried as the identical signed event.
 - Preserve Chat drafts per account, channel, and thread across reloads, and hide thread and reply state whenever channel posting eligibility is lost.

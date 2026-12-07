@@ -733,6 +733,24 @@ impl AppConfig {
                 if config.public_url.trim().is_empty() {
                     config.public_url = default_public_url();
                 }
+                // Compose forwards optional calendar provider credentials as
+                // empty strings when the operator leaves them unset. Trim
+                // surrounding whitespace (a common .env paste artifact) and
+                // treat blank values as absent so the provider stays disabled
+                // instead of looking configured with empty OAuth credentials.
+                for credential in [
+                    &mut config.calendar_google_client_id,
+                    &mut config.calendar_google_client_secret,
+                    &mut config.calendar_microsoft_client_id,
+                    &mut config.calendar_microsoft_client_secret,
+                ] {
+                    if let Some(value) = credential.take() {
+                        let trimmed = value.trim();
+                        if !trimmed.is_empty() {
+                            *credential = Some(trimmed.to_owned());
+                        }
+                    }
+                }
                 // Normalize once here so every consumer (startup logging, both
                 // provider clients, and the provider-status endpoint) derives
                 // redirect URIs without a doubled slash.
@@ -1576,6 +1594,66 @@ mod tests {
         std::env::set_var("RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_ID", "ms-id");
         std::env::set_var("RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET", "ms-secret");
         let config = AppConfig::from_env().expect("valid env must pass");
+        assert_eq!(
+            config.calendar_google_client_id.as_deref(),
+            Some("google-id")
+        );
+        assert_eq!(
+            config.calendar_google_client_secret.as_deref(),
+            Some("google-secret")
+        );
+        assert_eq!(
+            config.calendar_microsoft_client_id.as_deref(),
+            Some("ms-id")
+        );
+        assert_eq!(
+            config.calendar_microsoft_client_secret.as_deref(),
+            Some("ms-secret")
+        );
+        for name in [
+            "RUSTSHARE_CALENDAR_GOOGLE_CLIENT_ID",
+            "RUSTSHARE_CALENDAR_GOOGLE_CLIENT_SECRET",
+            "RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_ID",
+            "RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET",
+        ] {
+            std::env::remove_var(name);
+        }
+    }
+
+    #[test]
+    fn from_env_treats_blank_calendar_provider_credentials_as_unset() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        set_valid_base_env();
+        // Compose injects empty strings for unset optional credentials; they
+        // must not make a provider look configured with blank OAuth details.
+        for blank in ["", "   "] {
+            for name in [
+                "RUSTSHARE_CALENDAR_GOOGLE_CLIENT_ID",
+                "RUSTSHARE_CALENDAR_GOOGLE_CLIENT_SECRET",
+                "RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_ID",
+                "RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET",
+            ] {
+                std::env::set_var(name, blank);
+            }
+            let config =
+                AppConfig::from_env().expect("blank calendar credentials must pass validation");
+            assert!(config.calendar_google_client_id.is_none());
+            assert!(config.calendar_google_client_secret.is_none());
+            assert!(config.calendar_microsoft_client_id.is_none());
+            assert!(config.calendar_microsoft_client_secret.is_none());
+        }
+        // Surrounding whitespace is a paste artifact: trim it so a padded
+        // value stays configured with the actual credential.
+        for (name, value) in [
+            ("RUSTSHARE_CALENDAR_GOOGLE_CLIENT_ID", "  google-id\n"),
+            ("RUSTSHARE_CALENDAR_GOOGLE_CLIENT_SECRET", " google-secret "),
+            ("RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_ID", "\tms-id"),
+            ("RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET", "ms-secret\n"),
+        ] {
+            std::env::set_var(name, value);
+        }
+        let config =
+            AppConfig::from_env().expect("padded calendar credentials must pass validation");
         assert_eq!(
             config.calendar_google_client_id.as_deref(),
             Some("google-id")
