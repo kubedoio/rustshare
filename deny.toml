@@ -35,23 +35,19 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 version = 2
 yanked = "deny"
 ignore = [
-    # rustls-webpki v0.101.7 — pulled in by rustls v0.21.12 via AWS SDK; fixed in v0.103+
-    { id = "RUSTSEC-2026-0098", reason = "rustls-webpki v0.101.7 blocked by AWS SDK rustls 0.21 dependency" },
-    { id = "RUSTSEC-2026-0099", reason = "rustls-webpki v0.101.7 blocked by AWS SDK rustls 0.21 dependency" },
-    { id = "RUSTSEC-2026-0104", reason = "rustls-webpki v0.101.7 blocked by AWS SDK rustls 0.21 dependency" },
-    # rustls v0.21.12 — pulled in by the AWS SDK; both advisories are patched only in
+    # rustls v0.23.45 in the lockfile; both advisories are patched only in
     # rustls 0.23.46+. 0346 is a local, high-privilege Debug-logging exposure of TLS
     # session secrets by custom ClientSessionStore impls; 0349 is a low-severity
-    # post-quantum downgrade in the client key-share predictor. Same blocker as
-    # RUSTSEC-2026-0098/0099/0104 above; re-evaluate when the AWS SDK moves off rustls 0.21.
-    { id = "RUSTSEC-2026-0346", reason = "rustls 0.21.12 via AWS SDK; patched only in 0.23.46+" },
-    { id = "RUSTSEC-2026-0349", reason = "rustls 0.21.12 via AWS SDK; patched only in 0.23.46+" },
-    # Same rustls 0.21.12 blocker, same batch of advisories (2026-10-14): 0347 is an
+    # post-quantum downgrade in the client key-share predictor. Re-evaluate when
+    # rustls is updated to 0.23.46+.
+    { id = "RUSTSEC-2026-0346", reason = "rustls 0.23.45 in lockfile; patched only in 0.23.46+" },
+    { id = "RUSTSEC-2026-0349", reason = "rustls 0.23.45 in lockfile; patched only in 0.23.46+" },
+    # Same rustls 0.23.45 lock, same batch of advisories (2026-10-14): 0347 is an
     # ECH-rejection ordering issue affecting only clients that enable ECH with early
     # application data; 0348 is a Brotli-certificate DoS affecting only builds that
     # enable the non-default `brotli` feature. Neither configuration is used here.
-    { id = "RUSTSEC-2026-0347", reason = "rustls 0.21.12 via AWS SDK; patched only in 0.23.46+" },
-    { id = "RUSTSEC-2026-0348", reason = "rustls 0.21.12 via AWS SDK; patched only in 0.23.46+" },
+    { id = "RUSTSEC-2026-0347", reason = "rustls 0.23.45 in lockfile; patched only in 0.23.46+" },
+    { id = "RUSTSEC-2026-0348", reason = "rustls 0.23.45 in lockfile; patched only in 0.23.46+" },
     # rsa crate — no patch available yet (Marvin Attack timing sidechannel)
     { id = "RUSTSEC-2023-0071", reason = "No patched version of rsa crate available yet" },
     # proc-macro-error2 — unmaintained; pulled in by validator_derive v0.20.0 (latest validator release)
@@ -61,16 +57,8 @@ ignore = [
     # them with jiff/time requires a separate compatibility migration.
     { id = "RUSTSEC-2026-0543", reason = "No patched release; workspace-wide migration from chrono to jiff/time is separate work" },
     { id = "RUSTSEC-2026-0555", reason = "No patched release; timezone support remains on chrono-tz pending the chrono migration" },
-    { id = "RUSTSEC-2026-0559", reason = "No patched release; build-only chrono-tz dependency, removed with the timezone dependency migration" },
     # pin-utils is informationally unmaintained with no patched release; currently transitive through async-imap and AWS Smithy crates.
-    { id = "RUSTSEC-2026-0441", reason = "Locked async-imap 0.11.3 and AWS Smithy need it; remove when async-imap drops pin-utils" },
-    # h2 0.3.27 — final 0.3.x; upstream patched only the 0.4 line (RUSTSEC-2026-0258).
-    # Reached only via the AWS SDK client path (aws-smithy-http-client -> hyper 0.14 ->
-    # RustFS/S3). Low-severity DoS (unbounded empty DATA frames) that requires a
-    # malicious direct HTTP/2 peer; the peer on that path is RustFS/S3, a service this
-    # deployment operates. Re-evaluate when the AWS SDK default moves to hyper 1.x.
-    # The 0.4 instance is updated to 0.4.19 in this same PR.
-    { id = "RUSTSEC-2026-0258", reason = "h2 0.3.27 via AWS SDK hyper-0.14 path; no patched 0.3.x exists (see #281)" },
+    { id = "RUSTSEC-2026-0441", reason = "Locked async-imap 0.12.0 and AWS Smithy need it; remove when async-imap drops pin-utils" },
     # crypto-bigint 0.5.5 is required by p256/p384 0.13 in openidconnect 4.0.1
     # and by the AWS SigV4a path. The advisory fix is 0.7.6, which is semver-
     # incompatible; remove this exception when all consumers support the fixed line.
