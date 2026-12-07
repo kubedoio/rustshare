@@ -1,6 +1,6 @@
 use axum::{
     extract::{Query, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{header, Extensions, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Redirect, Response},
     Json,
 };
@@ -286,6 +286,7 @@ pub async fn mobile_oidc_exchange(
 
 pub async fn oidc_callback(
     State(state): State<AppState>,
+    extensions: Extensions,
     headers: HeaderMap,
     Query(query): Query<OidcCallbackQuery>,
 ) -> Result<Response, (StatusCode, String)> {
@@ -398,7 +399,12 @@ pub async fn oidc_callback(
         .get(header::USER_AGENT)
         .and_then(|value| value.to_str().ok())
         .map(|value| value.to_string());
-    let ip_address = middleware::extract_client_ip(&headers, None).map(|value| value.to_string());
+    let ip_address = middleware::extract_client_ip(
+        &headers,
+        extensions.get::<axum::extract::ConnectInfo<std::net::SocketAddr>>(),
+        &state.trusted_proxies,
+    )
+    .map(|value| value.to_string());
     let (session_token, csrf_token) = create_user_session(
         &state,
         user.id,

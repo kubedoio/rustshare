@@ -46,7 +46,8 @@ const CHILD_SENTINEL_VAR: &str = "RUSTSHARE_DOTENV_ISOLATION_CHILD";
 
 const CHILD_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// libtest substring filter matching exactly the seven DB-backed login tests.
+/// libtest substring filter matching the login test suite: the seven DB-backed
+/// login tests plus the trusted-proxy client-IP router regression.
 const LOGIN_TEST_FILTER: &str = "handlers::auth::tests::login_";
 /// The Argon2 timing-ratio test is excluded from child runs: it is
 /// load-sensitive and the parent process may be running the same test
@@ -409,7 +410,7 @@ fn child_config_and_chat_identity_results_match_with_and_without_env_file() {
     }
 }
 
-/// With an explicit disposable DATABASE_URL, the DB-backed login tests must
+/// With an explicit disposable DATABASE_URL, the login test suite must
 /// pass identically from a directory containing the synthetic `.env` and one
 /// without — proving the supplied URL is used (the `.env` decoy points at a
 /// closed port) and no unrelated `.env` keys are imported. The load-sensitive
@@ -441,9 +442,14 @@ async fn child_login_suite_matches_with_and_without_env_file() {
             dir.display(),
             run.output
         );
+        // This count tracks the number of LOGIN_TEST_FILTER matches minus the
+        // skipped LOGIN_TIMING_TEST_PATH test. Adding a
+        // `handlers::auth::tests::login_*` test requires updating it (or
+        // excluding the new test from the filter if it is not DB-backed).
         assert!(
-            run.output.contains("6 passed; 0 failed"),
-            "expected the six non-timing login tests to run and pass:\n{}",
+            run.output
+                .contains("test result: ok. 7 passed; 0 failed"),
+            "expected the seven non-timing login tests, including the trusted-proxy client-IP router regression, to run and pass:\n{}",
             run.output
         );
         assert_no_dotenv_leak(&run);
