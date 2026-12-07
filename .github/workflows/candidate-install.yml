@@ -65,9 +65,12 @@ jobs:
         [[ "${id}" == "${IMAGE_ID}" || "${id}" == "${ARCHIVE_CONFIG_DIGEST}" || "${id}" == "${ARCHIVE_MANIFEST_DIGEST}" ]]
         [[ "$(docker image inspect "${image}" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" == "${SOURCE_SHA}" ]]
         echo "RUSTSHARE_BACKEND_IMAGE=${image}" >> "$GITHUB_ENV"
+        public_image="ghcr.io/kubedoio/rustshare-backend@${image##*@}"
+        echo "RUSTSHARE_PUBLIC_BACKEND_IMAGE=${public_image}" >> "$GITHUB_ENV"
         echo "PILOT_IMAGE_ID=${id}" >> "$GITHUB_ENV"
         echo "COMPOSE_PROJECT_NAME=candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
-        printf 'SOURCE_SHA=%s\nARCHIVE_ROOT_DIGEST=%s\nINSTALLED_IMAGE_ID=%s\n' "${SOURCE_SHA}" "${ARCHIVE_ROOT_DIGEST}" "${id}" > /tmp/rustshare-pilot-evidence/admission.env
+        printf 'SOURCE_SHA=%s\nARCHIVE_ROOT_DIGEST=%s\nINSTALLED_IMAGE_ID=%s\nQUALIFICATION_BACKEND_IMAGE=%s\nPUBLIC_BACKEND_IMAGE=%s\n' \
+          "${SOURCE_SHA}" "${ARCHIVE_ROOT_DIGEST}" "${id}" "${image}" "${public_image}" > /tmp/rustshare-pilot-evidence/admission.env
         docker image inspect "${image}" > /tmp/installed-inspect.json
         python3 scripts/inspect_pilot_image_archive.py \
           --archive ../artifact/rustshare-backend-pilot.tar --image-tag rustshare-backend:pilot \
@@ -108,8 +111,13 @@ jobs:
     - name: Generate and verify actual core installation bundle
       run: |
         set -euo pipefail
-        ../scripts/package-release-bundle.sh --core-only 0.8.0-alpha.8 "${QUALIFIED_SOURCE_SHA}" "${RUSTSHARE_BACKEND_IMAGE}" /tmp/candidate-bundle
+        ../scripts/package-release-bundle.sh --core-only --public-image "${RUSTSHARE_PUBLIC_BACKEND_IMAGE}" 0.8.0-alpha.8 "${QUALIFIED_SOURCE_SHA}" "${RUSTSHARE_BACKEND_IMAGE}" /tmp/candidate-bundle
         (cd /tmp/candidate-bundle && sha256sum -c rustshare-v0.8.0-alpha.8-deployment-bundle.tar.gz.sha256)
+        bundle_dir="$(mktemp -d)"
+        tar -xzf /tmp/candidate-bundle/rustshare-v0.8.0-alpha.8-deployment-bundle.tar.gz --strip-components=1 -C "${bundle_dir}"
+        test "$(sed -n '1p' "${bundle_dir}/container-images.txt")" = "${RUSTSHARE_PUBLIC_BACKEND_IMAGE}"
+        test "$(sed -n '1p' "${bundle_dir}/container-images.qualification.txt")" = "${RUSTSHARE_BACKEND_IMAGE}"
+        rm -rf "${bundle_dir}"
         cp /tmp/candidate-bundle/*.sha256 /tmp/rustshare-pilot-evidence/
     - name: Install supported core-only release
       env: &id001
@@ -133,6 +141,12 @@ jobs:
         # Tooling changes do not rebuild or modify the qualified container artifact.
         tar -xzf /tmp/candidate-bundle/rustshare-v0.8.0-alpha.8-deployment-bundle.tar.gz --strip-components=1 -C .
         sha256sum -c SHA256SUMS >/tmp/rustshare-pilot-evidence/bundle-content-verification.log
+        # Operators on a clean host use the canonical public reference in
+        # container-images.txt. This runner must install the exact staging
+        # reference recorded at qualification time.
+        qualification_image="$(sed -n '1p' container-images.qualification.txt)"
+        test "${qualification_image}" = "${RUSTSHARE_BACKEND_IMAGE}"
+        export RUSTSHARE_BACKEND_IMAGE="${qualification_image}"
         ./scripts/elembra.sh init --release --core-only
         python3 - <<'PYENV'
         import os
