@@ -188,9 +188,9 @@
 							Save Changes
 						</button>
 						{#if saveMessage}
-							<span class="animate-in fade-in text-xs font-semibold text-green-600"
-								>{saveMessage}</span
-							>
+							<span class="animate-in fade-in text-xs font-semibold text-green-600">
+								{saveMessage}
+							</span>
 						{/if}
 					</div>
 				</div>
@@ -240,11 +240,11 @@
 						<div>
 							<label class="mb-1.5 block text-xs font-bold text-base-content/70" for="wf-body">
 								Email Body
-								<span class="ml-1 font-normal text-base-content/40"
-									>— Variables: <code class="font-mono">{'{{recipient_name}}'}</code>
+								<span class="ml-1 font-normal text-base-content/40">
+									— Variables: <code class="font-mono">{'{{recipient_name}}'}</code>
 									<code class="font-mono">{'{{sender_name}}'}</code>
-									<code class="font-mono">{'{{invite_link}}'}</code></span
-								>
+									<code class="font-mono">{'{{invite_link}}'}</code>
+								</span>
 							</label>
 							<textarea
 								id="wf-body"

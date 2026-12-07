@@ -840,19 +840,23 @@
 							<button
 								type="button"
 								class="btn w-full justify-start btn-ghost btn-sm"
-								onclick={() => uploadInput?.click()}><Download size={14} /> Upload .eml</button
+								onclick={() => uploadInput?.click()}
 							>
-							<a class="btn w-full justify-start btn-ghost btn-sm" href="/settings?tab=mail"
-								><Folder size={14} /> Manage mail accounts</a
-							>
+								<Download size={14} /> Upload .eml
+							</button>
+							<a class="btn w-full justify-start btn-ghost btn-sm" href="/settings?tab=mail">
+								<Folder size={14} /> Manage mail accounts
+							</a>
 							<button
 								type="button"
 								class="btn w-full justify-start btn-ghost btn-sm"
 								onclick={() => {
 									activityOpen = true;
 									overflowOpen = false;
-								}}><Archive size={14} /> Synchronization / Activity</button
+								}}
 							>
+								<Archive size={14} /> Synchronization / Activity
+							</button>
 						</div>
 					{/if}
 				</div>
@@ -863,13 +867,13 @@
 					accept=".eml,message/rfc822"
 					onchange={handleUploadChange}
 				/>
-				<span class="sr-only" aria-live="polite"
-					>{syncing
+				<span class="sr-only" aria-live="polite">
+					{syncing
 						? 'Synchronizing mail'
 						: lastSyncedAt
 							? `Mail synchronized at ${lastSyncedAt.toLocaleTimeString()}`
-							: ''}</span
-				>
+							: ''}
+				</span>
 			</header>
 
 			<div class="grid min-h-0 flex-1 lg:grid-cols-[220px_minmax(300px,360px)_minmax(0,1fr)]">
@@ -889,8 +893,10 @@
 								<button
 									type="button"
 									class="btn mt-2 btn-ghost btn-xs"
-									onclick={() => $foldersQuery.refetch()}>Retry</button
+									onclick={() => $foldersQuery.refetch()}
 								>
+									Retry
+								</button>
 							</div>
 						{:else}
 							{#each $foldersQuery.data ?? [] as folder}
@@ -911,9 +917,9 @@
 											size={15}
 										/>{/if}
 									<span class="min-w-0 flex-1 truncate">{folder.display_name}</span>
-									{#if folder.unseen}<span class="badge badge-sm badge-primary"
-											>{folder.unseen}</span
-										>{/if}
+									{#if folder.unseen}<span class="badge badge-sm badge-primary">
+											{folder.unseen}
+										</span>{/if}
 								</button>
 							{/each}
 						{/if}
@@ -928,10 +934,11 @@
 								aria-current={mailboxView === 'drafts' ? 'page' : undefined}
 								onclick={() => selectMailbox('drafts')}
 							>
-								<FileText size={15} /><span class="flex-1 text-left">Drafts</span
-								>{#if ($draftsQuery.data ?? []).length}<span class="badge badge-sm"
-										>{($draftsQuery.data ?? []).length}</span
-									>{/if}
+								<FileText size={15} /><span class="flex-1 text-left">
+									Drafts
+								</span>{#if ($draftsQuery.data ?? []).length}<span class="badge badge-sm">
+										{($draftsQuery.data ?? []).length}
+									</span>{/if}
 							</button>
 						{/if}
 						<button
@@ -961,8 +968,10 @@
 							type="button"
 							class="btn btn-square btn-ghost btn-xs lg:hidden"
 							aria-label="Back to mailboxes"
-							onclick={() => (mobilePane = 'folders')}><ArrowLeft size={15} /></button
+							onclick={() => (mobilePane = 'folders')}
 						>
+							<ArrowLeft size={15} />
+						</button>
 						<h2 class="min-w-0 flex-1 truncate text-sm font-semibold">
 							{mailboxView === 'drafts'
 								? 'Drafts'
@@ -992,8 +1001,10 @@
 						{:else if $accountMessagesQuery.isError}<div class="p-6 text-center text-sm text-error">
 								Messages could not be loaded.<button
 									class="btn ml-2 btn-ghost btn-xs"
-									onclick={() => $accountMessagesQuery.refetch()}>Retry</button
+									onclick={() => $accountMessagesQuery.refetch()}
 								>
+									Retry
+								</button>
 							</div>
 						{:else if visibleMessages.length === 0}<p
 								class="p-8 text-center text-sm text-base-content/50"
@@ -1026,17 +1037,20 @@
 													class="min-w-0 flex-1 truncate text-sm {message.is_seen === false
 														? 'font-bold'
 														: 'font-medium'}"
-													>{message.from_name || message.from_address || 'Unknown sender'}</span
-												><time class="text-[11px] text-base-content/45"
-													>{formatDate(message.sent_at)}</time
 												>
+													{message.from_name || message.from_address || 'Unknown sender'}
+												</span><time class="text-[11px] text-base-content/45">
+													{formatDate(message.sent_at)}
+												</time>
 											</div>
 											<div class="mt-0.5 flex items-center gap-1">
 												<span
 													class="min-w-0 flex-1 truncate text-xs {message.is_seen === false
 														? 'font-semibold'
-														: 'text-base-content/65'}">{message.subject || '(No subject)'}</span
-												>{#if message.is_flagged}<Star
+														: 'text-base-content/65'}"
+												>
+													{message.subject || '(No subject)'}
+												</span>{#if message.is_flagged}<Star
 														size={12}
 														class="fill-warning text-warning"
 													/>{/if}{#if message.imported_message_id}<Check
@@ -1054,21 +1068,25 @@
 								type="button"
 								class="block w-full border-b border-base-300 p-3 text-left hover:bg-base-200"
 								onclick={() => openDraft(draft)}
-								><p class="truncate text-sm font-semibold">{draft.subject || '(No subject)'}</p>
+							>
+								<p class="truncate text-sm font-semibold">{draft.subject || '(No subject)'}</p>
 								<p class="truncate text-xs text-base-content/50">
 									To: {formatAddresses(draft.to_addresses)}
-								</p></button
-							>{:else}<p class="p-8 text-center text-sm text-base-content/50">No drafts.</p>{/each}
+								</p>
+							</button>{:else}<p class="p-8 text-center text-sm text-base-content/50">
+								No drafts.
+							</p>{/each}
 					{:else}
 						{#each $importedMessagesQuery.data?.messages ?? [] as message (message.id)}<button
 								type="button"
 								class="block w-full border-b border-base-300 p-3 text-left hover:bg-base-200"
 								onclick={() => goto(`/apps/mail/messages/${message.id}`)}
-								><p class="truncate text-sm font-semibold">{message.subject || '(No subject)'}</p>
+							>
+								<p class="truncate text-sm font-semibold">{message.subject || '(No subject)'}</p>
 								<p class="truncate text-xs text-base-content/50">
 									{message.from_name || message.from_address || 'Unknown sender'}
-								</p></button
-							>{:else}<div class="p-8 text-center text-sm text-base-content/50">
+								</p>
+							</button>{:else}<div class="p-8 text-center text-sm text-base-content/50">
 								<p>No saved mail.</p>
 								<p class="mt-1">
 									Open the Remote mailbox and use Save on a message, or archive a folder from the
@@ -1097,26 +1115,34 @@
 								type="button"
 								class="btn btn-square btn-ghost btn-xs lg:hidden"
 								aria-label="Back to messages"
-								onclick={() => (mobilePane = 'list')}><ArrowLeft size={15} /></button
+								onclick={() => (mobilePane = 'list')}
 							>
+								<ArrowLeft size={15} />
+							</button>
 							<button
 								type="button"
 								class="btn btn-ghost btn-sm"
 								onclick={() => openReply('reply')}
-								disabled={!$remoteBodyQuery.data}><Reply size={14} /> Reply</button
+								disabled={!$remoteBodyQuery.data}
 							>
+								<Reply size={14} /> Reply
+							</button>
 							<button
 								type="button"
 								class="btn btn-ghost btn-sm"
 								onclick={() => openReply('reply-all')}
-								disabled={!$remoteBodyQuery.data}><ReplyAll size={14} /> Reply all</button
+								disabled={!$remoteBodyQuery.data}
 							>
+								<ReplyAll size={14} /> Reply all
+							</button>
 							<button
 								type="button"
 								class="btn btn-ghost btn-sm"
 								onclick={() => openReply('forward')}
-								disabled={!$remoteBodyQuery.data}><Forward size={14} /> Forward</button
+								disabled={!$remoteBodyQuery.data}
 							>
+								<Forward size={14} /> Forward
+							</button>
 							<div class="flex-1"></div>
 							<button
 								type="button"
@@ -1125,19 +1151,22 @@
 								title={selectedMessage.is_flagged ? 'Remove star' : 'Star message'}
 								disabled={actionPending}
 								onclick={() => toggleStar(selectedMessage!)}
-								><Star
+							>
+								<Star
 									size={15}
 									class={selectedMessage.is_flagged ? 'fill-warning text-warning' : ''}
-								/></button
-							>
+								/>
+							</button>
 							<button
 								type="button"
 								class="btn btn-square btn-ghost btn-sm"
 								aria-label="Save to RustShare"
 								title="Save to RustShare"
 								disabled={actionPending}
-								onclick={() => (saveOpen = true)}><Check size={15} /></button
+								onclick={() => (saveOpen = true)}
 							>
+								<Check size={15} />
+							</button>
 							<a
 								class="btn btn-square btn-ghost btn-sm"
 								aria-label="Download .eml"
@@ -1147,24 +1176,30 @@
 									selectedMessage.uid,
 									selectedFolder!,
 									uidvalidity
-								)}><Download size={15} /></a
+								)}
 							>
+								<Download size={15} />
+							</a>
 							<button
 								type="button"
 								class="btn btn-square btn-ghost btn-sm"
 								aria-label="Move message"
 								title="Move message"
 								disabled={actionPending}
-								onclick={() => (moveOpen = true)}><Folder size={15} /></button
+								onclick={() => (moveOpen = true)}
 							>
+								<Folder size={15} />
+							</button>
 							<button
 								type="button"
 								class="btn btn-square btn-ghost btn-sm"
 								aria-label="Archive message"
 								title="Archive message"
 								disabled={actionPending}
-								onclick={archiveSelected}><Archive size={15} /></button
+								onclick={archiveSelected}
 							>
+								<Archive size={15} />
+							</button>
 							<button
 								type="button"
 								class="btn btn-square btn-ghost text-error btn-sm"
@@ -1178,8 +1213,10 @@
 										'Message deleted',
 										'Deleted',
 										'Delete'
-									)}><Trash2 size={15} /></button
+									)}
 							>
+								<Trash2 size={15} />
+							</button>
 						</div>
 						{#if !selectedMessage.imported_message_id}
 							<p
@@ -1196,8 +1233,10 @@
 						{:else if $remoteBodyQuery.isError}<div class="p-8 text-center text-sm text-error">
 								Message body could not be loaded.<button
 									class="btn ml-2 btn-ghost btn-xs"
-									onclick={() => $remoteBodyQuery.refetch()}>Retry</button
+									onclick={() => $remoteBodyQuery.refetch()}
 								>
+									Retry
+								</button>
 							</div>
 						{:else if $remoteBodyQuery.data}
 							<div class="p-5">
@@ -1213,9 +1252,9 @@
 											To: {$remoteBodyQuery.data.to.map((address) => address.address).join(', ')}
 										</p>
 									</div>
-									<time class="text-xs text-base-content/50"
-										>{formatDate($remoteBodyQuery.data.date)}</time
-									>
+									<time class="text-xs text-base-content/50">
+										{formatDate($remoteBodyQuery.data.date)}
+									</time>
 								</div>
 								{#if $remoteBodyQuery.data.html}
 									{#if blockedRemoteImages > 0 && !remoteImagesAllowed}
@@ -1226,8 +1265,10 @@
 											<span class="flex-1">Images were blocked to protect your privacy.</span>
 											<button
 												class="btn btn-outline btn-xs"
-												onclick={() => (remoteImagesAllowed = true)}>Load remote images</button
+												onclick={() => (remoteImagesAllowed = true)}
 											>
+												Load remote images
+											</button>
 										</div>
 									{:else if remoteImagesAllowed}
 										<div
@@ -1237,8 +1278,10 @@
 											<span class="flex-1">Remote images loaded for this message.</span>
 											<button
 												class="btn btn-ghost btn-xs"
-												onclick={() => (remoteImagesAllowed = false)}>Block images</button
+												onclick={() => (remoteImagesAllowed = false)}
 											>
+												Block images
+											</button>
 										</div>
 									{/if}
 								{/if}
@@ -1262,17 +1305,19 @@
 														selectedFolder!,
 														uidvalidity
 													)}
-													><Paperclip size={13} class="shrink-0" /><span class="min-w-0 truncate"
-														>{attachment.filename || `Attachment ${attachment.index + 1}`}</span
-													>
+												>
+													<Paperclip size={13} class="shrink-0" /><span class="min-w-0 truncate">
+														{attachment.filename || `Attachment ${attachment.index + 1}`}
+													</span>
 													{#if hasDuplicateFilename($remoteBodyQuery.data.attachments, attachmentIndex)}<span
 															class="badge shrink-0 badge-ghost badge-sm"
-															>#{attachment.index + 1}</span
-														>{/if}
-													<span class="shrink-0 text-base-content/45"
-														>{formatBytes(attachment.size_bytes)}</span
-													></a
-												>{/each}
+														>
+															#{attachment.index + 1}
+														</span>{/if}
+													<span class="shrink-0 text-base-content/45">
+														{formatBytes(attachment.size_bytes)}
+													</span>
+												</a>{/each}
 										</div>
 									</div>{/if}
 							</div>
@@ -1296,8 +1341,10 @@
 								'Marked read',
 								'Marked read',
 								'Mark read'
-							)}>Read</button
+							)}
 					>
+						Read
+					</button>
 					<button
 						class="btn btn-ghost btn-sm"
 						disabled={actionPending}
@@ -1308,8 +1355,10 @@
 								'Marked unread',
 								'Marked unread',
 								'Mark unread'
-							)}>Unread</button
+							)}
 					>
+						Unread
+					</button>
 					<button
 						class="btn btn-ghost btn-sm"
 						disabled={actionPending}
@@ -1319,21 +1368,27 @@
 								'Messages starred',
 								'Starred',
 								'Star'
-							)}>Star</button
+							)}
 					>
+						Star
+					</button>
 					<button
 						class="btn btn-ghost btn-sm"
 						disabled={actionPending}
-						onclick={() => (saveOpen = true)}>Save</button
+						onclick={() => (saveOpen = true)}
 					>
+						Save
+					</button>
 					<button
 						class="btn btn-ghost btn-sm"
 						disabled={actionPending}
-						onclick={() => (moveOpen = true)}>Move</button
+						onclick={() => (moveOpen = true)}
 					>
-					<button class="btn btn-ghost btn-sm" disabled={actionPending} onclick={archiveSelected}
-						>Archive</button
-					>
+						Move
+					</button>
+					<button class="btn btn-ghost btn-sm" disabled={actionPending} onclick={archiveSelected}>
+						Archive
+					</button>
 					<button
 						class="btn btn-ghost text-error btn-sm"
 						disabled={actionPending}
@@ -1344,8 +1399,10 @@
 								'Messages deleted',
 								'Deleted',
 								'Delete'
-							)}>Delete</button
+							)}
 					>
+						Delete
+					</button>
 				</div>
 			{/if}
 		</section>
@@ -1384,8 +1441,10 @@
 		<button
 			class="modal-backdrop"
 			aria-label="Close activity"
-			onclick={() => (activityOpen = false)}>Close</button
+			onclick={() => (activityOpen = false)}
 		>
+			Close
+		</button>
 	</div>
 {/if}
 

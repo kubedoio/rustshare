@@ -253,9 +253,9 @@
 			<div class="grid gap-4">
 				<div class="grid gap-4 sm:grid-cols-2">
 					<div class="flex flex-col gap-1">
-						<label class="text-xs font-semibold text-base-content/70" for="template-key"
-							>Template Key *</label
-						>
+						<label class="text-xs font-semibold text-base-content/70" for="template-key">
+							Template Key *
+						</label>
 						<input
 							id="template-key"
 							type="text"
@@ -269,9 +269,9 @@
 						</p>
 					</div>
 					<div class="flex flex-col gap-1">
-						<label class="text-xs font-semibold text-base-content/70" for="template-name"
-							>Template Name *</label
-						>
+						<label class="text-xs font-semibold text-base-content/70" for="template-name">
+							Template Name *
+						</label>
 						<input
 							id="template-name"
 							type="text"
@@ -284,9 +284,9 @@
 				</div>
 
 				<div class="flex flex-col gap-1">
-					<label class="text-xs font-semibold text-base-content/70" for="module"
-						>Application *</label
-					>
+					<label class="text-xs font-semibold text-base-content/70" for="module">
+						Application *
+					</label>
 					<select
 						id="module"
 						class="select-bordered select select-sm"
@@ -301,9 +301,9 @@
 				</div>
 
 				<div class="flex flex-col gap-1">
-					<label class="text-xs font-semibold text-base-content/70" for="description"
-						>Description</label
-					>
+					<label class="text-xs font-semibold text-base-content/70" for="description">
+						Description
+					</label>
 					<textarea
 						id="description"
 						class="textarea-bordered textarea textarea-sm"
@@ -314,9 +314,9 @@
 
 				<div class="grid gap-4 sm:grid-cols-3">
 					<div class="flex flex-col gap-1">
-						<label class="text-xs font-semibold text-base-content/70" for="create-label"
-							>Create Label</label
-						>
+						<label class="text-xs font-semibold text-base-content/70" for="create-label">
+							Create Label
+						</label>
 						<input
 							id="create-label"
 							type="text"
@@ -334,8 +334,9 @@
 						</select>
 					</div>
 					<div class="flex flex-col gap-1">
-						<label class="text-xs font-semibold text-base-content/70" for="renderer">Renderer</label
-						>
+						<label class="text-xs font-semibold text-base-content/70" for="renderer">
+							Renderer
+						</label>
 						<input
 							id="renderer"
 							type="text"
@@ -345,9 +346,9 @@
 						/>
 					</div>
 					<div class="flex flex-col gap-1">
-						<label class="text-xs font-semibold text-base-content/70" for="visibility-policy"
-							>Visibility Policy</label
-						>
+						<label class="text-xs font-semibold text-base-content/70" for="visibility-policy">
+							Visibility Policy
+						</label>
 						<select
 							id="visibility-policy"
 							class="select-bordered select select-sm"
@@ -370,8 +371,10 @@
 				<div class="flex flex-col gap-1">
 					<label
 						class="text-xs font-semibold text-base-content/70"
-						for="folder-structure-json-array">Folder Structure (JSON array)</label
+						for="folder-structure-json-array"
 					>
+						Folder Structure (JSON array)
+					</label>
 					<textarea
 						id="folder-structure-json-array"
 						class="textarea-bordered textarea font-mono text-xs textarea-sm"
@@ -380,9 +383,9 @@
 				</div>
 
 				<div class="flex flex-col gap-1">
-					<label class="text-xs font-semibold text-base-content/70" for="default-files-json-array"
-						>Default Files (JSON array)</label
-					>
+					<label class="text-xs font-semibold text-base-content/70" for="default-files-json-array">
+						Default Files (JSON array)
+					</label>
 					<textarea
 						id="default-files-json-array"
 						class="textarea-bordered textarea font-mono text-xs textarea-sm"
@@ -393,8 +396,10 @@
 				<div class="flex flex-col gap-1">
 					<label
 						class="text-xs font-semibold text-base-content/70"
-						for="metadata-schema-json-object">Metadata Schema (JSON object)</label
+						for="metadata-schema-json-object"
 					>
+						Metadata Schema (JSON object)
+					</label>
 					<textarea
 						id="metadata-schema-json-object"
 						class="textarea-bordered textarea font-mono text-xs textarea-sm"
@@ -520,9 +525,9 @@
 										checked={value as boolean}
 										onchange={(e) => updateKanbanSetting(key, e.currentTarget.checked)}
 									/>
-									<span class="text-xs text-base-content/80 capitalize"
-										>{key.replace(/_/g, ' ')}</span
-									>
+									<span class="text-xs text-base-content/80 capitalize">
+										{key.replace(/_/g, ' ')}
+									</span>
 								</label>
 							{/each}
 						</div>
@@ -530,9 +535,9 @@
 				</div>
 			{:else}
 				<div class="flex flex-col gap-1">
-					<label class="text-xs font-semibold text-base-content/70" for="module-config-json-object"
-						>Application Config (JSON object)</label
-					>
+					<label class="text-xs font-semibold text-base-content/70" for="module-config-json-object">
+						Application Config (JSON object)
+					</label>
 					<textarea
 						id="module-config-json-object"
 						class="textarea-bordered textarea font-mono text-xs textarea-sm"

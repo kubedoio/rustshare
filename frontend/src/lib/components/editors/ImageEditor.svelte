@@ -261,10 +261,11 @@
 					stroke-width="2"
 					stroke-linecap="round"
 					stroke-linejoin="round"
-					><path d="m21 21-6-6m6 6v-4.8m0 4.8h-4.8" /><path d="M3 16.2V21m0 0h4.8M3 21l6-6" /><path
-						d="M21 7.8V3m0 0h-4.8M21 3l-6 6"
-					/><path d="M3 7.8V3m0 0h4.8M3 3l6 6" /></svg
 				>
+					<path d="m21 21-6-6m6 6v-4.8m0 4.8h-4.8" /><path d="M3 16.2V21m0 0h4.8M3 21l6-6" /><path
+						d="M21 7.8V3m0 0h-4.8M21 3l-6 6"
+					/><path d="M3 7.8V3m0 0h4.8M3 3l6 6" />
+				</svg>
 			</button>
 			<button
 				class="btn btn-ghost btn-sm"
@@ -388,10 +389,11 @@
 							stroke-width="2"
 							stroke-linecap="round"
 							stroke-linejoin="round"
-							><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path
-								d="M7 11V7a5 5 0 0 1 10 0v4"
-							/></svg
 						>
+							<rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path
+								d="M7 11V7a5 5 0 0 1 10 0v4"
+							/>
+						</svg>
 					</button>
 				</div>
 

@@ -254,19 +254,25 @@
 			type="button"
 			class="btn btn-ghost btn-xs"
 			aria-expanded={detailsOpen}
-			onclick={() => (detailsOpen = !detailsOpen)}>Channel details</button
+			onclick={() => (detailsOpen = !detailsOpen)}
 		>
+			Channel details
+		</button>
 		<button
 			type="button"
 			class="btn btn-ghost btn-xs"
 			disabled={loading}
-			onclick={() => void refresh()}>Refresh permissions</button
+			onclick={() => void refresh()}
 		>
+			Refresh permissions
+		</button>
 		{#if loading}<span role="status">Checking channel permissions…</span>{/if}
 		{#if error}<span role="alert" class="text-error">{error}</span>{/if}
 		{#if !loading && !error && channelState && !canPostToChannel(channelState, pubkey)}<span
-				role="status">Posting unavailable for your current channel role.</span
-			>{/if}
+				role="status"
+			>
+				Posting unavailable for your current channel role.
+			</span>{/if}
 	</div>
 	{#if detailsOpen && channelState}
 		{@const state = channelState}
@@ -290,14 +296,15 @@
 								disabled={opPending}
 								onclick={() =>
 									void run((input) => joinChannel(input, channelId), 'Joined channel.')}
-								>Join channel</button
 							>
+								Join channel
+							</button>
 						{/if}
 						{#if state.role !== null}
 							{#if isLastOwner(state.members, pubkey)}
-								<span class="text-base-content/60"
-									>Transfer ownership before leaving — a channel cannot lose its last owner.</span
-								>
+								<span class="text-base-content/60">
+									Transfer ownership before leaving — a channel cannot lose its last owner.
+								</span>
 							{:else}
 								<button
 									type="button"
@@ -305,14 +312,15 @@
 									disabled={opPending}
 									onclick={() =>
 										void run((input) => leaveChannel(input, channelId), 'Left channel.')}
-									>Leave channel</button
 								>
+									Leave channel
+								</button>
 							{/if}
 						{/if}
 						{#if canEditChannelMetadata(state.role) && !editing}
-							<button type="button" class="btn btn-ghost btn-xs" onclick={startEditing}
-								>Edit channel</button
-							>
+							<button type="button" class="btn btn-ghost btn-xs" onclick={startEditing}>
+								Edit channel
+							</button>
 						{/if}
 					</div>
 				{/if}
@@ -343,14 +351,18 @@
 							type="button"
 							class="btn btn-primary btn-xs"
 							disabled={opPending}
-							onclick={() => void saveEdits()}>Save changes</button
+							onclick={() => void saveEdits()}
 						>
+							Save changes
+						</button>
 						<button
 							type="button"
 							class="btn btn-ghost btn-xs"
 							disabled={opPending}
-							onclick={() => (editing = false)}>Cancel</button
+							onclick={() => (editing = false)}
 						>
+							Cancel
+						</button>
 					</div>
 				</section>
 			{/if}
@@ -360,9 +372,9 @@
 				<ul class="max-h-48 overflow-y-auto" aria-label="Channel members">
 					{#each state.members as member (member.pubkey)}
 						<li class="flex gap-2">
-							<span class="truncate font-mono" title={member.pubkey}>{member.pubkey}</span><span
-								>{member.role ?? 'Unknown role'}</span
-							>
+							<span class="truncate font-mono" title={member.pubkey}>{member.pubkey}</span><span>
+								{member.role ?? 'Unknown role'}
+							</span>
 							{#if canRemoveMembers(state.role) && member.pubkey !== pubkey && !state.archived}
 								<button
 									type="button"
@@ -373,8 +385,10 @@
 										void run(
 											(input) => removeChannelMember(input, channelId, member.pubkey),
 											'Member removed.'
-										)}>remove</button
+										)}
 								>
+									remove
+								</button>
 							{/if}
 						</li>
 					{/each}
@@ -391,8 +405,10 @@
 							type="button"
 							class="btn btn-xs"
 							disabled={opPending || !/^[0-9a-fA-F]{64}$/.test(addPubkey.trim())}
-							onclick={() => void addMember()}>Add member</button
+							onclick={() => void addMember()}
 						>
+							Add member
+						</button>
 					</div>
 				{/if}
 			</section>
@@ -403,9 +419,9 @@
 			{#if pendingRetry && !opPending}
 				<div role="status" class="text-warning">
 					<p>The operation’s acceptance is uncertain. Retry only the same signed request.</p>
-					<button type="button" class="btn btn-sm" onclick={() => void retryPending()}
-						>Retry same request</button
-					>
+					<button type="button" class="btn btn-sm" onclick={() => void retryPending()}>
+						Retry same request
+					</button>
 				</div>
 			{/if}
 		</div>

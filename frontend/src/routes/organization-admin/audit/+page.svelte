@@ -42,16 +42,17 @@
 			<table class="table table-zebra">
 				<caption class="sr-only">Organization administrative audit events</caption>
 				<thead><tr><th>Time</th><th>Action</th><th>Actor</th><th>Target</th></tr></thead>
-				<tbody
-					>{#each entries as entry (entry.id)}
-						<tr
-							><td>{new Date(entry.occurred_at).toLocaleString()}</td><td>{entry.action_type}</td
-							><td>{entry.actor_id ?? 'System'}</td><td
-								>{entry.target_type ?? '—'}{entry.target_id ? ` · ${entry.target_id}` : ''}</td
-							></tr
-						>
-					{:else}<tr><td colspan="4" class="text-center">No audit events.</td></tr>{/each}</tbody
-				>
+				<tbody>
+					{#each entries as entry (entry.id)}
+						<tr>
+							<td>{new Date(entry.occurred_at).toLocaleString()}</td><td>
+								{entry.action_type}
+							</td><td>{entry.actor_id ?? 'System'}</td><td>
+								{entry.target_type ?? '—'}{entry.target_id ? ` · ${entry.target_id}` : ''}
+							</td>
+						</tr>
+					{:else}<tr><td colspan="4" class="text-center">No audit events.</td></tr>{/each}
+				</tbody>
 			</table>
 		</div>
 		<div class="flex items-center justify-between">
@@ -63,15 +64,19 @@
 					onclick={() => {
 						page -= 1;
 						void load(page);
-					}}>Previous</button
-				><button
+					}}
+				>
+					Previous
+				</button><button
 					class="btn btn-sm"
 					disabled={page * perPage >= total}
 					onclick={() => {
 						page += 1;
 						void load(page);
-					}}>Next</button
+					}}
 				>
+					Next
+				</button>
 			</div>
 		</div>
 	{/if}

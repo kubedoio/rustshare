@@ -288,13 +288,13 @@
 									· {entry.source_version}{/if}
 							</span>
 							{#if entry.provenance.relative_path}
-								<span class="mt-1 block truncate text-xs text-base-content/50"
-									>{String(entry.provenance.relative_path)}</span
-								>
+								<span class="mt-1 block truncate text-xs text-base-content/50">
+									{String(entry.provenance.relative_path)}
+								</span>
 							{:else if entry.provenance.channel_id}
-								<span class="mt-1 block truncate text-xs text-base-content/50"
-									>Chat channel {String(entry.provenance.channel_id)}</span
-								>
+								<span class="mt-1 block truncate text-xs text-base-content/50">
+									Chat channel {String(entry.provenance.channel_id)}
+								</span>
 							{/if}
 						</button>
 					{/each}
@@ -360,13 +360,13 @@
 								disabled={openingCitation === citation.resource_ref}
 							>
 								<ExternalLink size={16} class="mt-0.5 shrink-0 text-brand-600" />
-								<span class="min-w-0"
-									><span class="block truncate text-sm font-medium">{citation.title}</span><span
+								<span class="min-w-0">
+									<span class="block truncate text-sm font-medium">{citation.title}</span><span
 										class="block truncate text-xs text-base-content/50"
-										>{sourceApplication(citation)} · {citation.location ||
-											citation.resource_ref}</span
-									></span
-								>
+									>
+										{sourceApplication(citation)} · {citation.location || citation.resource_ref}
+									</span>
+								</span>
 							</button>
 						{/each}
 					</div>

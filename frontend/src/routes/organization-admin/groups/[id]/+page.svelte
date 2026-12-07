@@ -208,8 +208,10 @@
 					class="btn btn-ghost btn-sm"
 					type="button"
 					disabled={busy || !appliedMemberSearch}
-					onclick={clearMemberFilter}>Clear filter</button
+					onclick={clearMemberFilter}
 				>
+					Clear filter
+				</button>
 			</form>
 			<form class="flex flex-wrap gap-2" onsubmit={searchMembers} role="search">
 				<label class="sr-only" for="member-search">Search organization users</label>
@@ -229,36 +231,41 @@
 						class="select-bordered select select-sm"
 						bind:value={selectedUser}
 					>
-						<option value="">Choose a user</option
-						>{#each matches as candidate (candidate.id)}<option value={candidate.id}
-								>{candidate.display_name} · {candidate.email}</option
-							>{/each}
+						<option value="">
+							Choose a user
+						</option>{#each matches as candidate (candidate.id)}<option value={candidate.id}>
+								{candidate.display_name} · {candidate.email}
+							</option>{/each}
 					</select>
 					<button
 						class="btn btn-primary btn-sm"
 						disabled={busy || !selectedUser || !!group.archived_at}
-						onclick={addMember}>Add to group</button
+						onclick={addMember}
 					>
+						Add to group
+					</button>
 				</div>
 			{:else if memberSearch}<p class="text-sm text-base-content/70">
 					No matching enabled users. Run search to refresh results.
 				</p>{/if}
 			<div class="overflow-x-auto rounded-lg border border-base-300">
 				<table class="table table-zebra">
-					<caption class="sr-only">Members of {group.name}</caption><thead
-						><tr><th>Name</th><th>Email</th><th>Added</th><th>Action</th></tr></thead
-					><tbody>
-						{#each members as member (member.user_id)}<tr
-								><td>{member.username}</td><td>{member.email}</td><td
-									>{new Date(member.added_at).toLocaleDateString()}</td
-								><td
-									><button
+					<caption class="sr-only">Members of {group.name}</caption><thead>
+						<tr><th>Name</th><th>Email</th><th>Added</th><th>Action</th></tr>
+					</thead><tbody>
+						{#each members as member (member.user_id)}<tr>
+								<td>{member.username}</td><td>{member.email}</td><td>
+									{new Date(member.added_at).toLocaleDateString()}
+								</td><td>
+									<button
 										class="btn btn-error btn-xs"
 										disabled={busy}
-										onclick={() => removeMember(member.user_id)}>Remove</button
-									></td
-								></tr
-							>
+										onclick={() => removeMember(member.user_id)}
+									>
+										Remove
+									</button>
+								</td>
+							</tr>
 						{:else}<tr><td colspan="4" class="text-center">No members.</td></tr>{/each}
 					</tbody>
 				</table>
@@ -266,13 +273,15 @@
 			<div class="flex items-center justify-between">
 				<span>Page {page} of {Math.max(1, Math.ceil(total / perPage))}</span>
 				<div class="flex gap-2">
-					<button class="btn btn-sm" disabled={page <= 1 || busy} onclick={() => (page -= 1)}
-						>Previous</button
-					><button
+					<button class="btn btn-sm" disabled={page <= 1 || busy} onclick={() => (page -= 1)}>
+						Previous
+					</button><button
 						class="btn btn-sm"
 						disabled={page * perPage >= total || busy}
-						onclick={() => (page += 1)}>Next</button
+						onclick={() => (page += 1)}
 					>
+						Next
+					</button>
 				</div>
 			</div>
 		</section>

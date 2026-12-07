@@ -101,8 +101,10 @@
 						<div>
 							<label
 								class="mb-1 block text-xs font-semibold text-base-content/70"
-								for="invite-email">Recipient email</label
+								for="invite-email"
 							>
+								Recipient email
+							</label>
 							<input
 								id="invite-email"
 								type="email"
@@ -115,8 +117,10 @@
 						<p class="text-2xs leading-relaxed text-base-content/40">
 							This will generate a unique invite link powered by the <a
 								href="/admin/workflows"
-								class="text-brand-500 hover:underline">Invite Email workflow</a
-							>.
+								class="text-brand-500 hover:underline"
+							>
+								Invite Email workflow
+							</a>.
 						</p>
 						<button
 							type="button"
@@ -151,16 +155,20 @@
 						<button
 							type="button"
 							class="w-full rounded-xl bg-brand-500 px-4 py-2 text-sm font-bold text-white shadow-sm transition-all hover:bg-brand-600 active:scale-[0.98]"
-							onclick={() => navigator.clipboard.writeText(inviteLink)}>Copy Link</button
+							onclick={() => navigator.clipboard.writeText(inviteLink)}
 						>
+							Copy Link
+						</button>
 						<button
 							type="button"
 							class="w-full text-xs text-base-content/50 hover:text-base-content"
 							onclick={() => {
 								inviteState = 'idle';
 								inviteEmail = '';
-							}}>Invite someone else</button
+							}}
 						>
+							Invite someone else
+						</button>
 					</div>
 				{/if}
 			</div>

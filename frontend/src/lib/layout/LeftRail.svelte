@@ -147,9 +147,9 @@
 					<rect x="22.5" y="19.5" width="3" height="3" fill="currentColor" class="text-base-200" />
 				</svg>{/if}
 			{#if railExpanded}
-				<span class="truncate text-lg font-bold tracking-tight text-base-content"
-					>{productBranding.productName}</span
-				>
+				<span class="truncate text-lg font-bold tracking-tight text-base-content">
+					{productBranding.productName}
+				</span>
 			{/if}
 		</a>
 	</div>
@@ -173,9 +173,9 @@
 			<div class="my-2 border-t border-base-300/50 pt-2">
 				{#if railExpanded}
 					<div class="mb-1 px-3 py-1.5">
-						<span class="text-xs font-semibold tracking-wider text-base-content/40 uppercase"
-							>Applications</span
-						>
+						<span class="text-xs font-semibold tracking-wider text-base-content/40 uppercase">
+							Applications
+						</span>
 					</div>
 				{/if}
 				{#each Array.from({ length: 3 }) as _, i (i)}
@@ -191,9 +191,9 @@
 			<div class="my-2 border-t border-base-300/50 pt-2">
 				{#if railExpanded}
 					<div class="px-3 py-1.5">
-						<span class="text-xs font-semibold tracking-wider text-base-content/40 uppercase"
-							>Applications</span
-						>
+						<span class="text-xs font-semibold tracking-wider text-base-content/40 uppercase">
+							Applications
+						</span>
 					</div>
 					<div class="px-3 py-2">
 						<div class="flex items-center gap-2 text-xs text-error">
@@ -226,9 +226,9 @@
 			<div class="my-2 border-t border-base-300/50 pt-2">
 				{#if railExpanded}
 					<div class="mb-1 px-3 py-1.5">
-						<span class="text-xs font-semibold tracking-wider text-base-content/40 uppercase"
-							>Applications</span
-						>
+						<span class="text-xs font-semibold tracking-wider text-base-content/40 uppercase">
+							Applications
+						</span>
 					</div>
 				{/if}
 				{#each sidebarApplications as application}
