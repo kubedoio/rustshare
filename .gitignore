@@ -81,3 +81,7 @@ rustshare_public_preview_handover/
 
 # Root-level accidental lock files
 /package-lock.json
+
+# Python bytecode from repository scripts
+__pycache__/
+*.py[co]

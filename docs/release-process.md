@@ -472,6 +472,25 @@ tooling commit, includes the isolated restore Compose profile, and explicitly
 excludes Chat from its installation instructions. Verify the archive checksum and
 every internal `SHA256SUMS` entry before installation.
 
+When the backend reference passed on the command line points at a private or
+qualification staging registry, also pass the canonical public reference:
+
+```bash
+scripts/package-release-bundle.sh --core-only \
+  --public-image ghcr.io/kubedoio/rustshare-backend@sha256:DIGEST \
+  0.8.0-alpha.8 SOURCE_SHA \
+  staging.example/private/rustshare-backend@sha256:DIGEST OUTPUT_DIRECTORY
+```
+
+`--public-image` (or the `RUSTSHARE_PUBLIC_BACKEND_IMAGE` environment variable)
+must name the same content digest as the qualified image. The bundle then writes
+the public reference to `container-images.txt`, keeps the qualification
+reference in `container-images.qualification.txt`, and records both in
+`RELEASE-MANIFEST.env`. Operators install from `container-images.txt`; the
+candidate-install runner uses `container-images.qualification.txt` explicitly.
+Calling the script without `--public-image` remains valid and keeps the original
+single-file layout.
+
 For an explicitly authorized core Early Access publication, use the existing
 protected `Pilot Release` publication gate with `qualification_run_id` set to the
 installed producer run. Its promotion admits the retained attested archive and
