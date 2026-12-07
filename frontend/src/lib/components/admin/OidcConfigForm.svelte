@@ -259,9 +259,9 @@
 									<span class="label-text">
 										Client secret
 										{#if storedSecretExists}
-											<span class="ml-1 text-xs text-base-content/50"
-												>(stored - leave blank to keep)</span
-											>
+											<span class="ml-1 text-xs text-base-content/50">
+												(stored - leave blank to keep)
+											</span>
 										{/if}
 									</span>
 								</label>

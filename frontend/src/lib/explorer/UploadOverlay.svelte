@@ -50,9 +50,9 @@
 			></div>
 			<div class="flex-1">
 				<div class="flex items-center justify-between">
-					<span class="text-sm font-medium text-primary"
-						>Uploading {uploadCount} of {uploadTotal}</span
-					>
+					<span class="text-sm font-medium text-primary">
+						Uploading {uploadCount} of {uploadTotal}
+					</span>
 					<span class="text-sm text-primary/70">{Math.round(uploadProgress)}%</span>
 				</div>
 				<progress class="progress mt-1 w-full progress-primary" value={uploadProgress} max="100"

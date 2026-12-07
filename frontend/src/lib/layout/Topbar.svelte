@@ -255,13 +255,14 @@
 				stroke-width="2"
 				stroke-linecap="round"
 				stroke-linejoin="round"
-				><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line
+			>
+				<line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line
 					x1="3"
 					y1="18"
 					x2="21"
 					y2="18"
-				></line></svg
-			>
+				></line>
+			</svg>
 		</button>
 
 		<div class="new-menu-container relative">
@@ -337,10 +338,11 @@
 						{/if}
 					</svg>
 				</div>
-				<span class="capacity-text"
-					>{formatFileSize(totalSizeUsed)}{#if storageQuota}<span class="capacity-divider">/</span
-						>{formatFileSize(storageQuota)}{/if}</span
-				>
+				<span class="capacity-text">
+					{formatFileSize(totalSizeUsed)}{#if storageQuota}<span class="capacity-divider">
+							/
+						</span>{formatFileSize(storageQuota)}{/if}
+				</span>
 			</div>
 		{/if}
 

@@ -106,8 +106,9 @@
 							<input id="grp-name" type="text" class="input-bordered input" bind:value={editName} />
 						</div>
 						<div class="form-control">
-							<label class="label" for="grp-desc"><span class="label-text">Description</span></label
-							>
+							<label class="label" for="grp-desc">
+								<span class="label-text">Description</span>
+							</label>
 							<textarea
 								id="grp-desc"
 								class="textarea-bordered textarea"

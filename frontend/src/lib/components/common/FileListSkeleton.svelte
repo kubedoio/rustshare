@@ -13,28 +13,34 @@
 				<th class="w-10 px-4 py-2 text-left"></th>
 				<th
 					class="w-12 px-2 py-2 text-left text-meta font-semibold tracking-wider text-base-content/60 uppercase"
-					>Preview</th
 				>
+					Preview
+				</th>
 				<th
 					class="px-4 py-2 text-left text-meta font-semibold tracking-wider text-base-content/60 uppercase"
-					>Name</th
 				>
+					Name
+				</th>
 				<th
 					class="hidden px-4 py-2 text-left text-meta font-semibold tracking-wider text-base-content/60 uppercase md:table-cell"
-					>Type</th
 				>
+					Type
+				</th>
 				<th
 					class="hidden px-4 py-2 text-left text-meta font-semibold tracking-wider text-base-content/60 uppercase sm:table-cell"
-					>Size</th
 				>
+					Size
+				</th>
 				<th
 					class="hidden px-4 py-2 text-left text-meta font-semibold tracking-wider text-base-content/60 uppercase lg:table-cell"
-					>Modified</th
 				>
+					Modified
+				</th>
 				<th
 					class="hidden px-4 py-2 text-left text-meta font-semibold tracking-wider text-base-content/60 uppercase xl:table-cell"
-					>Status</th
 				>
+					Status
+				</th>
 				<th class="w-10 px-4 py-2"></th>
 			</tr>
 		</thead>

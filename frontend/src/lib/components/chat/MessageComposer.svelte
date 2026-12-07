@@ -317,11 +317,13 @@
 				type="button"
 				class="btn btn-sm"
 				disabled={!postingAllowed || signingKey === null}
-				onclick={() => send(true)}>Retry same message</button
+				onclick={() => send(true)}
 			>
-			<button type="button" class="btn btn-ghost btn-sm" onclick={discardPending}
-				>Discard local copy</button
-			>
+				Retry same message
+			</button>
+			<button type="button" class="btn btn-ghost btn-sm" onclick={discardPending}>
+				Discard local copy
+			</button>
 		</div>
 	{/if}
 	{#if !postingAllowed}<p role="status" class="mb-2 text-sm text-base-content/60">

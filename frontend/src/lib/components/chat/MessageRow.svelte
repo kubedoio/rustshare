@@ -243,8 +243,10 @@
 											onclick={() => {
 												reactionPickerOpen = false;
 												onReact(emoji);
-											}}>{emoji}</button
+											}}
 										>
+											{emoji}
+										</button>
 									{/each}
 								</span>
 							{/if}

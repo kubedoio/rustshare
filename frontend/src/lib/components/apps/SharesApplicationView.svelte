@@ -285,8 +285,9 @@
 									{#if selectedShare.expires_at}
 										<div class="mt-2 flex items-center justify-between">
 											<span>Expires</span>
-											<span class="font-medium">{formatAbsoluteDate(selectedShare.expires_at)}</span
-											>
+											<span class="font-medium">
+												{formatAbsoluteDate(selectedShare.expires_at)}
+											</span>
 										</div>
 									{/if}
 								</div>
@@ -335,9 +336,9 @@
 			</p>
 		</div>
 		<div class="flex justify-between">
-			<button class="btn btn-ghost btn-sm" onclick={() => (showNewShareModal = false)}
-				>Cancel</button
-			>
+			<button class="btn btn-ghost btn-sm" onclick={() => (showNewShareModal = false)}>
+				Cancel
+			</button>
 			<button class="btn btn-primary btn-sm" onclick={handleBrowseFiles}> Open Files </button>
 		</div>
 	</div>

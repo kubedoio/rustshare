@@ -18,8 +18,9 @@
 {#if application && setting}
 	<div class="mx-auto max-w-4xl">
 		<div class="mb-6">
-			<a href="/settings" class="text-sm text-base-content/60 hover:text-base-content">← Settings</a
-			>
+			<a href="/settings" class="text-sm text-base-content/60 hover:text-base-content">
+				← Settings
+			</a>
 			<h1 class="mt-3 text-2xl font-semibold text-base-content">
 				{setting.label ?? `${application.displayName} settings`}
 			</h1>

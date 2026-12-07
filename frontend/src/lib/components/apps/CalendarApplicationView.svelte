@@ -763,8 +763,9 @@
 					>
 						<ChevronLeft size={16} />
 					</button>
-					<span class="min-w-40 text-center text-sm font-semibold text-base-content">{heading}</span
-					>
+					<span class="min-w-40 text-center text-sm font-semibold text-base-content">
+						{heading}
+					</span>
 					<button
 						type="button"
 						class="btn btn-ghost btn-sm"

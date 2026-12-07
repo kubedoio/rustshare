@@ -124,9 +124,9 @@
 				</div>
 
 				<div class="form-control">
-					<label class="label" for="display_name"
-						><span class="label-text">Display Name</span></label
-					>
+					<label class="label" for="display_name">
+						<span class="label-text">Display Name</span>
+					</label>
 					<input
 						id="display_name"
 						type="text"

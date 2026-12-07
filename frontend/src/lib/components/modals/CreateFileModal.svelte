@@ -132,9 +132,9 @@
 
 	<!-- Filename Section -->
 	<div>
-		<label class="mb-2 block text-sm font-medium text-base-content/80" for="filename"
-			>Filename</label
-		>
+		<label class="mb-2 block text-sm font-medium text-base-content/80" for="filename">
+			Filename
+		</label>
 		<input
 			id="filename"
 			type="text"
