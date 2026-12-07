@@ -903,6 +903,7 @@ async fn setup_app_state(pool: PgPool) -> (AppState, ChatIdentityStore, Arc<Chat
         ai_service: None,
         upload_service: None,
         rate_limit_config: Arc::new(rustshare_server::middleware::RateLimitConfig::new()),
+        trusted_proxies: Arc::new(rustshare_server::middleware::TrustedProxies::empty()),
         secret_key,
         oidc_runtime_cache: rustshare_server::oidc_runtime::OidcRuntimeCache::new(),
         poll_rate_limiter: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),

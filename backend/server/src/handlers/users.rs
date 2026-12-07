@@ -2,7 +2,7 @@
 
 use axum::{
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    http::{Extensions, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -130,6 +130,7 @@ pub async fn update_user_password(
         user_id,
         session_id,
     }: AuthenticatedSession,
+    extensions: Extensions,
     headers: HeaderMap,
     Json(req): Json<UpdatePasswordRequest>,
 ) -> Result<Response, AppError> {
@@ -203,8 +204,12 @@ pub async fn update_user_password(
     let user_agent = headers
         .get(axum::http::header::USER_AGENT)
         .and_then(|value| value.to_str().ok());
-    let ip_address =
-        crate::middleware::extract_client_ip(&headers, None).map(|value| value.to_string());
+    let ip_address = crate::middleware::extract_client_ip(
+        &headers,
+        extensions.get::<axum::extract::ConnectInfo<std::net::SocketAddr>>(),
+        &state.trusted_proxies,
+    )
+    .map(|value| value.to_string());
 
     if let Err(error) = state
         .metadata_store
@@ -290,6 +295,7 @@ pub async fn delete_user_session(
         user_id,
         session_id: current_session_id,
     }: AuthenticatedSession,
+    extensions: Extensions,
     headers: HeaderMap,
     axum::extract::Path(session_id): axum::extract::Path<uuid::Uuid>,
 ) -> Result<Response, AppError> {
@@ -322,8 +328,12 @@ pub async fn delete_user_session(
             let user_agent = headers
                 .get(axum::http::header::USER_AGENT)
                 .and_then(|value| value.to_str().ok());
-            let ip_address =
-                crate::middleware::extract_client_ip(&headers, None).map(|value| value.to_string());
+            let ip_address = crate::middleware::extract_client_ip(
+                &headers,
+                extensions.get::<axum::extract::ConnectInfo<std::net::SocketAddr>>(),
+                &state.trusted_proxies,
+            )
+            .map(|value| value.to_string());
             let description = "Revoked browser session";
 
             if let Err(error) = state

@@ -3,18 +3,24 @@
 //! # Reverse Proxy Support
 //!
 //! The server supports deployment behind reverse proxies (nginx, Cloudflare, AWS ALB, etc.).
-//! Rate limiting automatically extracts real client IPs from standard proxy headers:
+//! Rate limiting and login security events extract the real client IP from standard proxy
+//! headers, but **only when the immediate peer is a configured trusted proxy**:
 //!
-//! - **X-Forwarded-For**: Takes leftmost non-private IP (most common)
-//! - **X-Real-IP**: Used by nginx and Cloudflare
-//! - **Forwarded**: RFC 7239 standard header
-//! - **Direct connection**: Falls back to ConnectInfo when no proxy headers present
+//! - `RUSTSHARE_TRUSTED_PROXY_CIDRS` — comma-separated CIDRs of trusted proxies
+//!   (empty by default, which trusts no proxy).
+//! - **X-Forwarded-For**: walked right-to-left, skipping trusted proxy hops. The
+//!   first non-trusted hop is the client; it may be a private/loopback LAN address.
+//! - **X-Real-IP**: fallback only when `X-Forwarded-For` is absent.
+//! - **Forwarded**: RFC 7239 fallback when the headers above are absent.
+//! - **Direct connection**: used when the peer is untrusted or no forwarded hop is usable.
 //!
 //! ## Security
 //!
-//! - Private/loopback IPs in headers are rejected (prevents spoofing)
-//! - Header values are validated and sanitized
-//! - IP extraction source is logged for debugging
+//! - Forwarded headers are never trusted without a known, trusted peer, so a
+//!   client cannot spoof its address by sending them directly.
+//! - Malformed header values terminate the walk and fall back to the immediate
+//!   peer instead of trusting entries further left.
+//! - IP extraction source is logged for debugging.
 //!
 //! ## Proxy Configuration Examples
 //!
@@ -27,13 +33,17 @@
 //!     proxy_set_header Host $host;
 //! }
 //! ```
+//! Set `RUSTSHARE_TRUSTED_PROXY_CIDRS` to the network nginx connects from
+//! (for the bundled Compose stack, the proxy network CIDR). The immediate peer
+//! must be in that set before any forwarded header is honored.
 //!
 //! ### Cloudflare
 //! - X-Forwarded-For is automatically set by Cloudflare
-//! - No additional configuration required
+//! - Add Cloudflare's egress ranges to `RUSTSHARE_TRUSTED_PROXY_CIDRS`
 //!
 //! ### AWS Application Load Balancer
 //! - X-Forwarded-For is automatically set
+//! - Add the load balancer subnet CIDRs to `RUSTSHARE_TRUSTED_PROXY_CIDRS`
 //! - Ensure target group health checks are configured
 //!
 
