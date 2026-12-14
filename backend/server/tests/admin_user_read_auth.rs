@@ -159,7 +159,8 @@ async fn login_lockout_engages_via_trusted_proxy_forwarded_client_ip() {
     // earlier run cannot leave a half-engaged block behind.
     let user_id = Uuid::new_v4();
     let email = format!("lockout_{user_id}@example.com");
-    let password_hash = rustshare_auth::PasswordHasher::hash("correct horse battery staple")
+    let fixture_password = format!("fixture-password-{user_id}");
+    let password_hash = rustshare_auth::PasswordHasher::hash(&fixture_password)
         .expect("fixture password must hash");
     insert_login_user(&pool, user_id, &email, &password_hash).await;
     clear_login_attempts(&pool).await;
