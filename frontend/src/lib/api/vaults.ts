@@ -1,4 +1,5 @@
 import { ApiClient, getCsrfToken } from './client';
+import { getApiBaseUrl } from './base-url';
 import { ApiError } from './types';
 import type {
 	Vault,
@@ -12,9 +13,7 @@ import type {
 	RenameVaultFileRequest
 } from './types';
 
-const VAULT_SYNC_BASE_URL =
-	(import.meta.env.VITE_API_URL || 'http://localhost:8080/api/v1').replace(/\/api\/v1$/, '') +
-	'/api/vault-sync/v1';
+const VAULT_SYNC_BASE_URL = getApiBaseUrl().replace(/\/api\/v1$/, '') + '/api/vault-sync/v1';
 const vaultSyncClient = new ApiClient(VAULT_SYNC_BASE_URL);
 
 export async function createVault(req: CreateVaultRequest): Promise<Vault> {
