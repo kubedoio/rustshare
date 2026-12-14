@@ -204,6 +204,7 @@ fi
 
 BACKUP_FILE="${ENV_FILE}.backup.$(date +%Y%m%d%H%M%S)"
 cp "${ENV_FILE}" "${BACKUP_FILE}"
+chmod 600 "${BACKUP_FILE}"
 info ".env backed up to ${BACKUP_FILE}"
 
 # Remember the original POSTGRES_PASSWORD so we can detect whether it was

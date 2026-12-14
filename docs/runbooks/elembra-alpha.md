@@ -286,13 +286,11 @@ the base volumes (`docker compose down` without `-v`) and only reset the
 
 **Existing deployments (created before fail-closed Buzz credentials):** a
 `buzz-postgres` volume that was initialized with the old well-known `buzz_dev`
-default keeps that password inside the volume. On the next
-`./scripts/elembra.sh init`, `scripts/pre-flight.sh` generates fresh BUZZ
-credentials into `.env`, and the new `BUZZ_POSTGRES_PASSWORD` will no longer
-match the existing volume. Either pin `BUZZ_POSTGRES_PASSWORD=buzz_dev` in
-`.env` to preserve the existing volumes, or reset the `buzz-*` volumes (see
-"Teardown" in §2.5) and let pre-flight generate fresh credentials for cleanly
-re-initialized datastores.
+default keeps that password inside the volume, so the fresh credentials
+`scripts/pre-flight.sh` generates on the next `./scripts/elembra.sh init` will
+not match the existing datastores. Reset the `buzz-*` volumes (see "Teardown"
+in §2.5) and run `./scripts/elembra.sh init --with-chat` again; the generated
+credentials then apply to cleanly re-initialized datastores.
 
 The Ask provider is optional: with `ELEMBRA_LLM_API_KEY` unset the Chat
 status surface reports `ask_available=false` and Ask returns 503 — clean,
