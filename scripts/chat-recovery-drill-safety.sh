@@ -69,7 +69,12 @@ publish_recovery_evidence() {
 cleanup_recovery_project() {
 	local repo_root="$1" project="$2" worktree="$3" relay_image="$4"
 	local down_failed=false existing kind
-	RECOVERY_RELAY_IMAGE="${relay_image}" docker compose --project-name "${project}" --profile chat \
+	# Throwaway Buzz credentials: `down` only needs the files to interpolate.
+	RECOVERY_RELAY_IMAGE="${relay_image}" \
+		BUZZ_POSTGRES_PASSWORD=drill-cleanup-only \
+		BUZZ_RUSTFS_ACCESS_KEY=drill-cleanup-only \
+		BUZZ_RUSTFS_SECRET_KEY=drill-cleanup-only \
+		docker compose --project-name "${project}" --profile chat \
 		-f "${worktree}/docker-compose.yml" \
 		-f "${worktree}/docker-compose.alpha.yml" \
 		-f "${worktree}/docker-compose.dogfood.yml" \

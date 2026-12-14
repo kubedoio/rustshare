@@ -98,7 +98,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: buzz
-      POSTGRES_PASSWORD: ${BUZZ_POSTGRES_PASSWORD:-buzz_dev}
+      POSTGRES_PASSWORD: ${BUZZ_POSTGRES_PASSWORD:?BUZZ_POSTGRES_PASSWORD must be set - run scripts/elembra.sh init --with-chat}
       POSTGRES_DB: buzz
       PGDATA: /var/lib/postgresql/data
     volumes:
@@ -124,8 +124,8 @@ services:
     image: rustfs/rustfs@sha256:8cc9801755448b71a786705ce76692c77e14936cccd87cf2fc31842e58f4d1ff
     restart: unless-stopped
     environment:
-      RUSTFS_ROOT_USER: ${BUZZ_RUSTFS_ACCESS_KEY:-buzz_dev}
-      RUSTFS_ROOT_PASSWORD: ${BUZZ_RUSTFS_SECRET_KEY:-buzz_dev_secret}
+      RUSTFS_ROOT_USER: ${BUZZ_RUSTFS_ACCESS_KEY:?BUZZ_RUSTFS_ACCESS_KEY must be set - run scripts/elembra.sh init --with-chat}
+      RUSTFS_ROOT_PASSWORD: ${BUZZ_RUSTFS_SECRET_KEY:?BUZZ_RUSTFS_SECRET_KEY must be set - run scripts/elembra.sh init --with-chat}
       RUSTFS_DATA_DIR: /data
       RUSTFS_LOGS_DIR: /logs
     volumes:
@@ -144,14 +144,14 @@ services:
       buzz-rustfs:
         condition: service_healthy
     environment:
-      BUZZ_RUSTFS_ACCESS_KEY: ${BUZZ_RUSTFS_ACCESS_KEY:-buzz_dev}
-      BUZZ_RUSTFS_SECRET_KEY: ${BUZZ_RUSTFS_SECRET_KEY:-buzz_dev_secret}
+      BUZZ_RUSTFS_ACCESS_KEY: ${BUZZ_RUSTFS_ACCESS_KEY:?BUZZ_RUSTFS_ACCESS_KEY must be set - run scripts/elembra.sh init --with-chat}
+      BUZZ_RUSTFS_SECRET_KEY: ${BUZZ_RUSTFS_SECRET_KEY:?BUZZ_RUSTFS_SECRET_KEY must be set - run scripts/elembra.sh init --with-chat}
     entrypoint: /bin/sh
     command:
       - -c
       - >-
         rc alias set local http://buzz-rustfs:9000
-        $${BUZZ_RUSTFS_ACCESS_KEY:-buzz_dev} $${BUZZ_RUSTFS_SECRET_KEY:-buzz_dev_secret}
+        $${BUZZ_RUSTFS_ACCESS_KEY:?BUZZ_RUSTFS_ACCESS_KEY must be set - run scripts/elembra.sh init --with-chat} $${BUZZ_RUSTFS_SECRET_KEY:?BUZZ_RUSTFS_SECRET_KEY must be set - run scripts/elembra.sh init --with-chat}
         && rc bucket create local/buzz-media --ignore-existing --quiet
 
   buzz-relay:
@@ -167,7 +167,7 @@ services:
     image: ${BUZZ_RELAY_IMAGE:?load config/buzz-compatibility.env before starting the Alpha stack}
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgres://buzz:${BUZZ_POSTGRES_PASSWORD:-buzz_dev}@buzz-postgres:5432/buzz
+      DATABASE_URL: postgres://buzz:${BUZZ_POSTGRES_PASSWORD:?BUZZ_POSTGRES_PASSWORD must be set - run scripts/elembra.sh init --with-chat}@buzz-postgres:5432/buzz
       REDIS_URL: redis://buzz-redis:6379
       RELAY_URL: ${BUZZ_RELAY_URL:-ws://localhost:7447}
       BUZZ_BIND_ADDR: 0.0.0.0:7447
@@ -189,8 +189,8 @@ services:
       RELAY_TRUSTED_SERVICE_PUBKEYS: ${BUZZ_RELAY_OWNER_PUBKEY:-}
       BUZZ_RELAY_PRIVATE_KEY: ${BUZZ_RELAY_PRIVATE_KEY:-}
       BUZZ_S3_ENDPOINT: http://buzz-rustfs:9000
-      BUZZ_S3_ACCESS_KEY: ${BUZZ_RUSTFS_ACCESS_KEY:-buzz_dev}
-      BUZZ_S3_SECRET_KEY: ${BUZZ_RUSTFS_SECRET_KEY:-buzz_dev_secret}
+      BUZZ_S3_ACCESS_KEY: ${BUZZ_RUSTFS_ACCESS_KEY:?BUZZ_RUSTFS_ACCESS_KEY must be set - run scripts/elembra.sh init --with-chat}
+      BUZZ_S3_SECRET_KEY: ${BUZZ_RUSTFS_SECRET_KEY:?BUZZ_RUSTFS_SECRET_KEY must be set - run scripts/elembra.sh init --with-chat}
       BUZZ_S3_BUCKET: buzz-media
     depends_on:
       buzz-postgres:

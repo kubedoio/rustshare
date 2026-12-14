@@ -162,6 +162,11 @@ SECRET_SPECS=(
 	"RUSTFS_ROOT_USER|access_key|4|rustfsadmin"
 	"RUSTFS_ROOT_PASSWORD|password|16|rustfsadmin"
 	"RUSTSHARE_DEMO_VIEWER_PASSWORD|password|12|"
+	# Bundled Buzz Chat backing services (docker-compose.alpha.yml fails
+	# closed when these are unset).
+	"BUZZ_POSTGRES_PASSWORD|password|16|buzz_dev"
+	"BUZZ_RUSTFS_ACCESS_KEY|access_key|4|buzz_dev"
+	"BUZZ_RUSTFS_SECRET_KEY|password|16|buzz_dev|buzz_dev_secret"
 )
 
 # Variables that docker-compose requires but are not secrets (we just check presence)

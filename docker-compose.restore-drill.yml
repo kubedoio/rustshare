@@ -6,7 +6,7 @@ services:
   postgres:
     # Must match the base compose image: the v0.7.0 schema uses the pgvector
     # "vector" extension, which stock postgres images do not provide.
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b
     environment:
       POSTGRES_DB: rustshare
       POSTGRES_USER: rustshare
@@ -83,7 +83,7 @@ services:
         condition: service_healthy
 
   nginx:
-    image: nginx:alpine
+    image: nginx@sha256:785835ea65db4bba6f021acc0f3be91b0fef76a53fe41f8588c6698d2aed0606
     ports:
       - "127.0.0.1:${RESTORE_DRILL_NGINX_HOST_PORT:-18080}:80"
     volumes:
