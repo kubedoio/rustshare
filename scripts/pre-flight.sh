@@ -94,6 +94,7 @@ env_update_or_set() {
 		printf '%s=%s\n' "${key}" "${value}" >> "${ENV_FILE}"
 		rm -f "${tmp_file}"
 	fi
+	chmod 600 "${ENV_FILE}"
 }
 
 # Rebuild a postgres(ql):// URL with a new password, preserving user, host,
@@ -190,6 +191,7 @@ if [[ ! -f "${ENV_FILE}" ]]; then
 	if [[ -f "${REPO_ROOT}/.env.example" ]]; then
 		warn ".env not found — copying from .env.example"
 		cp "${REPO_ROOT}/.env.example" "${ENV_FILE}"
+		chmod 600 "${ENV_FILE}"
 	else
 		error ".env not found and .env.example is missing. Cannot continue."
 		exit 1

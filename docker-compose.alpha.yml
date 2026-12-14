@@ -151,7 +151,7 @@ services:
       - -c
       - >-
         rc alias set local http://buzz-rustfs:9000
-        $${BUZZ_RUSTFS_ACCESS_KEY:?BUZZ_RUSTFS_ACCESS_KEY must be set - run scripts/elembra.sh init --with-chat} $${BUZZ_RUSTFS_SECRET_KEY:?BUZZ_RUSTFS_SECRET_KEY must be set - run scripts/elembra.sh init --with-chat}
+        $${BUZZ_RUSTFS_ACCESS_KEY:?BUZZ_RUSTFS_ACCESS_KEY must be set} $${BUZZ_RUSTFS_SECRET_KEY:?BUZZ_RUSTFS_SECRET_KEY must be set}
         && rc bucket create local/buzz-media --ignore-existing --quiet
 
   buzz-relay:
