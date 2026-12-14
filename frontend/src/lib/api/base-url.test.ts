@@ -5,9 +5,20 @@ async function importBaseUrl() {
 	return await import('./base-url');
 }
 
+afterEach(() => {
+	vi.unstubAllEnvs();
+});
+
 describe('getApiBaseUrl', () => {
 	it('defaults to /api/v1 when VITE_API_URL is not set', async () => {
 		vi.stubEnv('VITE_API_URL', '');
+		const { getApiBaseUrl } = await importBaseUrl();
+
+		expect(getApiBaseUrl()).toBe('/api/v1');
+	});
+
+	it('treats a whitespace-only VITE_API_URL as unset', async () => {
+		vi.stubEnv('VITE_API_URL', '   ');
 		const { getApiBaseUrl } = await importBaseUrl();
 
 		expect(getApiBaseUrl()).toBe('/api/v1');
@@ -19,6 +30,23 @@ describe('getApiBaseUrl', () => {
 
 		expect(getApiBaseUrl()).toBe('https://api.example.com/api/v1');
 	});
+
+	it('returns a relative configured VITE_API_URL verbatim', async () => {
+		vi.stubEnv('VITE_API_URL', '/custom/api');
+		const { getApiBaseUrl } = await importBaseUrl();
+
+		expect(getApiBaseUrl()).toBe('/custom/api');
+	});
+
+	it.each(['foo bar', 'ftp://h/api/v1', 'foo', '//cdn.example/api/v1'])(
+		'ignores malformed VITE_API_URL value %j',
+		async (value) => {
+			vi.stubEnv('VITE_API_URL', value);
+			const { getApiBaseUrl } = await importBaseUrl();
+
+			expect(getApiBaseUrl()).toBe('/api/v1');
+		}
+	);
 });
 
 describe('resolveApiUrl', () => {
@@ -44,8 +72,14 @@ describe('resolveApiUrl', () => {
 			'https://api.example.com/api/v1/api/ws'
 		);
 	});
-});
 
-afterEach(() => {
-	vi.unstubAllEnvs();
+	it.each(['foo bar', 'ftp://h/api/v1', 'foo', '//cdn.example/api/v1'])(
+		'neither throws nor produces a garbage origin for malformed env value %j',
+		async (value) => {
+			vi.stubEnv('VITE_API_URL', value);
+			const { resolveApiUrl } = await importBaseUrl();
+
+			expect(resolveApiUrl('/api/ws', { origin: 'https://host' })).toBe('wss://host/api/ws');
+		}
+	);
 });

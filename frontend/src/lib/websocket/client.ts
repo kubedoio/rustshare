@@ -247,6 +247,13 @@ export function getWebSocketClient(): WebSocketClient {
 }
 
 function resolveCanonicalWebSocketUrl(rawWsUrl?: string, rawApiUrl?: string): string {
+	if (typeof window === 'undefined') {
+		// Non-browser context (e.g. SSR prerender): no page origin to resolve
+		// against. The client only connects from the browser, so return the
+		// path unresolved rather than crashing on window.location.
+		return '/api/ws';
+	}
+
 	const fallback = resolveApiUrl('/api/ws', window.location);
 
 	const candidates = [rawWsUrl, rawApiUrl, getApiBaseUrl()].filter(

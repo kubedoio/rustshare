@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WebSocketClient } from './client';
+import { WebSocketClient, disconnectWebSocket, getWebSocketClient } from './client';
 import type { WebSocketEvent, WebSocketEventType } from './events';
 
 describe('WebSocketClient diagnostics', () => {
@@ -103,5 +103,38 @@ describe('WebSocketClient diagnostics', () => {
 		);
 		expect(JSON.stringify(error.mock.calls)).not.toContain(secret);
 		expect(error.mock.calls).toContainEqual(['[WebSocket] Failed to create connection']);
+	});
+});
+
+describe('canonical WebSocket URL resolution', () => {
+	afterEach(() => {
+		disconnectWebSocket();
+		vi.unstubAllEnvs();
+	});
+
+	function resolvedUrl(): string {
+		const client = getWebSocketClient();
+		return (client as unknown as { url: string }).url;
+	}
+
+	it('falls back to the page origin /api/ws with a ws scheme when no env is set', () => {
+		vi.stubEnv('VITE_WS_URL', '');
+		vi.stubEnv('VITE_API_URL', '');
+
+		expect(resolvedUrl()).toBe('ws://localhost:3000/api/ws');
+	});
+
+	it('prefers VITE_WS_URL over VITE_API_URL and the default base', () => {
+		vi.stubEnv('VITE_WS_URL', 'https://ws.example/api/ws');
+		vi.stubEnv('VITE_API_URL', 'https://api.example.com/api/v1');
+
+		expect(resolvedUrl()).toBe('wss://ws.example/api/ws');
+	});
+
+	it('rewrites an absolute VITE_API_URL /api/v1 base to /api/ws', () => {
+		vi.stubEnv('VITE_WS_URL', '');
+		vi.stubEnv('VITE_API_URL', 'https://api.example.com/api/v1');
+
+		expect(resolvedUrl()).toBe('wss://api.example.com/api/ws');
 	});
 });
