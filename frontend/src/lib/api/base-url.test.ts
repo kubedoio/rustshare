@@ -38,6 +38,13 @@ describe('getApiBaseUrl', () => {
 		expect(getApiBaseUrl()).toBe('/custom/api');
 	});
 
+	it('accepts an uppercase-scheme absolute VITE_API_URL verbatim', async () => {
+		vi.stubEnv('VITE_API_URL', 'HTTPS://api.example.com/api/v1');
+		const { getApiBaseUrl } = await importBaseUrl();
+
+		expect(getApiBaseUrl()).toBe('HTTPS://api.example.com/api/v1');
+	});
+
 	it.each(['foo bar', 'ftp://h/api/v1', 'foo', '//cdn.example/api/v1'])(
 		'ignores malformed VITE_API_URL value %j',
 		async (value) => {

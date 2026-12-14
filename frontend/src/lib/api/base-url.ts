@@ -10,7 +10,7 @@ const envBase = import.meta.env.VITE_API_URL as string | undefined;
 export function getApiBaseUrl(): string {
 	const base = envBase?.trim() ?? '';
 	if (base.startsWith('/') && !base.startsWith('//')) return base;
-	if (/^https?:\/\//.test(base)) return base;
+	if (/^https?:\/\//i.test(base)) return base;
 	return '/api/v1';
 }
 
@@ -20,7 +20,7 @@ export function getApiBaseUrl(): string {
  */
 export function resolveApiUrl(path: string, location: { origin: string }): string {
 	const base = getApiBaseUrl();
-	if (/^https?:\/\//.test(base)) return base + path;
+	if (/^https?:\/\//i.test(base)) return base + path;
 
 	const url = new URL(location.origin + base);
 	url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
