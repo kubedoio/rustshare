@@ -101,6 +101,9 @@ POSTGRES_USER=rustshare
 POSTGRES_PASSWORD=disposable-test-db-password
 POSTGRES_DB=rustshare
 ELEMBRA_COMPOSE_EXTRA_FILE=.elembra/rustfs-kms.override.yml
+BUZZ_POSTGRES_PASSWORD=disposable-test-buzz-db-password
+BUZZ_RUSTFS_ACCESS_KEY=disposable-test-buzz-access-key
+BUZZ_RUSTFS_SECRET_KEY=disposable-test-buzz-secret-key
 EOF
 chmod 600 "${test_project}/.env"
 cat >"${test_project}/.elembra/chat.env" <<'EOF'
@@ -219,6 +222,11 @@ export COMPOSE_PROJECT_NAME="${PROJECT}"
 export ELEMBRA_COMPOSE_EXTRA_FILE="${test_project}/.elembra/rustfs-kms.override.yml"
 export POSTGRES_USER=rustshare POSTGRES_DB=rustshare
 export BUZZ_POSTGRES_SERVICE=buzz-postgres BUZZ_RUSTFS_SERVICE=buzz-rustfs
+# Interpolation-only values so the backup Compose files (which include
+# docker-compose.alpha.yml) parse during backup and cleanup.
+export BUZZ_POSTGRES_PASSWORD=disposable-test-buzz-db-password
+export BUZZ_RUSTFS_ACCESS_KEY=disposable-test-buzz-access-key
+export BUZZ_RUSTFS_SECRET_KEY=disposable-test-buzz-secret-key
 
 aws --endpoint-url "${ELEMBRA_BACKUP_S3_ENDPOINT}" s3api create-bucket --bucket "${ELEMBRA_BACKUP_S3_BUCKET}" >/dev/null
 aws --endpoint-url "${ELEMBRA_BACKUP_S3_ENDPOINT}" s3api put-bucket-lifecycle-configuration \

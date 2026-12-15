@@ -94,6 +94,7 @@ env_update_or_set() {
 		printf '%s=%s\n' "${key}" "${value}" >> "${ENV_FILE}"
 		rm -f "${tmp_file}"
 	fi
+	chmod 600 "${ENV_FILE}"
 }
 
 # Rebuild a postgres(ql):// URL with a new password, preserving user, host,
@@ -162,6 +163,11 @@ SECRET_SPECS=(
 	"RUSTFS_ROOT_USER|access_key|4|rustfsadmin"
 	"RUSTFS_ROOT_PASSWORD|password|16|rustfsadmin"
 	"RUSTSHARE_DEMO_VIEWER_PASSWORD|password|12|"
+	# Bundled Buzz Chat backing services (docker-compose.alpha.yml fails
+	# closed when these are unset).
+	"BUZZ_POSTGRES_PASSWORD|password|16|buzz_dev"
+	"BUZZ_RUSTFS_ACCESS_KEY|access_key|4|buzz_dev"
+	"BUZZ_RUSTFS_SECRET_KEY|password|16|buzz_dev|buzz_dev_secret"
 )
 
 # Variables that docker-compose requires but are not secrets (we just check presence)
@@ -185,6 +191,7 @@ if [[ ! -f "${ENV_FILE}" ]]; then
 	if [[ -f "${REPO_ROOT}/.env.example" ]]; then
 		warn ".env not found — copying from .env.example"
 		cp "${REPO_ROOT}/.env.example" "${ENV_FILE}"
+		chmod 600 "${ENV_FILE}"
 	else
 		error ".env not found and .env.example is missing. Cannot continue."
 		exit 1
@@ -197,6 +204,7 @@ fi
 
 BACKUP_FILE="${ENV_FILE}.backup.$(date +%Y%m%d%H%M%S)"
 cp "${ENV_FILE}" "${BACKUP_FILE}"
+chmod 600 "${BACKUP_FILE}"
 info ".env backed up to ${BACKUP_FILE}"
 
 # Remember the original POSTGRES_PASSWORD so we can detect whether it was

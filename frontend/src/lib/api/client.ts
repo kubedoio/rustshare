@@ -1,4 +1,5 @@
 import { ApiError } from './types';
+import { getApiBaseUrl } from './base-url';
 
 const CSRF_HEADER_NAME = 'X-Rustshare-Csrf';
 const CSRF_COOKIE_NAME = 'rustshare_csrf_token';
@@ -206,5 +207,5 @@ function requiresCsrfHeader(method: string): boolean {
 }
 
 // Create singleton instance
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080/api/v1';
+const API_URL = getApiBaseUrl();
 export const apiClient = new ApiClient(API_URL);

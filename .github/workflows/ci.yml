@@ -77,6 +77,9 @@ jobs:
           POSTGRES_PASSWORD: compose-validation-only
           RUSTFS_ROOT_USER: compose-validation-only
           RUSTFS_ROOT_PASSWORD: compose-validation-only
+          BUZZ_POSTGRES_PASSWORD: compose-validation-only
+          BUZZ_RUSTFS_ACCESS_KEY: compose-validation-only
+          BUZZ_RUSTFS_SECRET_KEY: compose-validation-only
           RUSTSHARE_BACKEND_IMAGE: ghcr.io/kubedoio/rustshare-backend@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
           RUSTSHARE_BACKEND_PULL_POLICY: never
           ELEMBRA_CHAT_OBSERVER_IMAGE: ghcr.io/kubedoio/rustshare-chat-observer@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb

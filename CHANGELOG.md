@@ -8,6 +8,13 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Bump `lettre` to 0.11.26 to address RUSTSEC-2026-0665..0669, and `serde` to 1.0.230 with `ecdsa` to 0.17.1 to clear the yanked-crate/RUSTSEC-2026-0675 cargo-deny failures.
+- Harden frontend API base URL resolution: production builds no longer fall back to `http://localhost:8080` when `VITE_API_URL` is unset, and a malformed `VITE_API_URL` fails fast instead of yielding a broken API origin.
+- **Upgrade note:** the bundled Buzz datastores in `docker-compose.alpha.yml` now fail closed on missing credentials — unset `BUZZ_POSTGRES_PASSWORD`, `BUZZ_RUSTFS_ACCESS_KEY`, or `BUZZ_RUSTFS_SECRET_KEY` abort startup instead of falling back to the well-known `buzz_dev` defaults; `scripts/pre-flight.sh` generates strong values, and CI/drill consumers set explicit throwaway ones. Existing deployments whose `buzz-postgres` volume was initialized with the old default password keep it inside the volume, so the freshly generated credentials will not match: reset the `buzz-*` volumes and run `elembra.sh init --with-chat` again (see [the alpha runbook](docs/runbooks/elembra-alpha.md)).
+- Digest-pin the remaining floating container images: `pgvector/pgvector` and `nginx` in `docker-compose.restore-drill.yml` (matching the base compose pins) and the `debian:bookworm-slim` runtime stage of `docker/memory-worker.Dockerfile`.
+- Tighten `scripts/pre-flight.sh` secret handling: `.env` is created and re-tightened to mode 0600 after every generated write, and `.env.backup.*` copies are chmod 600 as well, so deployment secrets are never left world-readable.
+- Add a DB-backed integration test asserting that failed-login lockout engages through a trusted proxy, pinning the #643 rate-limit/lockout behavior against regressions.
+
 - Bump `serde_json` to 1.0.157 to address RUSTSEC-2026-0649 (deserializing `RawValue` from a `Map` could produce content that is not a single valid JSON value) and RUSTSEC-2026-0650 (crafted `RawValue` input could bypass the nesting limit and overflow the stack).
 - Enforce prerelease status for alpha publications across both the tag-driven release workflow and the one-shot alpha publication workflow, re-asserting non-latest publication and verifying `isPrerelease` afterwards.
 - Record canonical public GHCR image references in deployment bundles while keeping qualification-runner staging references in a separate file, so a clean host can pull the published images.

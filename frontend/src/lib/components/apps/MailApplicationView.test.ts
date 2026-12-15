@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { get } from 'svelte/store';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryClient } from '$lib/query-client';
 import { toastStore } from '$lib/stores/toast';
+import { apiClient } from '$lib/api/client';
 import type { ApplicationDefinition } from '$lib/applications/registry';
 import MailApplicationView from './MailApplicationView.svelte';
 
@@ -142,6 +143,10 @@ describe('MailApplicationView', () => {
 		mocks.unstarMessage.mockResolvedValue(undefined);
 	});
 
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
 	it('renders folders with unseen counts and virtual folders', async () => {
 		render(MailApplicationView, { module: testModule });
 
@@ -234,10 +239,10 @@ describe('MailApplicationView', () => {
 	});
 
 	it('keeps cid: images rewritten to absolute URLs on the local API base', async () => {
-		// When VITE_API_URL is absolute (the default is
-		// http://localhost:8080/api/v1), rewritten attachment URLs are absolute
-		// too; they must not be treated as remote images, while a truly
-		// external tracker in the same message is still blocked.
+		// When VITE_API_URL is absolute, rewritten attachment URLs are
+		// absolute too; they must not be treated as remote images, while a
+		// truly external tracker in the same message is still blocked.
+		vi.spyOn(apiClient, 'getBaseURL').mockReturnValue('http://localhost:8080/api/v1');
 		const localUrl =
 			'http://localhost:8080/api/v1/mail/accounts/acc-1/messages/42/attachments/2?folder=INBOX';
 		mocks.remoteAttachmentUrl.mockReturnValue(localUrl);

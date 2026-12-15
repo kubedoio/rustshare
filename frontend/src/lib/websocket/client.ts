@@ -1,4 +1,5 @@
 import { websocketStore } from '$lib/stores/websocket';
+import { getApiBaseUrl, resolveApiUrl } from '$lib/api/base-url';
 import type { WebSocketEvent, WebSocketEventType, EventHandler } from './events';
 
 export class WebSocketClient {
@@ -246,17 +247,22 @@ export function getWebSocketClient(): WebSocketClient {
 }
 
 function resolveCanonicalWebSocketUrl(rawWsUrl?: string, rawApiUrl?: string): string {
-	const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8080';
-	const fallback = new URL('/api/ws', base);
-	fallback.protocol = fallback.protocol === 'https:' ? 'wss:' : 'ws:';
+	if (typeof window === 'undefined') {
+		// Non-browser context (e.g. SSR prerender): no page origin to resolve
+		// against. The client only connects from the browser, so return the
+		// path unresolved rather than crashing on window.location.
+		return '/api/ws';
+	}
 
-	const candidates = [rawWsUrl, rawApiUrl, 'http://localhost:8080/api/v1'].filter(
+	const fallback = resolveApiUrl('/api/ws', window.location);
+
+	const candidates = [rawWsUrl, rawApiUrl, getApiBaseUrl()].filter(
 		(value): value is string => typeof value === 'string' && value.trim().length > 0
 	);
 
 	for (const candidate of candidates) {
 		try {
-			const url = new URL(candidate, base);
+			const url = new URL(candidate, window.location.origin);
 			url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
 
 			if (url.pathname.endsWith('/api/ws')) {

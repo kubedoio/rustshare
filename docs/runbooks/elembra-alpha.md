@@ -278,11 +278,19 @@ the base volumes (`docker compose down` without `-v`) and only reset the
 | `BUZZ_RELAY_OWNER_PUBKEY`, `BUZZ_RELAY_PRIVATE_KEY`, `BUZZ_SERVICE_SK` | generated and persisted in `.elembra/chat.env`; existing valid values are reused | internal |
 | `BUZZ_RELAY_WS` | relay URL browsers + observer use | `ws://localhost:7447` |
 | `BUZZ_COMMUNITY_ID`, `BUZZ_CHANNEL_ID`, `BUZZ_CHANNEL2_ID` | not part of the supported operator contract; the observer discovers community and channels from Buzz | none |
-| `BUZZ_POSTGRES_PASSWORD`, `BUZZ_RUSTFS_ACCESS_KEY`, `BUZZ_RUSTFS_SECRET_KEY` | dedicated Buzz RustFS runtime and `buzz-media` bucket | `buzz_dev` / `buzz_dev` / `buzz_dev_secret` |
+| `BUZZ_POSTGRES_PASSWORD`, `BUZZ_RUSTFS_ACCESS_KEY`, `BUZZ_RUSTFS_SECRET_KEY` | dedicated Buzz RustFS runtime and `buzz-media` bucket; `docker-compose.alpha.yml` fails closed when unset | none — generated into `.env` by `scripts/pre-flight.sh` |
 | `ELEMBRA_LLM_API_KEY` | OpenAI-compatible Ask provider key (DeepSeek, OpenAI, …); leave unset to keep Ask gated (`ask_available=false`, #244) | empty |
 | `ELEMBRA_LLM_BASE_URL` | provider base URL, e.g. `https://api.deepseek.com/v1` | empty |
 | `ELEMBRA_LLM_MODEL` | provider model id, e.g. `deepseek-chat` | `gpt-4o-mini` (app fallback) |
 | `ELEMBRA_LLM_TIMEOUT_SECS` | provider request timeout | `30` |
+
+**Existing deployments (created before fail-closed Buzz credentials):** a
+`buzz-postgres` volume that was initialized with the old well-known `buzz_dev`
+default keeps that password inside the volume, so the fresh credentials
+`scripts/pre-flight.sh` generates on the next `./scripts/elembra.sh init` will
+not match the existing datastores. Reset the `buzz-*` volumes (see "Teardown"
+in §2.5) and run `./scripts/elembra.sh init --with-chat` again; the generated
+credentials then apply to cleanly re-initialized datastores.
 
 The Ask provider is optional: with `ELEMBRA_LLM_API_KEY` unset the Chat
 status surface reports `ask_available=false` and Ask returns 503 — clean,

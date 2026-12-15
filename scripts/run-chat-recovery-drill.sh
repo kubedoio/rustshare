@@ -44,6 +44,9 @@ CONSOLE_PORT="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",
 HEALTH_PORT="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')"
 METRICS_PORT="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')"
 ADMIN_PASSWORD="$(openssl rand -hex 32)"
+BUZZ_POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+BUZZ_RUSTFS_ACCESS_KEY="buzz$(openssl rand -hex 10)"
+BUZZ_RUSTFS_SECRET_KEY="$(openssl rand -hex 32)"
 
 compose() {
 	docker compose --project-name "${PROJECT}" \
@@ -180,6 +183,9 @@ ELEMBRA_COMPOSE_EXTRA_FILE=docker-compose.g0-recovery.yml
 ELEMBRA_RECOVERY_SOURCE_SHA=${SOURCE_SHA}
 RUSTSHARE_ADMIN_EMAIL=admin@localhost
 RUSTSHARE_ADMIN_PASSWORD=${ADMIN_PASSWORD}
+BUZZ_POSTGRES_PASSWORD=${BUZZ_POSTGRES_PASSWORD}
+BUZZ_RUSTFS_ACCESS_KEY=${BUZZ_RUSTFS_ACCESS_KEY}
+BUZZ_RUSTFS_SECRET_KEY=${BUZZ_RUSTFS_SECRET_KEY}
 BUZZ_RELAY_WS=ws://localhost:${RELAY_PORT}
 BUZZ_RELAY_URL=ws://localhost:${RELAY_PORT}
 RUSTSHARE_CHAT_BOOTSTRAP_RELAY_URL=ws://localhost:${RELAY_PORT}

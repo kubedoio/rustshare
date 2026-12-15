@@ -408,7 +408,7 @@ logging:
 
 ### Internal Port Binding
 
-Internal service ports (backend 8080, postgres 5432, rustfs 9000/9001) are bound to `127.0.0.1` so they are not reachable from outside the host. Only nginx ports 80 and 443 are exposed publicly.
+Internal service ports (postgres 5432, rustfs 9000/9001) are bound to `127.0.0.1` so they are not reachable from outside the host, and the backend port is not published at all. The production override also binds nginx to `127.0.0.1:8080`, so no container port is exposed publicly; a same-host external TLS proxy must accept public traffic and forward it to that loopback listener (see [Required External TLS Termination](#required-external-tls-termination) above).
 
 ### Secure Cookies
 
