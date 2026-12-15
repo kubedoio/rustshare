@@ -335,7 +335,10 @@ export async function getPublicFolderContents(
 	sessionToken: string,
 	folderId?: string
 ): Promise<SharedFolderContents> {
-	const url = new URL(`${API_BASE_URL}/public/share/${token}/folder/contents`);
+	const url = new URL(
+		`${API_BASE_URL}/public/share/${token}/folder/contents`,
+		window.location.origin
+	);
 	if (folderId) {
 		url.searchParams.set('folder_id', folderId);
 	}
