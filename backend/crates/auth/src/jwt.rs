@@ -209,8 +209,10 @@ mod tests {
     #[test]
     fn test_unknown_critical_extension_is_rejected() {
         let secret = "test_secret_key_at_least_32_chars_long_for_security";
-        let mut header = Header::default();
-        header.crit = Some(vec!["unsupported".to_string()]);
+        let header = Header {
+            crit: Some(vec!["unsupported".to_string()]),
+            ..Header::default()
+        };
 
         let token = encode(
             &header,
