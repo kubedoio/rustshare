@@ -179,6 +179,50 @@ mod tests {
     }
 
     #[test]
+    fn test_claim_identity_fields_reject_non_string_types() {
+        let secret = "test_secret_key_at_least_32_chars_long_for_security";
+        let manager = JwtManager::new(secret, "rustshare", "rustshare-api", 24);
+        for field in ["sub", "iss", "aud"] {
+            let claims = serde_json::json!({
+                "sub": "user-1",
+                "iss": "rustshare",
+                "aud": "rustshare-api",
+                "exp": 4_102_444_800_i64,
+                "iat": 1_700_000_000_i64,
+                "email": "test@example.com",
+                "tenant_id": Uuid::new_v4(),
+                (field): ["wrong", "type"]
+            });
+            let token = encode(
+                &Header::default(),
+                &claims,
+                &EncodingKey::from_secret(secret.as_bytes()).unwrap(),
+            )
+            .unwrap();
+            assert!(
+                manager.validate(&token).is_err(),
+                "{field} must be a string"
+            );
+        }
+    }
+
+    #[test]
+    fn test_unknown_critical_extension_is_rejected() {
+        let secret = "test_secret_key_at_least_32_chars_long_for_security";
+        let mut header = Header::default();
+        header.crit = Some(vec!["unsupported".to_string()]);
+
+        let token = encode(
+            &header,
+            &serde_json::json!({"sub": "user-1"}),
+            &EncodingKey::from_secret(secret.as_bytes()).unwrap(),
+        )
+        .unwrap();
+        let manager = JwtManager::new(secret, "rustshare", "rustshare-api", 24);
+        assert!(manager.validate(&token).is_err());
+    }
+
+    #[test]
     fn test_invalid_issuer_fails() {
         let secret = "test_secret_key_at_least_32_chars_long_for_security";
         let manager = JwtManager::new(secret.to_string(), "rustshare", "rustshare-api", 24);
