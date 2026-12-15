@@ -93,12 +93,9 @@ impl JwtManager {
             aud: self.audience.clone(),
         };
 
-        encode(
-            &Header::default(),
-            &claims,
-            &EncodingKey::from_secret(self.secret.as_bytes()),
-        )
-        .map_err(|e| JwtError::EncodeError(e.to_string()))
+        let key = EncodingKey::from_secret(self.secret.as_bytes())
+            .map_err(|e| JwtError::EncodeError(e.to_string()))?;
+        encode(&Header::default(), &claims, &key).map_err(|e| JwtError::EncodeError(e.to_string()))
     }
 
     /// Validate and decode a JWT token
@@ -107,34 +104,27 @@ impl JwtManager {
         validation.set_issuer(&[&self.issuer]);
         validation.set_audience(&[&self.audience]);
 
-        let token_data = decode::<Claims>(
-            token,
-            &DecodingKey::from_secret(self.secret.as_bytes()),
-            &validation,
-        )
-        .map_err(|e| JwtError::DecodeError(e.to_string()))?;
+        let key = DecodingKey::from_secret(self.secret.as_bytes())
+            .map_err(|e| JwtError::DecodeError(e.to_string()))?;
+        let token_data = decode::<Claims>(token, &key, &validation)
+            .map_err(|e| JwtError::DecodeError(e.to_string()))?;
 
         Ok(token_data.claims)
     }
 
     /// Encode custom claims to JWT
     pub fn encode_custom_claims<T: Serialize>(&self, claims: &T) -> Result<String, JwtError> {
-        encode(
-            &Header::default(),
-            claims,
-            &EncodingKey::from_secret(self.secret.as_bytes()),
-        )
-        .map_err(|e| JwtError::EncodeError(e.to_string()))
+        let key = EncodingKey::from_secret(self.secret.as_bytes())
+            .map_err(|e| JwtError::EncodeError(e.to_string()))?;
+        encode(&Header::default(), claims, &key).map_err(|e| JwtError::EncodeError(e.to_string()))
     }
 
     /// Decode custom claims from JWT
     pub fn decode_custom<T: for<'de> Deserialize<'de>>(&self, token: &str) -> Result<T, JwtError> {
-        let token_data = decode::<T>(
-            token,
-            &DecodingKey::from_secret(self.secret.as_bytes()),
-            &Validation::default(),
-        )
-        .map_err(|e| JwtError::DecodeError(e.to_string()))?;
+        let key = DecodingKey::from_secret(self.secret.as_bytes())
+            .map_err(|e| JwtError::DecodeError(e.to_string()))?;
+        let token_data = decode::<T>(token, &key, &Validation::default())
+            .map_err(|e| JwtError::DecodeError(e.to_string()))?;
 
         Ok(token_data.claims)
     }
@@ -176,6 +166,16 @@ mod tests {
 
         let result = manager.validate("invalid.token.here");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_empty_hmac_secret_is_rejected() {
+        let manager = JwtManager::new("", "rustshare", "rustshare-api", 24);
+
+        assert!(matches!(
+            manager.generate(Uuid::new_v4(), "test@example.com", Uuid::new_v4()),
+            Err(JwtError::EncodeError(_))
+        ));
     }
 
     #[test]
