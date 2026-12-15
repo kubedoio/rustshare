@@ -94,7 +94,7 @@ futures-util = "0.3"
 
 # File system
 notify = { version = "9.0", features = ["macos_fsevent"] }
-walkdir = "2.5"
+walkdir = "3.1"
 directories = "6.0"
 pathdiff = "0.2"
 
