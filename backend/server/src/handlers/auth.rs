@@ -472,7 +472,7 @@ pub(crate) mod tests {
     /// Regression for the login-path client-IP resolution: a request arriving
     /// from a trusted proxy with a private LAN client in `X-Forwarded-For` must
     /// resolve to that private client address (not `None` and not the proxy).
-    /// A DB-backed assertion for `record_login_failure`/lockout is the follow-up tracked in #643.
+    /// The DB-backed lockout regression is covered by `admin_user_read_auth`.
     #[tokio::test]
     async fn login_path_resolves_private_client_ip_behind_trusted_proxy() {
         use axum::{body::Body, http::Request, routing::post, Router};
