@@ -168,4 +168,31 @@ mod tests {
         assert!(paths.contains(&"subdir".to_string()));
         assert!(paths.contains(&"subdir/file2.txt".to_string()));
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_scan_local_root_does_not_follow_symlink_directories() {
+        use std::os::unix::fs::symlink;
+
+        let temp_dir = TempDir::new().unwrap();
+        let root = temp_dir.path().join("root");
+        let external = temp_dir.path().join("external");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&external).unwrap();
+        File::create(external.join("outside.txt"))
+            .unwrap()
+            .write_all(b"outside")
+            .unwrap();
+        symlink(&external, root.join("linked-dir")).unwrap();
+
+        let paths: Vec<_> = scan_local_root(&root)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.relative_path)
+            .collect();
+
+        // The current scanner may omit the symlink entry, but must never
+        // descend into the external directory it targets.
+        assert!(!paths.contains(&PathBuf::from("linked-dir/outside.txt")));
+    }
 }
