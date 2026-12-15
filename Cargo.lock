@@ -4611,7 +4611,7 @@ dependencies = [
  "bytes",
  "getrandom 0.4.2",
  "lru-slab",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rand_pcg",
  "ring",
  "rustc-hash",
@@ -4688,9 +4688,9 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.4"
+version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
  "chacha20 0.10.2",
  "getrandom 0.4.2",
@@ -5116,7 +5116,7 @@ dependencies = [
  "chrono",
  "hex",
  "jsonwebtoken",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rustshare-core",
  "rustshare-crypto",
  "serde",
@@ -5135,7 +5135,7 @@ dependencies = [
  "bytes",
  "chrono",
  "hex",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rustshare-crypto",
  "serde",
  "serde_json",
@@ -5162,7 +5162,7 @@ dependencies = [
  "hmac 0.13.0",
  "libc",
  "nostr",
- "rand 0.10.4",
+ "rand 0.10.5",
  "sha2 0.11.3",
  "subtle",
  "tempfile",
@@ -5307,7 +5307,7 @@ dependencies = [
  "nostr",
  "openidconnect",
  "percent-encoding",
- "rand 0.10.4",
+ "rand 0.10.5",
  "regex",
  "reqwest",
  "rrule",
@@ -6779,7 +6779,7 @@ dependencies = [
  "http 1.4.2",
  "httparse",
  "log",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rustls",
  "rustls-pki-types",
  "sha1 0.11.0",
