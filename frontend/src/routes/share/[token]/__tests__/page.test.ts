@@ -51,7 +51,7 @@ describe('public share password', () => {
 		mocks.createShareSession.mockResolvedValue({ session_token: 'session-token' });
 	});
 
-	it('trims passwords consistently with share creation', async () => {
+	it('preserves password whitespace when requesting a share session', async () => {
 		render(SharePage);
 
 		expect(screen.getByText('This share is password protected')).toBeTruthy();
@@ -62,7 +62,7 @@ describe('public share password', () => {
 
 		await waitFor(() => {
 			expect(mocks.createShareSession).toHaveBeenCalledWith('share-token', {
-				password: 'share-password'
+				password: ' share-password '
 			});
 		});
 	});

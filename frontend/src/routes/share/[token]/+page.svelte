@@ -162,7 +162,7 @@
 		isSubmittingPassword = true;
 
 		try {
-			const response = await createShareSession(token, { password: password.trim() });
+			const response = await createShareSession(token, { password });
 			sessionToken = response.session_token;
 			sessionStorage.setItem(SESSION_STORAGE_KEY, response.session_token);
 			password = '';
