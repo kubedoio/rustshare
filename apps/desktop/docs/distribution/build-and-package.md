@@ -35,15 +35,7 @@ The resulting binary will be located at:
 
 ---
 
-## 3. Building Editor Plugins
-
-### Sublime Text (macOS)
-The Sublime plugin is Python-based and does not require compilation. However, it should be bundled with the application distribution:
-Location: `apps/editor-sublime/Packages/RustShareSync/`
-
----
-
-## 4. Packaging for Distribution
+## 3. Packaging for Distribution
 
 ### macOS (.tar.gz / DMG)
 For a simple DMG, you can use `create-dmg`:
@@ -73,7 +65,7 @@ We recommend using **WiX Toolset** or simply zipping the binary:
 
 ---
 
-## 5. Automation Script (Advanced)
+## 4. Automation Script (Advanced)
 
 Check the `scripts/build-all.sh` (if available) for automated cross-platform bundling.
 
