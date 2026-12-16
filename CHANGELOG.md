@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Trim entered public-share passwords before verification, matching share creation and allowing whitespace-padded input.
 - Expose the IMAP import worker's enable and tuning settings through Docker Compose and document them in `.env.example` and the configuration reference.
 - Bump `lettre` to 0.11.26 to address RUSTSEC-2026-0665..0669, and `serde` to 1.0.230 with `ecdsa` to 0.17.1 to clear the yanked-crate/RUSTSEC-2026-0675 cargo-deny failures.
 - Harden frontend API base URL resolution: production builds no longer fall back to `http://localhost:8080` when `VITE_API_URL` is unset, and a malformed `VITE_API_URL` fails fast instead of yielding a broken API origin.
