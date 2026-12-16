@@ -161,6 +161,19 @@ reachable solely through the proxy.
 
 ---
 
+## Mail Import Worker
+
+These settings control asynchronous processing for user-selected IMAP imports.
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `RUSTSHARE_MAIL_IMPORT_WORKER_ENABLED` | Enable the background mail import worker. | `true` |
+| `RUSTSHARE_MAIL_IMPORT_WORKER_POLL_SECS` | Seconds between checks for queued imports. | `10` |
+| `RUSTSHARE_MAIL_IMPORT_WORKER_MAX_CONCURRENT` | Maximum import jobs processed concurrently. | `2` |
+| `RUSTSHARE_MAIL_IMPORT_WORKER_STALE_SECS` | Seconds before a stuck running import can be reclaimed. | `300` |
+
+---
+
 ## Admin & Demo
 
 | Variable | Description | Default | Required? |
