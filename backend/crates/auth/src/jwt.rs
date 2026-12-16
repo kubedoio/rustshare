@@ -209,18 +209,27 @@ mod tests {
     #[test]
     fn test_unknown_critical_extension_is_rejected() {
         let secret = "test_secret_key_at_least_32_chars_long_for_security";
+        let manager = JwtManager::new(secret, "rustshare", "rustshare-api", 24);
+        let now = Utc::now();
+        let claims = Claims {
+            sub: Uuid::new_v4().to_string(),
+            email: "test@example.com".to_string(),
+            tenant_id: Uuid::new_v4(),
+            exp: (now + Duration::hours(1)).timestamp(),
+            iat: now.timestamp(),
+            credential_version: 0,
+            iss: "rustshare".to_string(),
+            aud: "rustshare-api".to_string(),
+        };
+        let key = EncodingKey::from_secret(secret.as_bytes()).unwrap();
+        let valid_token = encode(&Header::default(), &claims, &key).unwrap();
+        assert!(manager.validate(&valid_token).is_ok());
+
         let header = Header {
             crit: Some(vec!["unsupported".to_string()]),
             ..Header::default()
         };
-
-        let token = encode(
-            &header,
-            &serde_json::json!({"sub": "user-1"}),
-            &EncodingKey::from_secret(secret.as_bytes()).unwrap(),
-        )
-        .unwrap();
-        let manager = JwtManager::new(secret, "rustshare", "rustshare-api", 24);
+        let token = encode(&header, &claims, &key).unwrap();
         assert!(manager.validate(&token).is_err());
     }
 
