@@ -301,7 +301,7 @@
 		};
 
 		if (password.trim()) {
-			request.password = password.trim();
+			request.password = password;
 		}
 
 		if (expiresAt) {
