@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
 	createShareSession: vi.fn(),
 	getPublicShareInfo: vi.fn(),
+	setShareQueryResult: vi.fn(),
 	shareInfo: {
 		resource_id: 'resource-1',
 		resource_type: 'folder' as const,
@@ -29,13 +30,26 @@ vi.mock('$lib/kit/page', () => ({
 vi.mock('$lib/query-compat', async () => {
 	const { writable } = await import('svelte/store');
 	return {
-		createQuery: ({ enabled, queryFn }: { enabled: boolean; queryFn: () => Promise<unknown> }) => {
+		createQuery: ({
+			queryKey,
+			enabled,
+			queryFn
+		}: {
+			queryKey: string[];
+			enabled: boolean;
+			queryFn: () => Promise<unknown>;
+		}) => {
 			const query = writable({
 				data: undefined as unknown,
 				isLoading: enabled,
 				isError: false,
 				error: null as unknown
 			});
+			if (queryKey[0] === 'public-share') {
+				mocks.setShareQueryResult.mockImplementation((data) =>
+					query.set({ data, isLoading: false, isError: false, error: null })
+				);
+			}
 			if (enabled) {
 				void Promise.resolve()
 					.then(queryFn)
@@ -120,5 +134,17 @@ describe('public share session', () => {
 			expect(mocks.getPublicShareInfo).toHaveBeenNthCalledWith(1, 'share-token', 'expired-session');
 			expect(mocks.getPublicShareInfo).toHaveBeenNthCalledWith(2, 'share-token', 'session-token');
 		});
+	});
+
+	it('clears a metadata error when a later refetch succeeds', async () => {
+		mocks.getPublicShareInfo.mockRejectedValueOnce(
+			Object.assign(new Error('Temporary server error'), { status: 500 })
+		);
+		render(SharePage);
+
+		expect(await screen.findByText('Error Loading Share')).toBeTruthy();
+		mocks.setShareQueryResult(mocks.shareInfo);
+
+		expect((await screen.findAllByText('Shared folder')).length).toBeGreaterThan(0);
 	});
 });

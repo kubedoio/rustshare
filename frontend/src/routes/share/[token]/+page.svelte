@@ -137,6 +137,13 @@
 	);
 
 	$effect(() => {
+		if (!$shareQuery.error) {
+			if ($shareQuery.data) {
+				errorType = null;
+			}
+			return;
+		}
+
 		if ($shareQuery.error) {
 			const error = $shareQuery.error as { status?: number; message?: string };
 			const status = error?.status;
