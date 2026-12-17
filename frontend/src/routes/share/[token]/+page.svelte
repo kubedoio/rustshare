@@ -48,6 +48,8 @@
 	let password = $state('');
 	let passwordError = $state('');
 	let isSubmittingPassword = $state(false);
+	let isInitializingSession = $state(true);
+	let needsPassword = $state(false);
 	let isDownloading = $state(false);
 	let isUploading = $state(false);
 	let errorType: 'not-found' | 'expired' | 'general' | null = $state(null);
@@ -61,9 +63,9 @@
 
 	let shareQuery = $derived(
 		createQuery({
-			queryKey: ['public-share', token],
-			queryFn: () => getPublicShareInfo(token),
-			enabled: Boolean(token)
+			queryKey: ['public-share', token, sessionToken],
+			queryFn: () => getPublicShareInfo(token, sessionToken),
+			enabled: Boolean(token && sessionToken)
 		})
 	);
 
@@ -84,6 +86,9 @@
 		const stored = sessionStorage.getItem(SESSION_STORAGE_KEY);
 		if (stored) {
 			sessionToken = stored;
+			isInitializingSession = false;
+		} else {
+			void createSessionAutomatically();
 		}
 
 		const storedUploaderName = sessionStorage.getItem(UPLOADER_NAME_STORAGE_KEY);
@@ -98,33 +103,29 @@
 		}
 	});
 
-	$effect(() => {
-		if (
-			$shareQuery.data &&
-			!$shareQuery.data.password_protected &&
-			!sessionToken &&
-			!isSubmittingPassword &&
-			!hasTriedAutoSession
-		) {
-			createSessionAutomatically();
-		}
-	});
-
 	async function createSessionAutomatically() {
 		hasTriedAutoSession = true;
-		isSubmittingPassword = true;
+		isInitializingSession = true;
 		try {
 			const response = await createShareSession(token, {});
 			sessionToken = response.session_token;
 			sessionStorage.setItem(SESSION_STORAGE_KEY, response.session_token);
 		} catch (error) {
-			console.error('Failed to create session:', error);
+			const status = (error as { status?: number }).status;
+			if (status === 401) {
+				needsPassword = true;
+			} else if (status === 410) {
+				errorType = 'expired';
+			} else if (status === 404) {
+				errorType = 'not-found';
+			} else {
+				errorType = 'general';
+			}
 		} finally {
-			isSubmittingPassword = false;
+			isInitializingSession = false;
 		}
 	}
 
-	let needsPassword = $derived($shareQuery.data?.password_protected && !sessionToken);
 	let canAccessShare = $derived(Boolean($shareQuery.data && sessionToken));
 	let canUploadToFolder = $derived(
 		Boolean(
@@ -136,10 +137,24 @@
 	);
 
 	$effect(() => {
+		if (!$shareQuery.error) {
+			if ($shareQuery.data) {
+				errorType = null;
+			}
+			return;
+		}
+
 		if ($shareQuery.error) {
 			const error = $shareQuery.error as { status?: number; message?: string };
 			const status = error?.status;
 			const message = error?.message?.toLowerCase() || '';
+			if (status === 401 && sessionToken && !hasTriedAutoSession) {
+				sessionStorage.removeItem(SESSION_STORAGE_KEY);
+				sessionToken = '';
+				needsPassword = false;
+				void createSessionAutomatically();
+				return;
+			}
 
 			if (status === 410 || message.includes('expired')) {
 				errorType = 'expired';
@@ -165,6 +180,7 @@
 			const response = await createShareSession(token, { password });
 			sessionToken = response.session_token;
 			sessionStorage.setItem(SESSION_STORAGE_KEY, response.session_token);
+			needsPassword = false;
 			password = '';
 		} catch (error) {
 			passwordError = error instanceof Error ? error.message : 'Invalid password';
@@ -309,12 +325,44 @@
 <div class="flex min-h-screen items-center justify-center bg-base-200 p-4">
 	<div class="card w-full max-w-4xl bg-base-100 shadow-xl">
 		<div class="card-body">
-			{#if $shareQuery.isLoading}
+			{#if isInitializingSession || (sessionToken && $shareQuery.isLoading)}
 				<div class="flex flex-col items-center justify-center py-8">
 					<span class="loading loading-lg loading-spinner"></span>
 					<p class="mt-4 text-base-content/70">Loading share information...</p>
 				</div>
-			{:else if $shareQuery.isError}
+			{:else if needsPassword && !sessionToken}
+				<form onsubmit={handlePasswordSubmit} class="w-full max-w-md">
+					<div class="form-control w-full">
+						<label for="password" class="label">
+							<span class="label-text">This share is password protected</span>
+						</label>
+						<input
+							type="password"
+							id="password"
+							placeholder="Enter password"
+							class="input-bordered input w-full"
+							bind:value={password}
+							disabled={isSubmittingPassword}
+							required
+						/>
+						{#if passwordError}
+							<p class="label"><span class="label-text-alt text-error">{passwordError}</span></p>
+						{/if}
+					</div>
+					<button
+						type="submit"
+						class="btn mt-4 w-full btn-primary"
+						disabled={isSubmittingPassword || !password}
+					>
+						{#if isSubmittingPassword}
+							<span class="loading loading-sm loading-spinner"></span>
+							Verifying...
+						{:else}
+							Unlock Share
+						{/if}
+					</button>
+				</form>
+			{:else if $shareQuery.isError || errorType}
 				<div class="flex flex-col items-center justify-center py-8">
 					{#if errorType === 'expired'}
 						<div class="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-error/10">
@@ -460,40 +508,6 @@
 								The shared resource is no longer available.
 							</p>
 						</div>
-					{:else if needsPassword}
-						<form onsubmit={handlePasswordSubmit} class="w-full max-w-md">
-							<div class="form-control w-full">
-								<label for="password" class="label">
-									<span class="label-text">This share is password protected</span>
-								</label>
-								<input
-									type="password"
-									id="password"
-									placeholder="Enter password"
-									class="input-bordered input w-full"
-									bind:value={password}
-									disabled={isSubmittingPassword}
-									required
-								/>
-								{#if passwordError}
-									<p class="label">
-										<span class="label-text-alt text-error">{passwordError}</span>
-									</p>
-								{/if}
-							</div>
-							<button
-								type="submit"
-								class="btn mt-4 w-full btn-primary"
-								disabled={isSubmittingPassword || !password}
-							>
-								{#if isSubmittingPassword}
-									<span class="loading loading-sm loading-spinner"></span>
-									Verifying...
-								{:else}
-									Unlock Share
-								{/if}
-							</button>
-						</form>
 					{:else if shareInfo.resource_type === 'file' && canAccessShare}
 						<button
 							type="button"
