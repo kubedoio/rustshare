@@ -13,17 +13,6 @@ use std::sync::Arc;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-/// Forwarded client whose failures drive the lockout in
-/// `login_lockout_engages_via_trusted_proxy_forwarded_client_ip`.
-const LOCKOUT_FORWARDED_IP: &str = "203.0.113.50";
-/// Second forwarded client, used to prove lockouts do not bleed across IPs.
-const OTHER_FORWARDED_IP: &str = "203.0.113.51";
-/// Spoofing direct client: outside the trusted-proxy CIDRs, so its forwarded
-/// headers must be ignored.
-const UNTRUSTED_PEER_IP: &str = "203.0.113.99";
-/// Docker-bridge stand-in for the trusted reverse proxy (172.16.0.0/12).
-const TRUSTED_PROXY_PEER_IP: &str = "172.18.0.2";
-
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL and RustFS"]
 async fn admin_user_reads_require_installation_admin_and_preserve_system_scope() {
@@ -126,12 +115,11 @@ async fn admin_user_reads_require_installation_admin_and_preserve_system_scope()
 /// the client IP resolved through `TrustedProxies`, not on the TCP peer.
 /// Against the real login route and a migrated disposable PostgreSQL:
 ///
-/// (a) five wrong-password logins forwarded by a trusted proxy for
-///     `203.0.113.50` write `login_attempts` rows under that forwarded address
-///     and the sixth attempt is refused by the lockout before credentials are
-///     checked;
-/// (b) a request forwarded for a different client (`203.0.113.51`) is not
-///     covered by `203.0.113.50`'s block;
+/// (a) five wrong-password logins forwarded by a trusted proxy write
+///     `login_attempts` rows under that forwarded address and the sixth
+///     attempt is refused by the lockout before credentials are checked;
+/// (b) a request forwarded for a different client is not covered by the first
+///     client's block;
 /// (c) the same `X-Forwarded-For` value sent by an UNtrusted peer attributes
 ///     attempts to the peer itself — never to the forwarded address, and the
 ///     peer does not inherit the forwarded client's block.
@@ -147,40 +135,44 @@ async fn login_lockout_engages_via_trusted_proxy_forwarded_client_ip() {
     assert_disposable_test_destinations();
     let (mut state, _) = common::setup_test_server().await;
 
-    // Stand in for RUSTSHARE_TRUSTED_PROXY_CIDRS: the immediate peer is the
-    // Docker-bridge proxy the forwarded headers claim to come from.
-    state.trusted_proxies =
-        Arc::new(TrustedProxies::parse("172.16.0.0/12").expect("trusted proxy CIDR must parse"));
+    // Per-run fixture user and documentation IPs keep parallel test runs
+    // isolated, including any attempts attributed to the proxy peer.
+    let user_id = Uuid::new_v4();
+    let trusted_proxy_peer_ip = lockout_fixture_ip(user_id, 1);
+    let forwarded_client_ip = lockout_fixture_ip(user_id, 2);
+    let other_forwarded_ip = lockout_fixture_ip(user_id, 3);
+    let untrusted_peer_ip = lockout_fixture_ip(user_id, 4);
+
+    // Trust only this run's proxy peer; the other generated addresses remain
+    // outside the trusted-proxy set even though they share the documentation prefix.
+    state.trusted_proxies = Arc::new(
+        TrustedProxies::parse(&trusted_proxy_peer_ip).expect("trusted proxy IP must parse"),
+    );
     let app = rustshare_server::routes::auth_routes().with_state(state.clone());
     let pool = state.db_pool.clone();
 
-    // Per-run fixture user and login-attempt keys no other run can collide
-    // with. The fixed documentation IPs are cleared first so an interrupted
-    // earlier run cannot leave a half-engaged block behind.
-    let user_id = Uuid::new_v4();
     let email = format!("lockout_{user_id}@example.com");
     let fixture_password = format!("fixture-password-{user_id}");
     let password_hash = rustshare_auth::PasswordHasher::hash(&fixture_password)
         .expect("fixture password must hash");
     insert_login_user(&pool, user_id, &email, &password_hash).await;
-    clear_login_attempts(&pool).await;
 
     // (a) The trusted proxy forwards five wrong-password logins for one
     // client: every failure is a 401, the attempts land on the forwarded IP,
     // and the sixth attempt hits the lockout.
     for _ in 0..5 {
         let (status, _) =
-            login_via_proxy(&app, TRUSTED_PROXY_PEER_IP, LOCKOUT_FORWARDED_IP, &email).await;
+            login_via_proxy(&app, &trusted_proxy_peer_ip, &forwarded_client_ip, &email).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
     assert_eq!(
-        login_attempt_row(&pool, LOCKOUT_FORWARDED_IP).await,
+        login_attempt_row(&pool, &forwarded_client_ip).await,
         Some((5, true)),
         "five forwarded failures must engage the block under the forwarded client IP"
     );
 
     let (status, body) =
-        login_via_proxy(&app, TRUSTED_PROXY_PEER_IP, LOCKOUT_FORWARDED_IP, &email).await;
+        login_via_proxy(&app, &trusted_proxy_peer_ip, &forwarded_client_ip, &email).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(
         body["error"], "Too many requests. Please try again later.",
@@ -190,14 +182,14 @@ async fn login_lockout_engages_via_trusted_proxy_forwarded_client_ip() {
     // (b) A different forwarded client is not covered by the block and its own
     // failure is recorded under its address.
     let (status, _) =
-        login_via_proxy(&app, TRUSTED_PROXY_PEER_IP, OTHER_FORWARDED_IP, &email).await;
+        login_via_proxy(&app, &trusted_proxy_peer_ip, &other_forwarded_ip, &email).await;
     assert_eq!(
         status,
         StatusCode::UNAUTHORIZED,
-        "203.0.113.51 must not inherit 203.0.113.50's lockout"
+        "a distinct forwarded client must not inherit the first client's lockout"
     );
     assert_eq!(
-        login_attempt_row(&pool, OTHER_FORWARDED_IP).await,
+        login_attempt_row(&pool, &other_forwarded_ip).await,
         Some((1, false)),
         "the other client's failure is recorded under its own address"
     );
@@ -207,7 +199,7 @@ async fn login_lockout_engages_via_trusted_proxy_forwarded_client_ip() {
     // gains no attempts.
     for _ in 0..2 {
         let (status, _) =
-            login_via_proxy(&app, UNTRUSTED_PEER_IP, LOCKOUT_FORWARDED_IP, &email).await;
+            login_via_proxy(&app, &untrusted_peer_ip, &forwarded_client_ip, &email).await;
         assert_eq!(
             status,
             StatusCode::UNAUTHORIZED,
@@ -215,12 +207,12 @@ async fn login_lockout_engages_via_trusted_proxy_forwarded_client_ip() {
         );
     }
     assert_eq!(
-        login_attempt_row(&pool, LOCKOUT_FORWARDED_IP).await,
+        login_attempt_row(&pool, &forwarded_client_ip).await,
         Some((5, true)),
         "spoofed headers from an untrusted peer must not add attempts to the forwarded IP"
     );
     assert_eq!(
-        login_attempt_row(&pool, UNTRUSTED_PEER_IP).await,
+        login_attempt_row(&pool, &untrusted_peer_ip).await,
         Some((2, false)),
         "untrusted-peer failures are attributed to the peer itself"
     );
@@ -228,7 +220,31 @@ async fn login_lockout_engages_via_trusted_proxy_forwarded_client_ip() {
     // Remove exactly the rows this test created; the disposable database
     // keeps everything else.
     cleanup_login_user(&pool, user_id).await;
-    clear_login_attempts(&pool).await;
+    clear_login_attempts(
+        &pool,
+        [
+            &trusted_proxy_peer_ip,
+            &forwarded_client_ip,
+            &other_forwarded_ip,
+            &untrusted_peer_ip,
+        ],
+    )
+    .await;
+}
+
+fn lockout_fixture_ip(user_id: Uuid, tag: u16) -> String {
+    let bytes = user_id.as_bytes();
+    std::net::Ipv6Addr::new(
+        0x2001,
+        0xdb8,
+        u16::from_be_bytes([bytes[0], bytes[1]]),
+        u16::from_be_bytes([bytes[2], bytes[3]]),
+        u16::from_be_bytes([bytes[4], bytes[5]]),
+        u16::from_be_bytes([bytes[6], bytes[7]]),
+        u16::from_be_bytes([bytes[8], bytes[9]]),
+        tag,
+    )
+    .to_string()
 }
 
 /// POST a wrong-password login to the real auth router, with the request
@@ -241,9 +257,7 @@ async fn login_via_proxy(
     forwarded_ip: &str,
     email: &str,
 ) -> (StatusCode, Value) {
-    let peer: SocketAddr = format!("{peer_ip}:54321")
-        .parse()
-        .expect("peer address must parse");
+    let peer = SocketAddr::new(peer_ip.parse().expect("peer address must parse"), 54321);
     let response = app
         .clone()
         .oneshot(
@@ -285,13 +299,13 @@ async fn login_attempt_row(pool: &PgPool, ip_address: &str) -> Option<(i32, bool
     .expect("login_attempts lookup must succeed")
 }
 
-/// Remove the fixed lockout-fixture IPs so runs start and end clean even
-/// after an interrupted earlier run.
-async fn clear_login_attempts(pool: &PgPool) {
-    sqlx::query("DELETE FROM login_attempts WHERE ip_address IN ($1, $2, $3)")
-        .bind(LOCKOUT_FORWARDED_IP)
-        .bind(OTHER_FORWARDED_IP)
-        .bind(UNTRUSTED_PEER_IP)
+/// Remove only this run's lockout-fixture IPs.
+async fn clear_login_attempts(pool: &PgPool, ips: [&str; 4]) {
+    sqlx::query("DELETE FROM login_attempts WHERE ip_address IN ($1, $2, $3, $4)")
+        .bind(ips[0])
+        .bind(ips[1])
+        .bind(ips[2])
+        .bind(ips[3])
         .execute(pool)
         .await
         .expect("login_attempts cleanup must succeed");
