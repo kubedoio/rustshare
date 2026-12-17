@@ -14534,7 +14534,7 @@
             }
           },
           "404": {
-            "description": "Share not found or revoked",
+            "description": "Share not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -14554,6 +14554,73 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/public/share/{token}/info/session": {
+      "get": {
+        "tags": [
+          "Public Shares"
+        ],
+        "summary": "Get share info after a valid share session has been established.",
+        "operationId": "get_share_info_with_session",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "Share token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Share information",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareInfoResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing share session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Share not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Share expired or revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
       }
     },
     "/api/v1/public/share/{token}/session": {

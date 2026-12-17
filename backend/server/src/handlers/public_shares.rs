@@ -83,6 +83,44 @@ pub struct ShareInfoResponse {
     pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
+fn share_info_response(
+    share: rustshare_core::domain::Share,
+    file: Option<rustshare_core::domain::File>,
+    folder: Option<rustshare_core::domain::Folder>,
+) -> Result<ShareInfoResponse, AppError> {
+    if let Some(file) = file {
+        Ok(ShareInfoResponse {
+            resource_id: file.id,
+            resource_type: "file".to_string(),
+            name: file.name,
+            permissions: share.permissions,
+            upload_only: share.upload_only,
+            file_size: Some(file.size),
+            mime_type: Some(file.mime_type),
+            password_protected: share.password_hash.is_some(),
+            expires_at: share.expires_at,
+        })
+    } else if let Some(folder) = folder {
+        Ok(ShareInfoResponse {
+            resource_id: folder.id,
+            resource_type: "folder".to_string(),
+            name: folder.name,
+            permissions: share.permissions,
+            upload_only: share.upload_only,
+            file_size: None,
+            mime_type: None,
+            password_protected: share.password_hash.is_some(),
+            expires_at: share.expires_at,
+        })
+    } else if share.password_hash.is_some() {
+        // Keep protected share details indistinguishable from an unknown token
+        // until a share session has been validated.
+        Err(AppError::not_found("Share not found"))
+    } else {
+        Err(AppError::internal("Share resource is missing"))
+    }
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct SharedFolderContentsResponse {
     pub root_folder_id: Uuid,
@@ -188,7 +226,7 @@ pub async fn create_session(
     ),
     responses(
         (status = 200, description = "Share information", body = ShareInfoResponse),
-        (status = 404, description = "Share not found or revoked", body = crate::handlers::ErrorResponse),
+        (status = 404, description = "Share not found", body = crate::handlers::ErrorResponse),
         (status = 410, description = "Share expired or revoked", body = crate::handlers::ErrorResponse),
     ),
 )]
@@ -202,42 +240,57 @@ pub async fn get_share_info(
         .share_service
         .get_public_share_info(&token, tenant_id)
         .await?;
+    Ok(Json(share_info_response(share, file, folder)?).into_response())
+}
 
-    if let Some(file) = file {
-        Ok(Json(ShareInfoResponse {
-            resource_id: file.id,
-            resource_type: "file".to_string(),
-            name: file.name,
-            permissions: share.permissions,
-            upload_only: share.upload_only,
-            file_size: Some(file.size),
-            mime_type: Some(file.mime_type),
-            password_protected: share.password_hash.is_some(),
-            expires_at: share.expires_at,
-        })
-        .into_response())
-    } else if let Some(folder) = folder {
-        Ok(Json(ShareInfoResponse {
-            resource_id: folder.id,
-            resource_type: "folder".to_string(),
-            name: folder.name,
-            permissions: share.permissions,
-            upload_only: share.upload_only,
-            file_size: None,
-            mime_type: None,
-            password_protected: share.password_hash.is_some(),
-            expires_at: share.expires_at,
-        })
-        .into_response())
-    } else if share.password_hash.is_some() {
-        // The shared resource no longer resolves. Return the same 404 used for
-        // unknown/revoked tokens instead of a distinguishing "protected"
-        // response: the previous shape leaked the internal share id and let
-        // attackers validate tokens before brute-forcing the password.
-        Err(AppError::not_found("Share not found"))
+/// Get share info after a valid share session has been established.
+#[utoipa::path(
+    get,
+    path = "/api/v1/public/share/{token}/info/session",
+    tag = "Public Shares",
+    params(("token" = String, Path, description = "Share token")),
+    responses(
+        (status = 200, description = "Share information", body = ShareInfoResponse),
+        (status = 401, description = "Invalid or missing share session", body = crate::handlers::ErrorResponse),
+        (status = 404, description = "Share not found", body = crate::handlers::ErrorResponse),
+        (status = 410, description = "Share expired or revoked", body = crate::handlers::ErrorResponse),
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn get_share_info_with_session(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    ShareSessionAuth(claims): ShareSessionAuth,
+) -> Result<Response, AppError> {
+    let (share, _) = resolve_share_for_public_session(&state, &token, &claims).await?;
+    let (file, folder) = if let Some(file_id) = share.file_id {
+        let file = state
+            .metadata_store
+            .find_file_by_id(file_id, share.created_by)
+            .await
+            .map_err(|error| AppError::internal(format!("Database error: {error}")))?
+            .ok_or_else(|| {
+                AppError::from(rustshare_core::services::ShareError::FileNotFound(file_id))
+            })?;
+        (Some(file), None)
+    } else if let Some(folder_id) = share.folder_id {
+        let folder = state
+            .metadata_store
+            .find_folder_by_id_unchecked(folder_id)
+            .await
+            .map_err(|error| AppError::internal(format!("Database error: {error}")))?
+            .filter(|folder| folder.tenant_id == share.tenant_id)
+            .ok_or_else(|| {
+                AppError::from(rustshare_core::services::ShareError::FolderNotFound(
+                    folder_id,
+                ))
+            })?;
+        (None, Some(folder))
     } else {
-        Err(AppError::internal("Share resource is missing"))
-    }
+        return Err(AppError::internal("Share resource is missing"));
+    };
+
+    Ok(Json(share_info_response(share, file, folder)?).into_response())
 }
 
 fn ensure_share_session_matches(
@@ -924,6 +977,114 @@ mod tests {
         assert_eq!(json["mime_type"], "application/pdf");
         assert_eq!(json["password_protected"], true);
         assert!(json["expires_at"].is_string());
+    }
+
+    #[test]
+    fn test_session_authorized_share_info_includes_protected_resource_metadata() {
+        let owner_id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let file = rustshare_core::domain::File::new(
+            "secret.pdf".to_string(),
+            "/secret.pdf".to_string(),
+            "content-hash".to_string(),
+            1024,
+            "application/pdf".to_string(),
+            None,
+            owner_id,
+            tenant_id,
+        );
+        let file_id = file.id;
+        let share = rustshare_core::domain::Share::new(
+            file_id,
+            "share-token".to_string(),
+            owner_id,
+            SharePermissions::View,
+            Some("password-hash".to_string()),
+            None,
+            tenant_id,
+        );
+
+        let response = share_info_response(share, Some(file), None).unwrap();
+        let json = serde_json::to_value(response).unwrap();
+
+        assert_eq!(json["resource_id"], file_id.to_string());
+        assert_eq!(json["resource_type"], "file");
+        assert_eq!(json["name"], "secret.pdf");
+        assert_eq!(json["password_protected"], true);
+    }
+
+    #[test]
+    fn test_unauthenticated_protected_share_info_remains_not_found() {
+        let share = rustshare_core::domain::Share::new(
+            Uuid::new_v4(),
+            "share-token".to_string(),
+            Uuid::new_v4(),
+            SharePermissions::View,
+            Some("password-hash".to_string()),
+            None,
+            Uuid::new_v4(),
+        );
+
+        assert!(matches!(
+            share_info_response(share, None, None),
+            Err(AppError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn test_share_session_must_match_requested_share() {
+        let owner_id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let share = rustshare_core::domain::Share::new(
+            Uuid::new_v4(),
+            "share-token".to_string(),
+            owner_id,
+            SharePermissions::View,
+            Some("password-hash".to_string()),
+            None,
+            tenant_id,
+        );
+        let mut claims = rustshare_auth::ShareSessionClaims::new(
+            share.id,
+            share.file_id,
+            share.folder_id,
+            SharePermissions::View,
+            tenant_id,
+            60,
+        );
+
+        assert!(ensure_share_session_matches(&share, &claims).is_ok());
+        claims.share_id = Uuid::new_v4();
+        assert!(matches!(
+            ensure_share_session_matches(&share, &claims),
+            Err(AppError::Forbidden(_))
+        ));
+    }
+
+    #[test]
+    fn test_share_session_rejects_revoked_and_expired_shares() {
+        let mut share = rustshare_core::domain::Share::new(
+            Uuid::new_v4(),
+            "share-token".to_string(),
+            Uuid::new_v4(),
+            SharePermissions::View,
+            Some("password-hash".to_string()),
+            None,
+            Uuid::new_v4(),
+        );
+
+        share.revoked_at = Some(chrono::Utc::now());
+        assert!(matches!(
+            ensure_share_is_active(&share),
+            Err(AppError::Gone(_))
+        ));
+
+        share.revoked_at = None;
+        share.expires_at = Some(chrono::Utc::now() - chrono::Duration::seconds(1));
+        assert!(matches!(
+            ensure_share_is_active(&share),
+            Err(AppError::Gone(_))
+        ));
     }
 
     #[test]

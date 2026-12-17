@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Unlock password-protected public shares before loading resource details, keeping their metadata hidden until a valid share session exists.
 - Preserve exact public-share passwords across creation and verification, including intentional leading or trailing spaces.
 - Expose the IMAP import worker's enable and tuning settings through Docker Compose and document them in `.env.example` and the configuration reference.
 - Bump `lettre` to 0.11.26 to address RUSTSEC-2026-0665..0669, and `serde` to 1.0.230 with `ecdsa` to 0.17.1 to clear the yanked-crate/RUSTSEC-2026-0675 cargo-deny failures.

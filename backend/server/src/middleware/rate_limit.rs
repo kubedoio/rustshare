@@ -271,7 +271,9 @@ fn classify_request(method: &Method, path: &str) -> Option<RateLimitScope> {
 
     if is_public_share_path(path)
         && method == Method::GET
-        && (path.ends_with("/info") || path.ends_with("/folder/contents"))
+        && (path.ends_with("/info")
+            || path.ends_with("/info/session")
+            || path.ends_with("/folder/contents"))
     {
         return Some(RateLimitScope::ShareInfo);
     }
@@ -519,6 +521,10 @@ mod tests {
         );
         assert_eq!(
             classify_request(&Method::GET, "/api/v1/public/share/token/info"),
+            Some(RateLimitScope::ShareInfo)
+        );
+        assert_eq!(
+            classify_request(&Method::GET, "/api/v1/public/share/token/info/session"),
             Some(RateLimitScope::ShareInfo)
         );
         assert_eq!(

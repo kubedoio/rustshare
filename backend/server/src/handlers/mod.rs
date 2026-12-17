@@ -90,7 +90,7 @@ pub use notifications::{
 pub use profile::{get_profile, update_profile, update_trash_retention};
 pub use public_shares::{
     create_session, download_shared_file, download_shared_folder_file, get_share_info,
-    get_shared_folder_contents, upload_shared_folder_file,
+    get_share_info_with_session, get_shared_folder_contents, upload_shared_folder_file,
 };
 pub use shares::{
     create_public_file_share, create_public_folder_share, get_share_access_log,

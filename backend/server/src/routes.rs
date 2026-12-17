@@ -1678,6 +1678,10 @@ pub fn public_share_routes() -> Router<AppState> {
             get(crate::handlers::get_share_info),
         )
         .route(
+            "/api/v1/public/share/{token}/info/session",
+            get(crate::handlers::get_share_info_with_session),
+        )
+        .route(
             "/api/v1/public/share/{token}/file",
             get(crate::handlers::download_shared_file),
         )

@@ -226,15 +226,17 @@ export async function getShareAccessLog(
 	return apiClient.get<ShareAccessLogEntry[]>(`/shares/${shareId}/access-log?limit=${limit}`);
 }
 
-// Public Share Access (No Authentication)
+// Public Share Access
 
 /**
  * Get information about a public share
- * GET /api/public/share/{token}/info
- * This endpoint does not require authentication
+ * GET /api/public/share/{token}/info/session
+ * Requires a share session token
  */
-export async function getPublicShareInfo(token: string): Promise<ShareInfo> {
-	const response = await fetch(`${API_BASE_URL}/public/share/${token}/info`);
+export async function getPublicShareInfo(token: string, sessionToken: string): Promise<ShareInfo> {
+	const response = await fetch(`${API_BASE_URL}/public/share/${token}/info/session`, {
+		headers: { Authorization: `Bearer ${sessionToken}` }
+	});
 
 	if (!response.ok) {
 		let errorMessage = 'Failed to get share info';
@@ -284,7 +286,9 @@ export async function createShareSession(
 		} catch {
 			errorMessage = response.statusText || errorMessage;
 		}
-		throw new Error(errorMessage);
+		const error = new Error(errorMessage) as Error & { status?: number };
+		error.status = response.status;
+		throw error;
 	}
 
 	return response.json();

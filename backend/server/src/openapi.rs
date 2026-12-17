@@ -339,6 +339,7 @@ use utoipa::OpenApi;
         crate::handlers::public_shares::download_shared_file,
         crate::handlers::public_shares::download_shared_folder_file,
         crate::handlers::public_shares::get_share_info,
+        crate::handlers::public_shares::get_share_info_with_session,
         crate::handlers::public_shares::get_shared_folder_contents,
         crate::handlers::public_shares::upload_shared_folder_file,
         crate::handlers::search::unified_search,
