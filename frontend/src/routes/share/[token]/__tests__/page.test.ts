@@ -112,6 +112,34 @@ describe('public share session', () => {
 		});
 	});
 
+	it('reuses the saved session after the share page remounts', async () => {
+		mocks.createShareSession.mockRejectedValueOnce(
+			Object.assign(new Error('Password required'), { status: 401 })
+		);
+		const firstPage = render(SharePage);
+
+		await screen.findByText('This share is password protected');
+		await fireEvent.input(screen.getByPlaceholderText('Enter password'), {
+			target: { value: 'share-password' }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Unlock Share' }));
+
+		await waitFor(() => {
+			expect(sessionStorage.getItem('share_session_share-token')).toBe('session-token');
+			expect(mocks.getPublicShareInfo).toHaveBeenCalledWith('share-token', 'session-token');
+		});
+
+		firstPage.unmount();
+		mocks.createShareSession.mockClear();
+		mocks.getPublicShareInfo.mockClear();
+		render(SharePage);
+
+		await waitFor(() => {
+			expect(mocks.getPublicShareInfo).toHaveBeenCalledWith('share-token', 'session-token');
+		});
+		expect(mocks.createShareSession).not.toHaveBeenCalled();
+	});
+
 	it('shows not found when passwordless session creation returns 404', async () => {
 		mocks.createShareSession.mockRejectedValueOnce(
 			Object.assign(new Error('Share not found'), { status: 404 })
