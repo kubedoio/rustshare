@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
 	formatFileSize,
 	formatDate,
@@ -9,6 +9,7 @@ import {
 } from '$lib/utils/format';
 
 describe('format utilities', () => {
+	afterEach(() => vi.useRealTimers());
 	describe('formatFileSize', () => {
 		it('should format bytes', () => {
 			expect(formatFileSize(0)).toBe('0 B');
@@ -46,6 +47,14 @@ describe('format utilities', () => {
 	});
 
 	describe('formatDate', () => {
+		it('preserves whether a relative date is in the past or future', () => {
+			vi.useFakeTimers();
+			vi.setSystemTime(new Date('2026-12-18T12:00:00Z'));
+
+			expect(formatDate('2026-12-18T15:00:00Z')).toBe('in 3 hours');
+			expect(formatDate('2026-12-18T09:00:00Z')).toBe('3 hours ago');
+		});
+
 		it('should format ISO date strings', () => {
 			const date = '2024-03-19T10:30:00Z';
 			const formatted = formatDate(date);

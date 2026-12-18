@@ -24,7 +24,7 @@
 	import type { CreateShareRequest } from '$lib/api/shares';
 	import type { Share, ShareRecipient } from '$lib/api/types';
 	import { queryClient } from '$lib/query-client';
-	import { formatDate } from '$lib/utils/format';
+	import { formatDate, formatAbsoluteDateTime } from '$lib/utils/format';
 	import { Users, UserPlus, Link, Loader as Loader2, Trash2, X, Mail, User } from 'lucide-svelte';
 	import ConfirmModal from '$lib/components/common/ConfirmModal.svelte';
 
@@ -635,7 +635,7 @@
 													{/if}
 													{#if share.expires_at}
 														<span class="badge badge-sm badge-error">
-															Expires: {formatDate(share.expires_at)}
+															Expires: {formatAbsoluteDateTime(share.expires_at)}
 														</span>
 													{:else}
 														<span class="badge badge-sm badge-success">Never Expires</span>
