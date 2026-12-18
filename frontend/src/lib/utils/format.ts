@@ -31,9 +31,10 @@ export function formatDate(dateString: string): string {
 	if (diffSec < 60) return 'Just now';
 
 	const rtf = new Intl.RelativeTimeFormat('en-US', { numeric: 'auto' });
-	if (diffSec < 3600) return rtf.format(-Math.floor(diffSec / 60), 'minute');
-	if (diffSec < 86400) return rtf.format(-Math.floor(diffSec / 3600), 'hour');
-	if (diffSec < 604800) return rtf.format(-Math.floor(diffSec / 86400), 'day');
+	const direction = Math.sign(date.getTime() - now.getTime());
+	if (diffSec < 3600) return rtf.format(direction * Math.floor(diffSec / 60), 'minute');
+	if (diffSec < 86400) return rtf.format(direction * Math.floor(diffSec / 3600), 'hour');
+	if (diffSec < 604800) return rtf.format(direction * Math.floor(diffSec / 86400), 'day');
 
 	return new Intl.DateTimeFormat('en-US', {
 		year: 'numeric',
