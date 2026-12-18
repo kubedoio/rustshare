@@ -119,7 +119,8 @@ jobs:
         run: |
           CLEAN_DATABASE_URL="${DATABASE_URL%/rustshare_test}/elembra_clean_install"
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE elembra_clean_install'
-          cargo build -p rustshare-server --bin rustshare-server
+          SWAGGER_UI_DOWNLOAD_URL=http://127.0.0.1:9/swagger-ui.zip \
+            cargo build -p rustshare-server --bin rustshare-server
 
           start_server() {
             DATABASE_URL="$CLEAN_DATABASE_URL" SERVER_HOST=127.0.0.1 SERVER_PORT=18080 \
