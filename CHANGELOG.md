@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Keep public share tokens out of Nginx access logs and browser referrers.
 - Unlock password-protected public shares before loading resource details, keeping their metadata hidden until a valid share session exists.
 - Preserve exact public-share passwords across creation and verification, including intentional leading or trailing spaces.
 - Expose the IMAP import worker's enable and tuning settings through Docker Compose and document them in `.env.example` and the configuration reference.
