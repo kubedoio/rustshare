@@ -35,6 +35,8 @@ jobs:
         run: bash scripts/test-pilot-upgrade-rollback-contract.sh
       - name: Preserve Pilot Release auth-login rate-limit override
         run: bash scripts/test-pilot-auth-rate-limit-contract.sh
+      - name: Keep sensitive URLs out of Nginx access logs and referrers
+        run: python3 scripts/test-nginx-safe-logging.py
 
   restore-compose-contract:
     name: Restore Compose Contract
