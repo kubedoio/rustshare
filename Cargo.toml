@@ -107,7 +107,7 @@ nix = { version = "0.32", features = ["process", "signal"] }
 
 # OpenAPI generation
 utoipa = { version = "5.0", features = ["uuid", "chrono"] }
-utoipa-swagger-ui = { version = "9.0", features = ["axum"] }
+utoipa-swagger-ui = { version = "9.0", features = ["axum", "vendored"] }
 
 # Testing
 tempfile = "3.10"
