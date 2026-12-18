@@ -1148,7 +1148,10 @@ trap 'printf "cleanup=%s\\n" "$USER_LIFECYCLE_CLEANUP_RESULT"' EXIT
             "tests/pilot.e2e.ts tests/institutional.e2e.ts tests/organization-admin-scale.e2e.ts",
             ui_step,
         )
-        self.assertIn("tests/calendar-import.e2e.ts --workers=1 --reporter=line,json", ui_step)
+        self.assertIn(
+            "tests/calendar-import.e2e.ts tests/public-share.e2e.ts --workers=1 --reporter=line,json",
+            ui_step,
+        )
         self.assertIn(
             'ui_playwright_status="$(python3 ../scripts/verify_pilot_ui_results.py',
             ui_step,
