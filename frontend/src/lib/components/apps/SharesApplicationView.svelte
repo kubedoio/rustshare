@@ -8,7 +8,7 @@
 	import ErrorState from '$lib/components/common/ErrorState.svelte';
 	import ApplicationPageShell from '$lib/components/layout/ApplicationPageShell.svelte';
 	import ModalBase from '$lib/components/common/ModalBase.svelte';
-	import { formatAbsoluteDate } from '$lib/utils/format';
+	import { formatAbsoluteDate, formatAbsoluteDateTime } from '$lib/utils/format';
 	import {
 		FileText,
 		Folder,
@@ -286,7 +286,7 @@
 										<div class="mt-2 flex items-center justify-between">
 											<span>Expires</span>
 											<span class="font-medium">
-												{formatAbsoluteDate(selectedShare.expires_at)}
+												{formatAbsoluteDateTime(selectedShare.expires_at)}
 											</span>
 										</div>
 									{/if}
