@@ -82,6 +82,17 @@ qualification. Compare the published references with those digests.
 Fix a defective stable release in a new patch version and a defective
 prerelease in a new prerelease version. Keep all existing artifacts intact.
 
+Each tag-driven release also publishes `release-manifest.json`. It records the
+version, source commit and tree, the matched pre-tag qualification run and
+attempt, the publication run, backend and observer image digests, the container
+image inventory hash, provenance references, and SHA-256 hashes for every
+other release asset (binaries, SBOMs, image inventory, deployment bundle, and
+bundle checksum). The workflow validates the exact expected asset set and
+attests the manifest with GitHub build provenance before publication. The
+manifest intentionally does not include its own hash; its provenance
+attestation identifies the manifest subject and avoids self-referential
+hashing.
+
 ### Published alpha.8 integrity exception request
 
 The published `v0.8.0-alpha.8` bundle records a staging reference under
