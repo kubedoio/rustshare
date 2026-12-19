@@ -29,9 +29,10 @@ def read_bundle(archive: Path) -> dict:
 class ReleaseBundleTest(unittest.TestCase):
     def assert_checksums(self, files: dict) -> None:
         listed = set()
-        for line in files[PREFIX + "SHA256SUMS"].decode().splitlines():
+        prefix = next(name[:-len("SHA256SUMS")] for name in files if name.endswith("/SHA256SUMS"))
+        for line in files[prefix + "SHA256SUMS"].decode().splitlines():
             digest, relative = line.split("  ", 1)
-            member_path = PREFIX + relative.removeprefix("./")
+            member_path = prefix + relative.removeprefix("./")
             listed.add(member_path)
             self.assertEqual(digest, hashlib.sha256(files[member_path]).hexdigest(), member_path)
         # Reverse direction: every bundled file except SHA256SUMS must be
@@ -39,7 +40,7 @@ class ReleaseBundleTest(unittest.TestCase):
         unlisted = {
             name
             for name in files
-            if name != PREFIX + "SHA256SUMS" and name not in listed
+            if name != prefix + "SHA256SUMS" and name not in listed
         }
         self.assertEqual(unlisted, set())
 
@@ -91,6 +92,36 @@ class ReleaseBundleTest(unittest.TestCase):
             self.assertIn(BACKEND.encode(), files[prefix + "RELEASE-MANIFEST.env"])
             self.assertIn(b"sha256sum -c SHA256SUMS", files[prefix + "INSTALL-RELEASE.md"])
             self.assert_checksums(files)
+
+    def test_pre_tag_candidate_binds_qualification_identity_and_is_reproducible(self):
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=ROOT, text=True).strip()
+        with tempfile.TemporaryDirectory() as output:
+            args = [str(SCRIPT), "--candidate-qualification", "123456", "2", tree,
+                    "0.8.0-alpha.9", commit, BACKEND, OBSERVER, output]
+            subprocess.run(args, check=True, capture_output=True, text=True, env=LEGACY_ENV)
+            archive = Path(output) / "rustshare-v0.8.0-alpha.9-deployment-bundle.tar.gz"
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            files = read_bundle(archive)
+            manifest = files["rustshare-v0.8.0-alpha.9-deployment-bundle/RELEASE-MANIFEST.env"].decode()
+            for value in (f"SOURCE_COMMIT={commit}", f"SOURCE_TREE={tree}",
+                          "QUALIFICATION_RUN_ID=123456", "QUALIFICATION_ATTEMPT=2",
+                          f"BACKEND_IMAGE_DIGEST={BACKEND.split('@')[1]}",
+                          f"OBSERVER_IMAGE_DIGEST={OBSERVER.split('@')[1]}"):
+                self.assertIn(value, manifest)
+            self.assert_checksums(files)
+            subprocess.run(args, check=True, capture_output=True, text=True, env=LEGACY_ENV)
+            self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), digest)
+
+    def test_candidate_bundle_rejects_missing_or_inconsistent_identity(self):
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=ROOT, text=True).strip()
+        with tempfile.TemporaryDirectory() as output:
+            base = [str(SCRIPT), "--candidate-qualification", "123", "1", tree,
+                    "0.8.0-alpha.9", commit, BACKEND, OBSERVER, output]
+            for args in (base[:3] + ["bad"] + base[4:], base[:3] + ["f" * 40] + base[4:]):
+                result = subprocess.run(args, capture_output=True, text=True, env=LEGACY_ENV)
+                self.assertNotEqual(result.returncode, 0)
 
     def test_core_bundle_accepts_only_pinned_private_registry(self):
         image = "localhost:5443/private/backend@sha256:" + "c" * 64
