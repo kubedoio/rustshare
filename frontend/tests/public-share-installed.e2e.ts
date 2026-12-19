@@ -75,7 +75,8 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 		const createFileShareFromOwnerUi = async (localExpiry: string) => {
 			await page.goto('/files');
 			const fileRow = page.getByRole('row').filter({ hasText: fileName });
-			await fileRow.getByRole('button', { name: /share/i }).click();
+			await fileRow.getByRole('button', { name: 'Actions' }).click();
+			await page.getByRole('menu').getByRole('button', { name: 'Share', exact: true }).click();
 			await page.locator('#password').fill(secret);
 			await page.locator('#expires-at').fill(localExpiry);
 			const created = page.waitForResponse(
@@ -103,13 +104,13 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 			await expect(recipient.getByRole('heading', { name: resourceName })).toHaveCount(0);
 			await expect(recipient.getByText(resourceName, { exact: true })).toHaveCount(0);
 			if (resourceName === folderName)
-				await expect(recipient.getByText(fileName, { exact: true })).toHaveCount(0);
+				await expect(recipient.getByRole('row').filter({ hasText: fileName })).toHaveCount(0);
 			await recipient.getByPlaceholder('Enter password').fill('wrong');
 			await recipient.getByRole('button', { name: 'Unlock Share' }).click();
 			await expect(recipient.getByText('Unauthorized')).toBeVisible();
 			await expect(recipient.getByText(resourceName, { exact: true })).toHaveCount(0);
 			if (resourceName === folderName)
-				await expect(recipient.getByText(fileName, { exact: true })).toHaveCount(0);
+				await expect(recipient.getByRole('row').filter({ hasText: fileName })).toHaveCount(0);
 			await recipient.getByPlaceholder('Enter password').fill(secret);
 			await recipient.getByRole('button', { name: 'Unlock Share' }).click();
 			return recipient;
@@ -140,7 +141,7 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 		reader = await openReader();
 		recipient = await unlock(reader, folderToken, folderName);
 		await expect(recipient.getByRole('heading', { name: folderName })).toBeVisible();
-		await expect(recipient.getByText(fileName, { exact: true })).toBeVisible();
+		await expect(recipient.getByRole('row').filter({ hasText: fileName })).toBeVisible();
 		evidence.folder_password_metadata = 'passed';
 		await reader.close();
 		reader = undefined;
@@ -174,15 +175,21 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 		reader = await openReader();
 		recipient = await unlock(reader, expiringToken, fileName);
 		await expect(recipient.getByRole('heading', { name: fileName })).toBeVisible();
+		const expiryInfoStatuses: number[] = [];
+		recipient.on('response', (response) => {
+			if (response.url().includes('/info/session')) expiryInfoStatuses.push(response.status());
+		});
 		const project = process.env.PUBLIC_SHARE_COMPOSE_PROJECT;
 		const envFile = process.env.PUBLIC_SHARE_COMPOSE_ENV;
+		const composeOverride = process.env.PUBLIC_SHARE_COMPOSE_OVERRIDE;
 		const root = process.env.PUBLIC_SHARE_REPO_ROOT;
 		expect(project).toBeTruthy();
 		expect(envFile).toBeTruthy();
+		expect(composeOverride).toBeTruthy();
 		expect(root).toBeTruthy();
 		const expiresShareId = shareIds.at(-1)!;
 		expect(expiresShareId).toMatch(/^[0-9a-f-]{36}$/i);
-		execFileSync(
+		const expiryUpdate = execFileSync(
 			'docker',
 			[
 				'compose',
@@ -191,9 +198,9 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 				'--env-file',
 				envFile!,
 				'-f',
-				'docker-compose.yml',
-				'-f',
 				'docker-compose.restore-drill.yml',
+				'-f',
+				composeOverride!,
 				'exec',
 				'-T',
 				'postgres',
@@ -205,24 +212,21 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 				'-v',
 				'ON_ERROR_STOP=1',
 				'-c',
-				`UPDATE shares SET expires_at = NOW() - INTERVAL '1 second' WHERE id = '${expiresShareId}'`
+				`UPDATE shares SET expires_at = NOW() - INTERVAL '1 second' WHERE id = '${expiresShareId}' RETURNING id`
 			],
-			{ cwd: root, stdio: 'ignore' }
+			{ cwd: root, encoding: 'utf8' }
 		);
-		await expect
-			.poll(
-				async () => {
-					await recipient.reload();
-					return recipient.getByText(/expired/i).count();
-				},
-				{ timeout: 45_000, intervals: [1_000] }
-			)
-			.toBeGreaterThan(0);
+		expect(expiryUpdate).toContain(expiresShareId);
+		await recipient.reload();
+		await expect.poll(() => expiryInfoStatuses.at(-1), { timeout: 15_000 }).toBe(410);
+		await expect(recipient.getByRole('heading', { name: 'Share Expired' })).toBeVisible();
 		await reader.close();
 		reader = undefined;
 		const expiryFresh = await openReader();
 		await expiryFresh.pages()[0].goto(`/share/${expiringToken}`);
-		await expect(expiryFresh.pages()[0].getByText(/expired/i)).toBeVisible();
+		await expect(
+			expiryFresh.pages()[0].getByRole('heading', { name: 'Share Expired' })
+		).toBeVisible();
 		await expiryFresh.close();
 		evidence.expiry_denial = 'passed';
 
@@ -232,10 +236,10 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 		const revoke = await adminApi.delete(`/api/v1/shares/${shareIds.at(-1)}`, { headers });
 		expect(revoke.status()).toBe(204);
 		await recipient.reload();
-		await expect(recipient.getByText(/not found|unavailable|expired/i)).toBeVisible();
+		await expect(recipient.getByRole('heading', { name: 'Share Not Found' })).toBeVisible();
 		const fresh = await openReader();
 		await fresh.pages()[0].goto(`/share/${revokeToken}`);
-		await expect(fresh.pages()[0].getByText(/not found|unavailable|expired/i)).toBeVisible();
+		await expect(fresh.pages()[0].getByRole('heading', { name: 'Share Not Found' })).toBeVisible();
 		await fresh.close();
 		evidence.revocation_existing_and_fresh = 'passed';
 	} finally {
