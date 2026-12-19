@@ -84,7 +84,7 @@ RUN mkdir -p target/release \
         esac; \
         chmod +x target/release/rustshare-server; \
     else \
-        cargo build --release --bin rustshare-server; \
+        SWAGGER_UI_DOWNLOAD_URL=http://127.0.0.1:9/swagger-ui.zip cargo build --release --bin rustshare-server; \
     fi \
     && strip target/release/rustshare-server
 
