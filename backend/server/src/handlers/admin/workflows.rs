@@ -8,12 +8,13 @@ use uuid::Uuid;
 
 use crate::{
     handlers::{AdminUser, AppError},
+    services::workflow_queries::{WorkflowQueries, WorkflowRow},
     AppState,
 };
 
 use super::insert_admin_action;
 
-#[derive(sqlx::FromRow, Serialize, utoipa::ToSchema)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub struct WorkflowResponse {
     pub id: String,
     pub key: String,
@@ -51,15 +52,9 @@ pub async fn list_workflows(
     State(state): State<AppState>,
     AdminUser { .. }: AdminUser,
 ) -> Result<Json<Vec<WorkflowResponse>>, AppError> {
-    let rows = sqlx::query_as::<_, WorkflowRow>(
-        "SELECT id, key, name, trigger_type, status, subject, body, terms_enabled, terms_text,
-                created_at, updated_at, updated_by
-         FROM workflows
-         ORDER BY created_at ASC",
-    )
-    .fetch_all(&state.db_pool)
-    .await
-    .map_err(|e| AppError::internal(e.to_string()))?;
+    let rows = WorkflowQueries::list(&state.db_pool)
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))?;
 
     Ok(Json(rows.into_iter().map(WorkflowResponse::from).collect()))
 }
@@ -290,22 +285,6 @@ pub async fn disable_workflow(
         .map_err(|e| AppError::internal(e.to_string()))?;
 
     Ok(Json(WorkflowResponse::from(row)))
-}
-
-#[derive(sqlx::FromRow)]
-struct WorkflowRow {
-    id: Uuid,
-    key: String,
-    name: String,
-    trigger_type: String,
-    status: String,
-    subject: Option<String>,
-    body: Option<String>,
-    terms_enabled: bool,
-    terms_text: Option<String>,
-    created_at: chrono::DateTime<chrono::Utc>,
-    updated_at: chrono::DateTime<chrono::Utc>,
-    updated_by: Option<Uuid>,
 }
 
 impl From<WorkflowRow> for WorkflowResponse {

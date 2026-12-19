@@ -36,3 +36,4 @@ pub mod standup_service;
 pub mod template_service;
 pub mod thumbnail_renderer;
 pub mod unified_search;
+pub mod workflow_queries;
