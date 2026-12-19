@@ -265,6 +265,8 @@ jobs:
     outputs:
       digest: ${{ steps.build.outputs.digest || steps.qualified.outputs.backend_digest }}
       observer_digest: ${{ steps.build_observer.outputs.digest || steps.qualified.outputs.observer_digest }}
+      qualification_run_id: ${{ steps.verify_qualified.outputs.qualification_run_id }}
+      qualification_attempt: ${{ steps.verify_qualified.outputs.qualification_attempt }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -297,6 +299,7 @@ jobs:
         shell: bash
         env:
           RELEASE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
+          RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
         run: |
           set -euo pipefail
           qualified_tag="qualified-${RELEASE_COMMIT}"
@@ -307,16 +310,20 @@ jobs:
           echo "Using pre-tag qualified images for ${RELEASE_COMMIT}"
 
       - name: Verify both images came from one successful qualification
+        id: verify_qualified
         if: needs.validate-tag.outputs.qualification_only != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
+          RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
           BACKEND_DIGEST: ${{ steps.qualified.outputs.backend_digest }}
           OBSERVER_DIGEST: ${{ steps.qualified.outputs.observer_digest }}
         run: |
           python3 scripts/verify-qualified-release-images.py \
             --repo "${GITHUB_REPOSITORY}" \
             --source-sha "${RELEASE_COMMIT}" \
+            --version "${RELEASE_VERSION}" \
+            --github-output "${GITHUB_OUTPUT}" \
             --server-url "${GITHUB_SERVER_URL}" \
             "oci://${IMAGE_NAME}@${BACKEND_DIGEST}" \
             "oci://${OBSERVER_IMAGE_NAME}@${OBSERVER_DIGEST}"
@@ -731,6 +738,35 @@ jobs:
         with:
           subject-path: ./artifacts/rustshare-v${{ needs.validate-tag.outputs.version }}-deployment-bundle.tar.gz
 
+      - name: Create complete release asset manifest
+        env:
+          RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
+          SOURCE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
+          BACKEND_DIGEST: ${{ needs.build-and-push-image.outputs.digest }}
+          OBSERVER_DIGEST: ${{ needs.build-and-push-image.outputs.observer_digest }}
+          QUALIFICATION_RUN_ID: ${{ needs.build-and-push-image.outputs.qualification_run_id }}
+          QUALIFICATION_ATTEMPT: ${{ needs.build-and-push-image.outputs.qualification_attempt }}
+        run: |
+          set -euo pipefail
+          source_tree="$(git rev-parse "${SOURCE_COMMIT}^{tree}")"
+          assets=(./artifacts/rustshare-server-* ./artifacts/sbom-*.spdx.json ./artifacts/container-images.txt
+            "./artifacts/rustshare-v${RELEASE_VERSION}-deployment-bundle.tar.gz"
+            "./artifacts/rustshare-v${RELEASE_VERSION}-deployment-bundle.tar.gz.sha256")
+          asset_args=()
+          for asset in "${assets[@]}"; do asset_args+=(--asset "${asset}"); done
+          python3 scripts/release_asset_manifest.py \
+            --version "${RELEASE_VERSION}" --source-commit "${SOURCE_COMMIT}" --source-tree "${source_tree}" \
+            --run-id "${QUALIFICATION_RUN_ID}" --attempt "${QUALIFICATION_ATTEMPT}" \
+            --backend-digest "${BACKEND_DIGEST}" --observer-digest "${OBSERVER_DIGEST}" \
+            --repository "${GITHUB_REPOSITORY}" --output ./artifacts/release-manifest.json \
+            --publication-run-id "${GITHUB_RUN_ID}" --publication-attempt "${GITHUB_RUN_ATTEMPT}" \
+            "${asset_args[@]}"
+
+      - name: Attest complete release asset manifest
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ./artifacts/release-manifest.json
+
       - name: Check if release already exists
         id: check_release
         uses: actions/github-script@v9
@@ -771,6 +807,7 @@ jobs:
             ./artifacts/rustshare-server-*
             ./artifacts/sbom-*.spdx.json
             ./artifacts/container-images.txt
+            ./artifacts/release-manifest.json
             ./artifacts/rustshare-v${{ needs.validate-tag.outputs.version }}-deployment-bundle.tar.gz
             ./artifacts/rustshare-v${{ needs.validate-tag.outputs.version }}-deployment-bundle.tar.gz.sha256
 
