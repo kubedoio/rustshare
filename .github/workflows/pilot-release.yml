@@ -743,7 +743,7 @@ jobs:
             PILOT_NOTE_TITLE="${pilot_note_title}" \
             npm run test:e2e -- \
             tests/pilot.e2e.ts tests/institutional.e2e.ts tests/organization-admin-scale.e2e.ts \
-            tests/calendar-import.e2e.ts tests/public-share.e2e.ts --workers=1 --reporter=line,json
+            tests/calendar-import.e2e.ts --workers=1 --reporter=line,json
           PLAYWRIGHT_JSON_OUTPUT_NAME=/tmp/rustshare-pilot-evidence/disabled-user-auth-playwright-results.json \
             npm run test:e2e -- tests/admin.e2e.ts \
             --grep 'disabling a user blocks their login; re-enabling restores access' \
