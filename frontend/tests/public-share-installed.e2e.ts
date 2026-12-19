@@ -1,0 +1,285 @@
+import { expect, test, type BrowserContext } from '@playwright/test';
+import { randomUUID, createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+
+const email = process.env.ADMIN_EMAIL ?? '';
+const password = process.env.ADMIN_PASSWORD ?? '';
+test.use({ locale: 'en-US', timezoneId: 'Europe/Berlin' });
+
+test('real public shares gate metadata, preserve sessions, expire, and revoke', async ({
+	browser,
+	page
+}) => {
+	if (!email || !password) test.skip(true, 'Requires the disposable installed public-share stack');
+	test.setTimeout(180_000);
+	const run = randomUUID();
+	const fileName = `acceptance-${run}.txt`;
+	const folderName = `acceptance-${run}`;
+	const fileBytes = Buffer.from(`synthetic public share ${run}\n`);
+	const secret = `  exact ${run} password  `;
+	let fileId = '';
+	let folderId = '';
+	let nestedFileId = '';
+	const shareIds: string[] = [];
+	const readers: BrowserContext[] = [];
+	const evidence: Record<string, string> = {};
+	const adminApi = page.request;
+	let reader: BrowserContext | undefined;
+	try {
+		await page.goto('/login');
+		await page.getByLabel('Email').fill(email);
+		await page.getByLabel('Password').fill(password);
+		await page.getByRole('button', { name: 'Sign in with password' }).click();
+		await page.waitForURL('**/files');
+		const csrf = (await page.context().cookies()).find((c) => c.name === 'rustshare_csrf_token');
+		expect(csrf).toBeTruthy();
+		const headers = { 'X-Rustshare-Csrf': decodeURIComponent(csrf!.value) };
+		const uploaded = await adminApi.post('/api/v1/files/upload', {
+			headers,
+			multipart: {
+				file: { name: fileName, mimeType: 'text/plain', buffer: fileBytes },
+				name: fileName
+			}
+		});
+		expect(uploaded.ok()).toBeTruthy();
+		fileId = (await uploaded.json()).id;
+		const folder = await adminApi.post('/api/v1/folders', { headers, data: { name: folderName } });
+		expect(folder.ok()).toBeTruthy();
+		folderId = (await folder.json()).id;
+		const nested = await adminApi.post('/api/v1/files/upload', {
+			headers,
+			multipart: {
+				file: { name: fileName, mimeType: 'text/plain', buffer: fileBytes },
+				name: fileName,
+				parent_folder_id: folderId
+			}
+		});
+		expect(nested.ok()).toBeTruthy();
+		nestedFileId = (await nested.json()).id;
+
+		const createShare = async (type: 'file' | 'folder', id: string, expires_at?: string) => {
+			const response = await adminApi.post(
+				`/api/v1/${type === 'file' ? 'files' : 'folders'}/${id}/shares`,
+				{
+					headers,
+					data: { permissions: 'View', password: secret, ...(expires_at ? { expires_at } : {}) }
+				}
+			);
+			expect(response.status()).toBe(201);
+			const body = await response.json();
+			if (expires_at)
+				expect(new Date(body.expires_at).getTime()).toBe(new Date(expires_at).getTime());
+			shareIds.push(body.id);
+			return body.share_token as string;
+		};
+		const createFileShareFromOwnerUi = async (localExpiry: string) => {
+			await page.goto('/files');
+			const fileRow = page.getByRole('row').filter({ hasText: fileName });
+			await fileRow.getByRole('button', { name: /share/i }).click();
+			await page.locator('#password').fill(secret);
+			await page.locator('#expires-at').fill(localExpiry);
+			const created = page.waitForResponse(
+				(response) =>
+					response.url().endsWith(`/api/v1/files/${fileId}/shares`) &&
+					response.request().method() === 'POST'
+			);
+			await page.getByRole('button', { name: 'Generate Link' }).click();
+			const response = await created;
+			expect(response.status()).toBe(201);
+			const body = await response.json();
+			shareIds.push(body.id);
+			return { token: body.share_token as string, expires_at: body.expires_at as string };
+		};
+		const openReader = async (): Promise<BrowserContext> => {
+			const context = await browser.newContext({ locale: 'en-US', timezoneId: 'Europe/Berlin' });
+			await context.newPage();
+			readers.push(context);
+			return context;
+		};
+		const unlock = async (context: BrowserContext, token: string, resourceName: string) => {
+			const recipient = context.pages()[0];
+			await recipient.goto(`/share/${token}`);
+			await expect(recipient.getByText('This share is password protected')).toBeVisible();
+			await expect(recipient.getByRole('heading', { name: resourceName })).toHaveCount(0);
+			await expect(recipient.getByText(resourceName, { exact: true })).toHaveCount(0);
+			if (resourceName === folderName)
+				await expect(recipient.getByText(fileName, { exact: true })).toHaveCount(0);
+			await recipient.getByPlaceholder('Enter password').fill('wrong');
+			await recipient.getByRole('button', { name: 'Unlock Share' }).click();
+			await expect(recipient.getByText('Unauthorized')).toBeVisible();
+			await expect(recipient.getByText(resourceName, { exact: true })).toHaveCount(0);
+			if (resourceName === folderName)
+				await expect(recipient.getByText(fileName, { exact: true })).toHaveCount(0);
+			await recipient.getByPlaceholder('Enter password').fill(secret);
+			await recipient.getByRole('button', { name: 'Unlock Share' }).click();
+			return recipient;
+		};
+
+		const fileToken = await createShare('file', fileId);
+		reader = await openReader();
+		let recipient = await unlock(reader, fileToken, fileName);
+		await expect(recipient.getByRole('heading', { name: fileName })).toBeVisible();
+		const download = recipient.waitForEvent('download');
+		await recipient.getByRole('button', { name: 'Download File' }).click();
+		const downloaded = await download;
+		const downloadPath = await downloaded.path();
+		expect(downloadPath).toBeTruthy();
+		const fs = await import('node:fs/promises');
+		expect(
+			createHash('sha256')
+				.update(await fs.readFile(downloadPath!))
+				.digest('hex')
+		).toBe(createHash('sha256').update(fileBytes).digest('hex'));
+		await recipient.reload();
+		await expect(recipient.getByRole('heading', { name: fileName })).toBeVisible();
+		evidence.file_password_reload_download = 'passed';
+		await reader.close();
+		reader = undefined;
+
+		const folderToken = await createShare('folder', folderId);
+		reader = await openReader();
+		recipient = await unlock(reader, folderToken, folderName);
+		await expect(recipient.getByRole('heading', { name: folderName })).toBeVisible();
+		await expect(recipient.getByText(fileName, { exact: true })).toBeVisible();
+		evidence.folder_password_metadata = 'passed';
+		await reader.close();
+		reader = undefined;
+
+		const selectedLocalTime = '2030-01-15T16:30';
+		const expectedInstant = await page.evaluate(
+			(local) => new Date(local).toISOString(),
+			selectedLocalTime
+		);
+		const uiShare = await createFileShareFromOwnerUi(selectedLocalTime);
+		expect(new Date(uiShare.expires_at).toISOString()).toBe(expectedInstant);
+		reader = await openReader();
+		recipient = await unlock(reader, uiShare.token, fileName);
+		await expect(recipient.getByText(/Expires on/)).toBeVisible();
+		const localExpiry = await recipient.evaluate((instant) => {
+			return new Intl.DateTimeFormat('en-US', {
+				year: 'numeric',
+				month: 'long',
+				day: 'numeric',
+				hour: '2-digit',
+				minute: '2-digit',
+				timeZone: 'Europe/Berlin'
+			}).format(new Date(instant));
+		}, expectedInstant);
+		await expect(recipient.getByText(/Expires on/)).toContainText(localExpiry);
+		evidence.expiry_timezone_display = 'passed';
+		await reader.close();
+		reader = undefined;
+		const nearExpiry = new Date(Date.now() + 3_600_000).toISOString();
+		const expiringToken = await createShare('file', fileId, nearExpiry);
+		reader = await openReader();
+		recipient = await unlock(reader, expiringToken, fileName);
+		await expect(recipient.getByRole('heading', { name: fileName })).toBeVisible();
+		const project = process.env.PUBLIC_SHARE_COMPOSE_PROJECT;
+		const envFile = process.env.PUBLIC_SHARE_COMPOSE_ENV;
+		const root = process.env.PUBLIC_SHARE_REPO_ROOT;
+		expect(project).toBeTruthy();
+		expect(envFile).toBeTruthy();
+		expect(root).toBeTruthy();
+		const expiresShareId = shareIds.at(-1)!;
+		expect(expiresShareId).toMatch(/^[0-9a-f-]{36}$/i);
+		execFileSync(
+			'docker',
+			[
+				'compose',
+				'-p',
+				project!,
+				'--env-file',
+				envFile!,
+				'-f',
+				'docker-compose.yml',
+				'-f',
+				'docker-compose.restore-drill.yml',
+				'exec',
+				'-T',
+				'postgres',
+				'psql',
+				'-U',
+				'rustshare',
+				'-d',
+				'rustshare',
+				'-v',
+				'ON_ERROR_STOP=1',
+				'-c',
+				`UPDATE shares SET expires_at = NOW() - INTERVAL '1 second' WHERE id = '${expiresShareId}'`
+			],
+			{ cwd: root, stdio: 'ignore' }
+		);
+		await expect
+			.poll(
+				async () => {
+					await recipient.reload();
+					return recipient.getByText(/expired/i).count();
+				},
+				{ timeout: 45_000, intervals: [1_000] }
+			)
+			.toBeGreaterThan(0);
+		await reader.close();
+		reader = undefined;
+		const expiryFresh = await openReader();
+		await expiryFresh.pages()[0].goto(`/share/${expiringToken}`);
+		await expect(expiryFresh.pages()[0].getByText(/expired/i)).toBeVisible();
+		await expiryFresh.close();
+		evidence.expiry_denial = 'passed';
+
+		const revokeToken = await createShare('file', fileId);
+		reader = await openReader();
+		recipient = await unlock(reader, revokeToken, fileName);
+		const revoke = await adminApi.delete(`/api/v1/shares/${shareIds.at(-1)}`, { headers });
+		expect(revoke.status()).toBe(204);
+		await recipient.reload();
+		await expect(recipient.getByText(/not found|unavailable|expired/i)).toBeVisible();
+		const fresh = await openReader();
+		await fresh.pages()[0].goto(`/share/${revokeToken}`);
+		await expect(fresh.pages()[0].getByText(/not found|unavailable|expired/i)).toBeVisible();
+		await fresh.close();
+		evidence.revocation_existing_and_fresh = 'passed';
+	} finally {
+		await Promise.all(readers.map((context) => context.close().catch(() => undefined)));
+		let cleanupSucceeded = true;
+		if (fileId || folderId) {
+			const csrf = (await page.context().cookies()).find((c) => c.name === 'rustshare_csrf_token');
+			const headers: Record<string, string> = csrf
+				? { 'X-Rustshare-Csrf': decodeURIComponent(csrf.value) }
+				: {};
+			for (const id of shareIds) {
+				const response = await adminApi
+					.delete(`/api/v1/shares/${id}`, { headers })
+					.catch(() => undefined);
+				cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
+			}
+			if (fileId) {
+				const response = await adminApi
+					.delete(`/api/v1/files/${fileId}/permanent`, { headers })
+					.catch(() => undefined);
+				cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
+			}
+			if (nestedFileId) {
+				const response = await adminApi
+					.delete(`/api/v1/files/${nestedFileId}/permanent`, { headers })
+					.catch(() => undefined);
+				cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
+			}
+			if (folderId) {
+				const response = await adminApi
+					.delete(`/api/v1/folders/${folderId}/permanent`, { headers })
+					.catch(() => undefined);
+				cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
+			}
+		}
+		evidence.synthetic_cleanup =
+			fileId || folderId ? (cleanupSucceeded ? 'passed' : 'failed') : 'not_needed';
+		// Evidence contains scenario outcomes only; never persist tokens, links, passwords, cookies, or response bodies.
+		const evidencePath = process.env.PUBLIC_SHARE_EVIDENCE;
+		if (evidencePath)
+			await (
+				await import('node:fs/promises')
+			).writeFile(evidencePath, JSON.stringify(evidence, null, 2) + '\n', { mode: 0o600 });
+		console.log(JSON.stringify({ scenarios: evidence }));
+		expect(cleanupSucceeded).toBe(true);
+	}
+});
