@@ -102,10 +102,16 @@ def main():
     parser.add_argument("--repository", required=True)
     parser.add_argument("--publication-run-id", required=True)
     parser.add_argument("--publication-attempt", required=True)
+    parser.add_argument("--verify-manifest")
     parser.add_argument("--output", required=True)
     parser.add_argument("--asset", action="append", default=[])
     args = parser.parse_args()
     manifest = build(args)
+    if args.verify_manifest:
+        published = json.loads(Path(args.verify_manifest).read_text())
+        if published != manifest:
+            raise SystemExit("prepared release manifest or asset contents changed")
+        return
     Path(args.output).write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
 
 
