@@ -25,6 +25,11 @@ class PublicShareInstalledRunnerTest(unittest.TestCase):
         self.assertIn("'docker-compose.restore-drill.yml'", SPEC)
         self.assertNotIn("'docker-compose.yml'", SPEC)
 
+    def test_failed_compose_cleanup_preserves_recovery_files_without_printing_secrets(self):
+        self.assertIn('if (( cleanup_status == 0 )); then', RUNNER)
+        self.assertIn('Synthetic stack teardown failed; recovery files: %s (Compose project: %s)', RUNNER)
+        self.assertIn('"$RUN_DIR" "$PROJECT" >&2', RUNNER)
+
 
 if __name__ == "__main__":
     unittest.main()

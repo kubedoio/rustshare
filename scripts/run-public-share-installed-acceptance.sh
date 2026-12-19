@@ -20,8 +20,12 @@ cleanup() {
 	if [[ "${KEEP_PUBLIC_SHARE_EVIDENCE:-}" == "1" && -f "$EVIDENCE" ]]; then
 		install -m 600 "$EVIDENCE" "${PUBLIC_SHARE_EVIDENCE_DEST:-$ROOT/public-share-evidence.json}"
 	fi
-	rm -rf "$RUN_DIR"
-	if (( cleanup_status != 0 )); then result=1; fi
+	if (( cleanup_status == 0 )); then
+		rm -rf "$RUN_DIR"
+	else
+		printf 'Synthetic stack teardown failed; recovery files: %s (Compose project: %s)\n' "$RUN_DIR" "$PROJECT" >&2
+		result=1
+	fi
 	exit "$result"
 }
 trap cleanup EXIT
