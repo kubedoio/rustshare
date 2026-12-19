@@ -106,6 +106,7 @@ class ReleaseBundleTest(unittest.TestCase):
             manifest = files["rustshare-v0.8.0-alpha.9-deployment-bundle/RELEASE-MANIFEST.env"].decode()
             for value in (f"SOURCE_COMMIT={commit}", f"SOURCE_TREE={tree}",
                           "QUALIFICATION_RUN_ID=123456", "QUALIFICATION_ATTEMPT=2",
+                          "QUALIFICATION_ONLY=true",
                           f"BACKEND_IMAGE_DIGEST={BACKEND.split('@')[1]}",
                           f"OBSERVER_IMAGE_DIGEST={OBSERVER.split('@')[1]}"):
                 self.assertIn(value, manifest)
