@@ -45,7 +45,7 @@ observer="$(sed -n 's/^ELEMBRA_CHAT_OBSERVER_IMAGE=//p' "$bundle/RELEASE-MANIFES
 source_sha="$(sed -n 's/^SOURCE_COMMIT=//p' "$bundle/RELEASE-MANIFEST.env")"
 version="$(sed -n 's/^VERSION=//p' "$bundle/RELEASE-MANIFEST.env")"
 export COMPOSE_PROJECT_NAME="$project" RUSTSHARE_BACKEND_IMAGE="$backend" ELEMBRA_CHAT_OBSERVER_IMAGE="$observer"
-export PILOT_SOURCE_SHA="$source_sha" PILOT_BUILD_VERSION="$version" PILOT_DEPLOYMENT_ID="$project" PILOT_CONFIG_ID="$(sha256sum "$bundle/container-images.txt" | cut -d' ' -f1)"
+export BASE_URL=http://localhost:8080 PILOT_SOURCE_SHA="$source_sha" PILOT_BUILD_VERSION="$version" PILOT_DEPLOYMENT_ID="$project" PILOT_CONFIG_ID="$(sha256sum "$bundle/container-images.txt" | cut -d' ' -f1)"
 export PILOT_PRESERVE_DATA=1 PILOT_EXERCISE_USER_LIFECYCLE=1 REPORT_DIR="$evidence/smoke"
 export PILOT_REPORT_PATH="$evidence/smoke/installed-smoke.env"
 cd "$bundle"
@@ -55,6 +55,7 @@ started=true
 ./scripts/run-beta-smoke.sh
 docker compose --project-name "$project" -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.alpha.yml -f docker-compose.dogfood.yml -f docker-compose.pilot.yml restart backend
 PILOT_VERIFY_STATE_FILE="$PILOT_REPORT_PATH" PILOT_REPORT_PATH="$evidence/smoke/restart-smoke.env" ./scripts/run-beta-smoke.sh
+./scripts/run-installed-group-acceptance.sh >"$evidence/group-acceptance.env"
 backup_root="$work/backups"
 ./scripts/backup-stack.sh --with-chat "$backup_root" >/dev/null
 backup="$(find "$backup_root" -mindepth 1 -maxdepth 1 -type d -print -quit)"
