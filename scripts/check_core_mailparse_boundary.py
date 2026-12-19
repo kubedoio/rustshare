@@ -140,18 +140,14 @@ def violations(
     )
     if re.search(r"\bsqlx\s*::|\bPgPool\b", thumbnail_service):
         errors.append("ThumbnailService contains SQLx persistence")
-    thumbnail_domain = next(
-        (
-            source
-            for name, source in sources.items()
-            if name.replace("\\", "/").endswith(
-                "backend/crates/core/src/domain/thumbnail.rs"
-            )
-        ),
-        "",
+    sqlx_free_domains = (
+        "backend/crates/core/src/domain/thumbnail.rs",
+        "backend/crates/core/src/domain/device_token.rs",
     )
-    if re.search(r"\bsqlx\s*::\s*(?:Type|FromRow)\b", thumbnail_domain):
-        errors.append("thumbnail domain records derive SQLx persistence types")
+    for name, source in sources.items():
+        path = name.replace("\\", "/")
+        if path.endswith(sqlx_free_domains) and import_pattern("sqlx").search(source):
+            errors.append(f"{path} depends on SQLx")
     if re.search(
         r"\buse\b[^;]*\bsqlx\b|\bextern\s+crate\s+(?:r#)?sqlx\b|"
         r"\bsqlx\s*::\s*Error\b|\b23505\b",
@@ -281,15 +277,15 @@ def self_test() -> None:
         '[dependencies]\nchrono = "1"\n',
         {thumbnail_service: "pub struct ThumbnailService { db: sqlx::PgPool }"},
     ) == ["ThumbnailService contains SQLx persistence"]
-    thumbnail_domain = "backend/crates/core/src/domain/thumbnail.rs"
-    assert violations(
-        '[dependencies]\nchrono = "1"\n',
-        {thumbnail_domain: "#[derive(Debug, Clone)] pub struct FileThumbnail { field: String }"},
-    ) == []
-    assert violations(
-        '[dependencies]\nchrono = "1"\n',
-        {thumbnail_domain: "#[derive(Debug, sqlx::FromRow)] pub struct FileThumbnail { field: String }"},
-    ) == ["thumbnail domain records derive SQLx persistence types"]
+    for domain in ("thumbnail", "device_token"):
+        path = f"backend/crates/core/src/domain/{domain}.rs"
+        assert violations("", {path: "#[derive(Debug, Clone)] pub struct Record;"}) == []
+        for source in (
+            "#[derive(Debug, sqlx::FromRow)] pub struct Record;",
+            "use sqlx::FromRow; #[derive(FromRow)] pub struct Record;",
+            "use sqlx as db; #[derive(db::FromRow)] pub struct Record;",
+        ):
+            assert violations("", {path: source}) == [f"{path} depends on SQLx"], source
     scim_v2_service = "backend/crates/core/src/services/scim_v2_service.rs"
     assert violations(
         '[dependencies]\nchrono = "1"\n',

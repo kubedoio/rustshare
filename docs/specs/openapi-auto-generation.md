@@ -150,7 +150,7 @@ Workspace-level (`Cargo.toml`):
 
 ```toml
 utoipa = { version = "5.0", features = ["uuid", "chrono"] }
-utoipa-swagger-ui = { version = "9.0", features = ["axum"] }
+utoipa-swagger-ui = { version = "9.0", features = ["axum", "vendored"] }
 ```
 
 Used in:

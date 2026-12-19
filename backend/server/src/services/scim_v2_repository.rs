@@ -1,13 +1,14 @@
 //! SQLx-backed implementation of the tenant-scoped SCIM v2 repository contract.
 
+use crate::services::note_service::{capture_group_share_targets, GroupShareTarget};
 use crate::services::organization_administrators::{
     lock_tenant_admin_grants, removal_would_leave_no_enabled_admin, revoke_for_scim_lifecycle,
 };
 use crate::user_disable::{set_user_disabled_at, DisableUserTarget};
 use chrono::{DateTime, Utc};
 use rustshare_core::services::{
-    ScimV2Group, ScimV2GroupRecord, ScimV2Repository, ScimV2RepositoryError, ScimV2User,
-    ScimV2UserRecord,
+    ScimV2Error, ScimV2Group, ScimV2GroupRecord, ScimV2Repository, ScimV2RepositoryError,
+    ScimV2User, ScimV2UserRecord,
 };
 use sqlx::PgPool;
 use std::future::Future;
@@ -78,6 +79,37 @@ impl ScimV2RepositoryImpl {
             pool,
             correlation_id,
         }
+    }
+
+    /// Lock out concurrent share creation and return ACL refresh targets only after commit.
+    pub(crate) async fn delete_group_and_capture_targets(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> Result<Vec<GroupShareTarget>, ScimV2Error> {
+        let mut tx = self.pool.begin().into_repository_result().await?;
+        sqlx::query_scalar!(
+            "SELECT id FROM user_groups WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
+            id,
+            tenant_id
+        )
+        .fetch_optional(&mut *tx)
+        .into_repository_result()
+        .await?
+        .ok_or_else(|| ScimV2Error::GroupNotFound(id.to_string()))?;
+        let targets = capture_group_share_targets(&mut tx, id)
+            .into_repository_result()
+            .await?;
+        sqlx::query!(
+            "DELETE FROM user_groups WHERE id = $1 AND tenant_id = $2",
+            id,
+            tenant_id
+        )
+        .execute(&mut *tx)
+        .into_repository_result()
+        .await?;
+        tx.commit().into_repository_result().await?;
+        Ok(targets)
     }
 }
 

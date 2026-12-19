@@ -39,122 +39,62 @@ While the project is `< 1.0.0`:
 
 ## Release Channels
 
-The release workflows publish the following Docker tags:
+A push to protected `main` starts [Pilot Release](../.github/workflows/pilot-release.yml)
+qualification. Publication requires a separate dispatch on `main` with
+`publish_image=true`, the successful qualification run ID and approval in the
+`pilot-image-publication` environment. That path promotes the tested backend
+archive. The [Release](../.github/workflows/release.yml) workflow qualifies
+and publishes the backend and Chat observer separately from Pilot Release.
 
-- **`.github/workflows/pilot-release.yml`** (main branch): `edge`, `nightly-YYYY-MM-DD`, `sha-<gitsha>`
-- **`.github/workflows/release.yml`** (stable tags): `X.Y.Z`, `X.Y`, `X`, `latest`, `sha-<gitsha>`; prerelease tags: `X.Y.Z-<pre>` only (no `latest`/aliases)
+| Publication | Image tags | GitHub release |
+| --- | --- | --- |
+| Approved pilot | `sha-<full-source-sha>`, `edge`, `nightly-YYYY-MM-DD` | None |
+| Prerelease | `X.Y.Z-<pre>`, `sha-<short>` | Elembra prerelease |
+| Stable | `X.Y.Z`, `sha-<short>`, `X.Y`, `X`, `latest` | RustShare release |
 
-> **Note:** `release.yml` accepts `vX.Y.Z` stable tags and SemVer prerelease
-> tags (`vX.Y.Z-alpha.N`, `vX.Y.Z-rc.N`, …) — the grammar lives in
-> `scripts/release-tag.sh` (single source of truth). Prerelease tags publish a
-> version-only Docker tag and a GitHub **prerelease**; `latest` and the rolling
-> aliases are moved by stable tags only (see [Pre-release Validation](#pre-release-validation)).
-> Release naming is a deliberate rule: prerelease releases are branded
-> **Elembra v<version>** (the Elembra preview line), while stable releases
-> keep the **RustShare v<version>** name.
-
-Combined tag matrix:
-
-| Tag | Source | Stability | Use case |
-|-----|--------|-----------|----------|
-| `edge` | Latest `main` push | Unstable | Development, CI validation |
-| `nightly-YYYY-MM-DD` | Dated `main` push | Unstable | Snapshot testing, bisecting |
-| `sha-<gitsha>` | Every build | Unstable | Exact reproducibility |
-| `X.Y.Z` | Stable tag (`vX.Y.Z`) | Stable | Production deployments |
-| `X.Y.Z-<prerelease>` | Prerelease tag (`vX.Y.Z-alpha.N` / `-rc.N`) | Unstable preview | Version-only image tag + GitHub prerelease; never `latest` |
-| `X.Y` | Rolling minor alias | Stable | Automatic patch uptake |
-| `X` | Rolling major alias | Stable | Automatic minor uptake (post-1.0) |
-| `latest` | Latest stable tag only | Stable | Quick start, never `main` |
-
-**Rules:**
-
-- `latest` is **only** moved by stable version tags. A `main` push or a
-  prerelease tag never overwrites `latest`.
-- Rolling aliases (`X.Y`, `X`) are updated on every stable release so users can choose their uptake cadence; prerelease tags never update them.
-- Prerelease tags publish a **version-only** image tag plus the `sha-<gitsha>` tag, and create a GitHub prerelease (named `Elembra vX.Y.Z-<pre>`).
-
----
+[Tag resolution](../scripts/release-tag.sh) strips SemVer build metadata
+from Docker tags. Only a stable version requests the rolling aliases.
+Promotion currently checks that each destination tag is absent, including
+those aliases. An existing alias can therefore block a subsequent stable
+release. Stop on a collision and escalate it to maintainers. Do not delete
+or move a tag to bypass the check.
 
 ## Release Immutability
 
-Release-channel immutability is **policy backed by pipeline enforcement and
-repository controls**: the workflow enforces what it can, and the remainder is
-guarded by tag protection rules and maintainer discipline.
+Maintain the Git version tag at its original commit. Maintainers create the
+signed tag after qualification. Protect `v*` against force-pushes and deletion.
+The workflow checks commit identity but does not manage repository tag rules.
 
-- **Git version tags are never force-moved or deleted — policy + mitigation,
-  not enforced by the workflow.** The release workflow itself never creates,
-  moves, or deletes tags; tags are pushed by maintainers and must stay pinned
-  to their original commit forever. The pipeline enforces what it can — a
-  release run only ever accepts a tag whose commit it can verify against the
-  commit it runs on, and a tag push against an already-released version is
-  rejected by `validate-tag` regardless. The operational control is
-  **repo-level tag protection rules on `v*`** (recommend enabling: no
-  force-push, no deletion) plus org-admin discipline.
-- **Docker version tags are never republished — enforced.** The version image
-  tags (`X.Y.Z`, `X.Y.Z-<pre>`) are published only after the boot gate, and
-  `validate-tag` refuses to release a version whose GitHub release already
-  exists — via tag push, and via an honest `workflow_dispatch` (a dispatch
-  whose tag does not point at the run commit is rejected). The rolling aliases
-  (`X.Y`, `X`, `latest`) are moved by CI only as part of a successful stable
-  release — never by a prerelease and never by a failed run (the manual alias
-  retag in the [Rollback Procedure](#rollback-procedure) below remains an
-  explicit operator exception).
-- **Every release identifies exactly one source commit and one image digest.**
-  The source commit is the Git tag, verified by the workflow against the
-  commit it runs on; the image digest is the digest of the multi-arch
-  candidate image built from that commit, and all released Docker tags point
-  at it. Promotion re-tags the verified digest — it never rebuilds (a repair
-  run may move the version's Docker tags to a rebuilt digest of the SAME
-  commit).
-- **A defective release is fixed by the next version of the same class, never
-  by re-publishing the defective one.** A defective stable release is fixed by
-  the next stable patch (`v0.7.0` → `v0.7.1`); a defective prerelease by the
-  next prerelease version (`v0.8.0-alpha.1` → `v0.8.0-alpha.2`). The defective
-  version's tags and digest stay as they were.
+The `validate-tag` job uses `immutability_decision` in
+[`scripts/release-tag.sh`](../scripts/release-tag.sh) before building.
+An existing GitHub release rejects **every** attempt, including a manual
+dispatch at the original commit or a change limited to pipeline files.
+An inconclusive release lookup stops the workflow.
 
-**Residual risk — force-moved tags.** The one path that can bypass the
-pipeline checks is a force-moved tag: if someone with push access force-pushes
-`v0.7.0` to a new commit and then dispatches that version, the dispatch guard
-passes (the tag does point at the run commit) and the immutability check
-passes (a release exists, so the run is treated as a repair). This requires
-**two elevated actions** and is exactly what **repo-level tag protection rules
-on `v*` (no force-push, no deletion)** prevent; org-admin discipline is the
-last line of defense. Even then the release record is not silently rewritten:
-the GitHub Release and its binary assets always remain those of the commit
-they were originally published from.
+| Operation | Required state before the remaining checks |
+| --- | --- |
+| Qualification dispatch | Current protected `main`, version tag absent, release absent |
+| Version tag push | Valid version tag, release absent |
+| Publication dispatch | Existing version tag at the exact dispatch commit, release absent |
 
-**The only exception — remediation/repair runs.** A release that was published
-from the correct commit but produced a broken artifact (e.g. a bad image or a
-failed build) may be re-run via **`workflow_dispatch` only**. There are two
-sanctioned repair shapes:
+Record the source commit and both multi-platform image digests from
+qualification. Compare the published references with those digests.
+Fix a defective stable release in a new patch version and a defective
+prerelease in a new prerelease version. Keep all existing artifacts intact.
 
-1. **Same-commit re-run:** the version tag points at the exact commit being
-   dispatched (existing dispatch guard, issue #256). The artifact is rebuilt
-   from the same source and re-gated. **and/or**
-2. **Pipeline-only fix:** the dispatch commit differs from the tag commit, but
-   the tree diff is limited to release-pipeline orchestration files
-   (`.github/workflows/release.yml`, `.github/workflows/release-tag-validation.yml`,
-   `scripts/release-tag.sh`, `docs/release-process.md`). **The Dockerfile and
-   all application code are excluded** — a different image must ship as a new
-   version.
+### Published alpha.8 integrity exception request
 
-A repair run additionally requires:
+The published `v0.8.0-alpha.8` bundle records a staging reference under
+`localhost:5443`. For verification, use the digest line in the standalone
+[release asset](https://github.com/kubedoio/rustshare/releases/download/v0.8.0-alpha.8/container-images.txt)
+and compare it with the [frozen identity and bundle verification steps](releases/v0.8.0-alpha.8-attestation-gap.md).
+The digest must match the one inside the bundle even though the repository
+names differ. Leave the published bundle unchanged.
 
-- A GitHub release already exists for that version (repair is only meaningful
-  for an already-released version), **and**
-- The trigger is `workflow_dispatch` — a tag push against an already-released
-  version is a force-move/duplicate attempt and is rejected.
-
-The decision is made in `validate-tag`, before anything is built, by the pure
-`immutability_decision` function in `scripts/release-tag.sh`:
-
-| Release exists | Event | Tag commit vs run commit | Tree diff | Decision |
-|----------------|-------|--------------------------|-----------|----------|
-| no | any | — | — | ALLOW |
-| yes | `workflow_dispatch` | same | — | ALLOW (repair mode) |
-| yes | `workflow_dispatch` | different | pipeline-only | ALLOW (repair mode) |
-| yes | `workflow_dispatch` | different | includes Dockerfile or app code | FAIL |
-| yes | tag push | — | — | FAIL |
+The bundle attestation covers the archive. Image and release provenance,
+the prerelease flag discrepancy and the maintainer and security-owner decision
+remain tracked in [#644](https://github.com/kubedoio/rustshare/issues/644).
+This guidance grants no publication or deployment approval.
 
 ---
 
@@ -172,8 +112,7 @@ Only after qualification succeeds, create and push the signed `vX.Y.Z` or
 `vX.Y.Z-alpha.N` tag at that exact commit. The tag-triggered run resolves the
 qualified digests, repeats the platform boot and vulnerability gates, promotes
 the version tags without rebuilding the images, and publishes the GitHub
-release. Prerelease image tags are version-only; `latest` and rolling aliases
-are never moved.
+release. Prereleases use the version and short SHA tags only.
 
 Before pushing a stable tag, the maintainer must complete the validation
 checklist against the exact commit to be tagged:
@@ -236,16 +175,17 @@ publication. Both use the exact same immutable image digests:
 5. **Release** — after promotion, SBOMs, and attestations all pass, create the
    GitHub Release from the version tag.
 
-A pre-tag failure creates no qualified image references, Git version tag, or
-GitHub Release. A failed tag-triggered gate creates no release-version image
-tags or GitHub Release. Run-scoped candidate images are unadvertised and can
-be removed after the corresponding evidence retention window.
+Before promotion, a rejected candidate can leave run-scoped images.
+Registry pushes and GitHub release creation are separate operations. A failure
+during or after promotion can leave partial tags. Record the run, tag and
+digest inventory for maintainer review before any further action. Never
+assume a failed workflow left the registry unchanged.
 
 ---
 
 ## Stable Release Checklist
 
-Before pushing a stable tag, complete every step:
+Follow these steps in order.
 
 1. **Update `CHANGELOG.md`**
    - Move items from "Unreleased" to a new `## [X.Y.Z] - YYYY-MM-DD` section.
@@ -258,22 +198,22 @@ Before pushing a stable tag, complete every step:
 3. **Run the full test suite locally**
    ```bash
    cargo test --workspace
-   cd frontend && npm run test
+   (cd frontend && npm run test)
    ./scripts/final-launch-smoke.sh
    ```
 
-4. **Commit documentation changes**
-   ```bash
-   git add CHANGELOG.md docs/upgrading.md
-   git commit -m "docs: prepare release vX.Y.Z"
-   git push origin main
-   ```
+4. **Merge preparation changes through a reviewed PR.** Sign off with
+   `git commit -s`. Wait for the protected-branch checks on the resulting
+   `main` commit. Run [pre-tag qualification](#pre-release-validation) for
+   that commit and record its full SHA and both verified image digests.
 
-5. **Create a signed Git tag**
+5. **Create and verify the signed tag at the qualified commit.** Set
+   `QUALIFIED_SHA` to the recorded full commit SHA before running these commands.
+
    ```bash
-   git tag -s vX.Y.Z -m "Release vX.Y.Z"
+   git tag -s vX.Y.Z "${QUALIFIED_SHA:?missing qualified commit}" -m "Release vX.Y.Z"
+   git tag -v vX.Y.Z
    ```
-   > All stable tags **must** be GPG-signed. See [Git Tag Signing](#git-tag-signing) below.
 
 6. **Push the tag**
    ```bash
@@ -282,7 +222,7 @@ Before pushing a stable tag, complete every step:
 
 7. **Wait for the release workflow**
    - Monitor `.github/workflows/release.yml` on the Actions tab.
-   - Confirm binaries, SBOMs, and Docker images are built and attested successfully.
+   - Confirm binary builds, SBOMs, attestations and promotion of the qualified images.
 
 8. **Verify the published artifacts**
    - **GitHub Release:** Auto-generated from the tag.
@@ -307,7 +247,7 @@ For security fixes or critical regressions requiring immediate shipment:
 
 1. **Create a hotfix branch from the last stable tag**
    ```bash
-   git checkout -b hotfix/vX.Y.Z+1 vX.Y.Z
+   git switch -c hotfix/next-patch vX.Y.Z
    ```
 
 2. **Apply the minimal fix.** Do not bundle unrelated changes.
@@ -319,13 +259,10 @@ For security fixes or critical regressions requiring immediate shipment:
 
 4. **Update `CHANGELOG.md` and `docs/upgrading.md`** with the hotfix description.
 
-5. **Tag and push**
-   ```bash
-   git tag -s vX.Y.Z+1 -m "Hotfix vX.Y.Z+1"
-   git push origin vX.Y.Z+1
-   ```
-
-6. **Merge the hotfix back to `main`** immediately after the release succeeds.
+5. **Merge through a reviewed PR and qualify the next patch** using the
+   [stable checklist](#stable-release-checklist). For example, follow
+   `v1.2.3` with `v1.2.4`. Appending `+1` changes only build metadata and
+   would select the same Docker version tag.
 
 ---
 
@@ -351,7 +288,8 @@ If a stable release is found to be defective after publication:
 
 ## Git Tag Signing
 
-All stable release tags (`v*`) must be GPG-signed. Release candidates are encouraged but not strictly required to be signed.
+Use an annotated, signed tag for the qualified commit as described in the
+[SemVer policy](#semver-policy). Stable releases require a GPG signature.
 
 **Requirement:**
 
@@ -392,6 +330,9 @@ consumed by the container-image build. Operators who prefer binaries over Docker
 can download them directly from the release page.
 
 ## v0.7.0 remediation record (2026-08-17)
+
+This historical repair predates the [current immutability rule](#release-immutability).
+The workflow now rejects attempts to republish an existing release.
 
 The v0.7.0 image shipped by the pre-hardening pipeline was broken (missing
 exec bit + glibc 2.39 binary in the bookworm runtime). Remediation chosen:
