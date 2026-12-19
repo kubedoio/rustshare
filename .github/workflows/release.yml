@@ -259,6 +259,8 @@ jobs:
     timeout-minutes: 80
     permissions:
       contents: read
+      actions: read
+      attestations: read
       packages: write
     outputs:
       digest: ${{ steps.build.outputs.digest || steps.qualified.outputs.backend_digest }}
@@ -303,6 +305,21 @@ jobs:
             "${OBSERVER_IMAGE_NAME}:${qualified_tag}")"
           printf '%s\n' "${digests}" >> "${GITHUB_OUTPUT}"
           echo "Using pre-tag qualified images for ${RELEASE_COMMIT}"
+
+      - name: Verify both images came from one successful qualification
+        if: needs.validate-tag.outputs.qualification_only != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
+          BACKEND_DIGEST: ${{ steps.qualified.outputs.backend_digest }}
+          OBSERVER_DIGEST: ${{ steps.qualified.outputs.observer_digest }}
+        run: |
+          python3 scripts/verify-qualified-release-images.py \
+            --repo "${GITHUB_REPOSITORY}" \
+            --source-sha "${RELEASE_COMMIT}" \
+            --server-url "${GITHUB_SERVER_URL}" \
+            "oci://${IMAGE_NAME}@${BACKEND_DIGEST}" \
+            "oci://${OBSERVER_IMAGE_NAME}@${OBSERVER_DIGEST}"
 
       - name: Extract Docker metadata
         id: meta
@@ -370,15 +387,10 @@ jobs:
       - name: Smoke test observer candidate
         shell: bash
         env:
-          QUALIFICATION_ONLY: ${{ needs.validate-tag.outputs.qualification_only }}
-          RELEASE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
+          OBSERVER_DIGEST: ${{ steps.build_observer.outputs.digest || steps.qualified.outputs.observer_digest }}
         run: |
           set -euo pipefail
-          if [[ "${QUALIFICATION_ONLY}" == true ]]; then
-            IMAGE_REF="${OBSERVER_IMAGE_NAME}:candidate-${GITHUB_RUN_ID}"
-          else
-            IMAGE_REF="${OBSERVER_IMAGE_NAME}:qualified-${RELEASE_COMMIT}"
-          fi
+          IMAGE_REF="${OBSERVER_IMAGE_NAME}@${OBSERVER_DIGEST}"
           for platform in linux/amd64 linux/arm64; do
             docker run --rm --platform "${platform}" "${IMAGE_REF}" \
               node --check scripts/buzz-observer.mjs
@@ -387,15 +399,10 @@ jobs:
       - name: Inspect backend runtime dependencies
         shell: bash
         env:
-          QUALIFICATION_ONLY: ${{ needs.validate-tag.outputs.qualification_only }}
-          RELEASE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
+          BACKEND_DIGEST: ${{ steps.build.outputs.digest || steps.qualified.outputs.backend_digest }}
         run: |
           set -euo pipefail
-          if [[ "${QUALIFICATION_ONLY}" == true ]]; then
-            IMAGE_REF="${IMAGE_NAME}:candidate-${GITHUB_RUN_ID}"
-          else
-            IMAGE_REF="${IMAGE_NAME}:qualified-${RELEASE_COMMIT}"
-          fi
+          IMAGE_REF="${IMAGE_NAME}@${BACKEND_DIGEST}"
           for platform in linux/amd64 linux/arm64; do
             container_id="$(docker create --platform "${platform}" "${IMAGE_REF}" /usr/local/bin/rustshare-server)"
             binary="$(mktemp)"
@@ -416,16 +423,10 @@ jobs:
       - name: Boot smoke test (exec bit + dynamic linker)
         shell: bash
         env:
-          QUALIFICATION_ONLY: ${{ needs.validate-tag.outputs.qualification_only }}
-          RELEASE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
+          BACKEND_DIGEST: ${{ steps.build.outputs.digest || steps.qualified.outputs.backend_digest }}
         run: |
-          # Re-resolve the multi-platform tag on each leg; the runner's classic
-          # Docker store cannot replace one platform digest with another.
-          if [[ "${QUALIFICATION_ONLY}" == true ]]; then
-            IMAGE_REF="${IMAGE_NAME}:candidate-${GITHUB_RUN_ID}"
-          else
-            IMAGE_REF="${IMAGE_NAME}:qualified-${RELEASE_COMMIT}"
-          fi
+          # Pull the requested platform from the same immutable multi-platform digest.
+          IMAGE_REF="${IMAGE_NAME}@${BACKEND_DIGEST}"
           # The server has no --help/--version: main() ignores argv and boots
           # straight into startup, which first validates config and connects to
           # Postgres. Without a database it exits 1 quickly — that is a PASS,
@@ -639,6 +640,11 @@ jobs:
       contents: read
       packages: write
     steps:
+      - name: Checkout validated release source for contract helpers
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate-tag.outputs.commit }}
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
@@ -658,65 +664,7 @@ jobs:
           OBSERVER_IMAGE_DIGEST: ${{ needs.build-and-push-image.outputs.observer_digest }}
         shell: bash
         run: |
-          set -euo pipefail
-          ensure_tag_absent() {
-            local ref="$1" inspect_output
-            if inspect_output="$(docker buildx imagetools inspect "$ref" 2>&1)"; then
-              echo "::error::image tag already exists: ${ref}"
-              return 1
-            fi
-            if ! grep -Eiq '(not found|manifest unknown)' <<<"${inspect_output}"; then
-              echo "::error::unable to verify image tag absence: ${ref}"
-              printf '%s\n' "${inspect_output}"
-              return 1
-            fi
-          }
-
-          if [[ "${QUALIFICATION_ONLY}" == true ]]; then
-            tag="qualified-${RELEASE_COMMIT}"
-            for image in "${IMAGE_NAME}" "${OBSERVER_IMAGE_NAME}"; do
-              ensure_tag_absent "${image}:${tag}"
-            done
-            docker buildx imagetools create --tag "${IMAGE_NAME}:${tag}" "${IMAGE_NAME}@${IMAGE_DIGEST}"
-            docker buildx imagetools create --tag "${OBSERVER_IMAGE_NAME}:${tag}" "${OBSERVER_IMAGE_NAME}@${OBSERVER_IMAGE_DIGEST}"
-            {
-              echo '## Pre-tag qualification passed'
-              echo
-              echo "Source: \`${GITHUB_SHA}\`"
-              echo "Backend: \`${IMAGE_NAME}@${IMAGE_DIGEST}\`"
-              echo "Observer: \`${OBSERVER_IMAGE_NAME}@${OBSERVER_IMAGE_DIGEST}\`"
-              echo "Qualified tags: \`${IMAGE_NAME}:${tag}\`, \`${OBSERVER_IMAGE_NAME}:${tag}\`"
-            } >> "${GITHUB_STEP_SUMMARY}"
-            exit 0
-          fi
-
-          tags=()
-          while IFS= read -r entry; do
-            [[ -n "${entry}" ]] || continue
-            [[ "${entry}" == type=raw,value=* ]] || {
-              echo "::error::unexpected docker_tags entry: ${entry}"
-              exit 1
-            }
-            tag="${entry#type=raw,value=}"
-            ensure_tag_absent "${IMAGE_NAME}:${tag}"
-            tags+=(--tag "${IMAGE_NAME}:${tag}")
-          done <<< "${RELEASE_TAGS}"
-          sha_tag="sha-${RELEASE_COMMIT:0:7}"
-          ensure_tag_absent "${IMAGE_NAME}:${sha_tag}"
-          tags+=(--tag "${IMAGE_NAME}:${sha_tag}")
-          docker buildx imagetools create "${tags[@]}" "${IMAGE_NAME}@${IMAGE_DIGEST}"
-
-          observer_tags=()
-          while IFS= read -r entry; do
-            [[ -n "${entry}" ]] || continue
-            tag="${entry#type=raw,value=}"
-            ensure_tag_absent "${OBSERVER_IMAGE_NAME}:${tag}"
-            observer_tags+=(--tag "${OBSERVER_IMAGE_NAME}:${tag}")
-          done <<< "${RELEASE_TAGS}"
-          ensure_tag_absent "${OBSERVER_IMAGE_NAME}:${sha_tag}"
-          observer_tags+=(--tag "${OBSERVER_IMAGE_NAME}:${sha_tag}")
-          docker buildx imagetools create "${observer_tags[@]}" \
-            "${OBSERVER_IMAGE_NAME}@${OBSERVER_IMAGE_DIGEST}"
+          scripts/promote-release-images.sh
 
   create-release:
     name: Create GitHub Release
