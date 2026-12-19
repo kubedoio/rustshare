@@ -31,18 +31,33 @@ def logical_lines(text: str):
 def strip_shell_comment(line: str) -> str:
     quote = None
     escaped = False
+    in_word = False
     for index, character in enumerate(line):
         if escaped:
             escaped = False
-        elif character == "\\" and quote == '"':
-            escaped = True
-        elif quote:
-            if character == quote:
+            in_word = True
+        elif quote == "'":
+            if character == "'":
                 quote = None
+            in_word = True
+        elif quote == '"':
+            if character == "\\":
+                escaped = True
+            elif character == '"':
+                quote = None
+            in_word = True
         elif character in "'\"":
             quote = character
-        elif character == "#" and (index == 0 or line[index - 1].isspace()):
+            in_word = True
+        elif character == "\\":
+            escaped = True
+            in_word = True
+        elif character.isspace():
+            in_word = False
+        elif character == "#" and not in_word:
             return line[:index]
+        else:
+            in_word = True
     return line
 
 
