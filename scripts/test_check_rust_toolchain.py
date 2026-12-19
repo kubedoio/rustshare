@@ -40,6 +40,7 @@ class ToolchainPolicyTests(unittest.TestCase):
     def test_supported_syntax_passes(self) -> None:
         fixtures = {
             "pinned CLI": (".github/workflows/build.yml", "run: cargo install sqlx-cli --version 0.9.1 --features postgres --locked\n"),
+            "pinned CLI with compiler override": (".github/workflows/build.yml", "run: cargo +1.97.1 install sqlx-cli --version 0.9.1 --locked\n"),
             "options before CLI": (".github/workflows/build.yml", "run: cargo install --locked --version=0.22.3 cargo-deny\n"),
             "quoted CLI": (".github/workflows/build.yml", 'run: "cargo install sqlx-cli --version 0.9.1 --locked"\n'),
             "quoted YAML fields": (".github/workflows/build.yml", 'steps:\n  - uses: "dtolnay/rust-toolchain@1.97.1"\n    with:\n      "toolchain": "1.97.1"\ncontainer:\n  "image": "rust:1.97.1-bookworm"\n'),
@@ -60,6 +61,7 @@ class ToolchainPolicyTests(unittest.TestCase):
     def test_negative_selector_fixtures_fail(self) -> None:
         fixtures = {
             "floating CLI": (".github/workflows/build.yml", "run: cargo install cargo-deny --locked\n"),
+            "floating CLI with compiler override": (".github/workflows/build.yml", "run: cargo +1.97.1 install sqlx-cli --locked\n"),
             "range CLI": (".github/workflows/build.yml", "run: cargo install sqlx-cli --version ^0.9.1 --locked\n"),
             "unlocked CLI": (".github/workflows/build.yml", "run: cargo install sqlx-cli --version 0.9.1 # --locked\n"),
             "locked without version": (".github/workflows/build.yml", "run: cargo install --locked sqlx-cli\n"),

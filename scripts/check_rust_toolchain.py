@@ -70,7 +70,10 @@ def check(root: Path) -> list[str]:
         untagged_rust = r"(?:(?:docker.io|index.docker.io)/)?(?:library/)?rust(?=[\s\"'@},\]]|$)"
         for number, line in logical_lines((root / path).read_text()):
             if workflow:
-                for flags in re.findall(r"\bcargo\s+install\b([^;&|]*)", line.split("#", 1)[0]):
+                for flags in re.findall(
+                    r"\bcargo(?:\s+\+[^\s]+)?\s+install\b([^;&|]*)",
+                    line.split("#", 1)[0],
+                ):
                     flags = flags.replace('"', "").replace("'", "")
                     tool = re.search(r"(?:^|\s)(sqlx-cli|cargo-deny)(?=\s|@|$)", flags)
                     if not tool:
