@@ -639,51 +639,17 @@ jobs:
           subject-digest: ${{ needs.build-and-push-image.outputs.observer_digest }}
           push-to-registry: true
 
-  promote-verified-images:
-    name: Publish verified image references
+  prepare-release-assets:
+    name: Prepare and attest release assets
     needs: [validate-tag, build-and-push-image, generate-sbom, attest-artifacts]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - name: Checkout validated release source for contract helpers
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.validate-tag.outputs.commit }}
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Publish verified image references
-        env:
-          QUALIFICATION_ONLY: ${{ needs.validate-tag.outputs.qualification_only }}
-          RELEASE_TAGS: ${{ needs.validate-tag.outputs.docker_tags }}
-          RELEASE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
-          IMAGE_DIGEST: ${{ needs.build-and-push-image.outputs.digest }}
-          OBSERVER_IMAGE_DIGEST: ${{ needs.build-and-push-image.outputs.observer_digest }}
-        shell: bash
-        run: |
-          scripts/promote-release-images.sh
-
-  create-release:
-    name: Create GitHub Release
-    needs: [validate-tag, build-and-push-image, generate-sbom, attest-artifacts, promote-verified-images]
     if: needs.validate-tag.outputs.qualification_only != 'true'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
       id-token: write
       attestations: write
     steps:
-      - name: Checkout release source for deployment bundle
+      - name: Checkout release source for asset preparation
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.validate-tag.outputs.commit }}
@@ -766,6 +732,92 @@ jobs:
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: ./artifacts/release-manifest.json
+
+      - name: Upload prepared release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: prepared-release-assets-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ./artifacts
+          if-no-files-found: error
+          retention-days: 14
+
+  promote-verified-images:
+    name: Publish verified image references
+    needs: [validate-tag, build-and-push-image, generate-sbom, attest-artifacts, prepare-release-assets]
+    if: always() && needs.validate-tag.result == 'success' && needs.build-and-push-image.result == 'success' && needs.generate-sbom.result == 'success' && needs.attest-artifacts.result == 'success' && (needs.validate-tag.outputs.qualification_only == 'true' || needs.prepare-release-assets.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout validated release source for contract helpers
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate-tag.outputs.commit }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish verified image references
+        env:
+          QUALIFICATION_ONLY: ${{ needs.validate-tag.outputs.qualification_only }}
+          RELEASE_TAGS: ${{ needs.validate-tag.outputs.docker_tags }}
+          RELEASE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
+          IMAGE_DIGEST: ${{ needs.build-and-push-image.outputs.digest }}
+          OBSERVER_IMAGE_DIGEST: ${{ needs.build-and-push-image.outputs.observer_digest }}
+        shell: bash
+        run: |
+          scripts/promote-release-images.sh
+
+  create-release:
+    name: Create GitHub Release
+    needs: [validate-tag, build-and-push-image, generate-sbom, attest-artifacts, prepare-release-assets, promote-verified-images]
+    if: needs.validate-tag.outputs.qualification_only != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout source for asset verification
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate-tag.outputs.commit }}
+
+      - name: Download prepared release assets
+        uses: actions/download-artifact@v8
+        with:
+          name: prepared-release-assets-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ./artifacts
+
+      - name: Verify prepared release asset manifest
+        env:
+          RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
+          SOURCE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
+          BACKEND_DIGEST: ${{ needs.build-and-push-image.outputs.digest }}
+          OBSERVER_DIGEST: ${{ needs.build-and-push-image.outputs.observer_digest }}
+          QUALIFICATION_RUN_ID: ${{ needs.build-and-push-image.outputs.qualification_run_id }}
+          QUALIFICATION_ATTEMPT: ${{ needs.build-and-push-image.outputs.qualification_attempt }}
+        run: |
+          set -euo pipefail
+          source_tree="$(git rev-parse "${SOURCE_COMMIT}^{tree}")"
+          assets=(./artifacts/rustshare-server-* ./artifacts/sbom-*.spdx.json ./artifacts/container-images.txt
+            "./artifacts/rustshare-v${RELEASE_VERSION}-deployment-bundle.tar.gz"
+            "./artifacts/rustshare-v${RELEASE_VERSION}-deployment-bundle.tar.gz.sha256")
+          asset_args=()
+          for asset in "${assets[@]}"; do asset_args+=(--asset "${asset}"); done
+          python3 scripts/release_asset_manifest.py --verify-manifest ./artifacts/release-manifest.json \
+            --version "${RELEASE_VERSION}" --source-commit "${SOURCE_COMMIT}" --source-tree "${source_tree}" \
+            --run-id "${QUALIFICATION_RUN_ID}" --attempt "${QUALIFICATION_ATTEMPT}" \
+            --backend-digest "${BACKEND_DIGEST}" --observer-digest "${OBSERVER_DIGEST}" \
+            --repository "${GITHUB_REPOSITORY}" --output ./artifacts/release-manifest.json \
+            --publication-run-id "${GITHUB_RUN_ID}" --publication-attempt "${GITHUB_RUN_ATTEMPT}" \
+            "${asset_args[@]}"
 
       - name: Check if release already exists
         id: check_release

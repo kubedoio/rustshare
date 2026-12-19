@@ -63,6 +63,7 @@ class QualifiedImageGateTest(unittest.TestCase):
         self.env = os.environ | {
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "GH_CALLS": str(bin_dir / "calls.jsonl"),
+            "GITHUB_OUTPUT": str(bin_dir / "outputs"),
             "SOURCE_SHA": SOURCE_SHA,
         }
 
@@ -79,7 +80,7 @@ class QualifiedImageGateTest(unittest.TestCase):
                 "--version",
                 "0.9.0-alpha.1",
                 "--github-output",
-                os.environ.get("GITHUB_OUTPUT", str(Path(self.env["GH_CALLS"]).with_name("outputs"))),
+                self.env["GITHUB_OUTPUT"],
                 BACKEND,
                 OBSERVER,
             ],
