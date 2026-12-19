@@ -2879,6 +2879,21 @@ async fn test_rejected_requests_dispatch_nothing() {
     .await;
     assert_eq!(missing_patch.status(), StatusCode::NOT_FOUND);
 
+    let unauthorized_delete =
+        scim_v2::delete_group(State(state.clone()), bad_scim_headers(), Path(group_id)).await;
+    assert_eq!(unauthorized_delete.status(), StatusCode::UNAUTHORIZED);
+    for id in [foreign_group, Uuid::new_v4()] {
+        let delete = scim_v2::delete_group(State(state.clone()), scim_headers(), Path(id)).await;
+        assert_eq!(delete.status(), StatusCode::NOT_FOUND);
+    }
+    let remaining_tenant: Uuid =
+        sqlx::query_scalar("SELECT tenant_id FROM user_groups WHERE id = $1")
+            .bind(foreign_group)
+            .fetch_one(&state.db_pool)
+            .await
+            .unwrap();
+    assert_eq!(remaining_tenant, foreign_tenant);
+
     // SCIM v1 delete of a nonexistent external id.
     let missing_delete = scim::delete_group(
         State(state.clone()),
