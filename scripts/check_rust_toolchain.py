@@ -28,6 +28,39 @@ def logical_lines(text: str):
         yield start, pending
 
 
+def strip_shell_comment(line: str) -> str:
+    quote = None
+    escaped = False
+    in_word = False
+    for index, character in enumerate(line):
+        if escaped:
+            escaped = False
+            in_word = True
+        elif quote == "'":
+            if character == "'":
+                quote = None
+            in_word = True
+        elif quote == '"':
+            if character == "\\":
+                escaped = True
+            elif character == '"':
+                quote = None
+            in_word = True
+        elif character in "'\"":
+            quote = character
+            in_word = True
+        elif character == "\\":
+            escaped = True
+            in_word = True
+        elif character.isspace():
+            in_word = False
+        elif character == "#" and not in_word:
+            return line[:index]
+        else:
+            in_word = True
+    return line
+
+
 def check(root: Path) -> list[str]:
     channel = tomllib.loads((root / "rust-toolchain.toml").read_text())["toolchain"][
         "channel"
@@ -69,6 +102,18 @@ def check(root: Path) -> list[str]:
         continued_image = False
         untagged_rust = r"(?:(?:docker.io|index.docker.io)/)?(?:library/)?rust(?=[\s\"'@},\]]|$)"
         for number, line in logical_lines((root / path).read_text()):
+            if workflow:
+                for flags in re.findall(
+                    r"\bcargo(?:\s+\+[^\s]+)?\s+install\b([^;&|]*)",
+                    strip_shell_comment(line),
+                ):
+                    flags = flags.replace('"', "").replace("'", "")
+                    tool = re.search(r"(?:^|\s)(sqlx-cli|cargo-deny)(?=\s|@|$)", flags)
+                    if not tool:
+                        continue
+                    version = re.search(r"(?:^|\s)--version(?:=|\s+)=?\d+\.\d+\.\d+(?:\s|$)", flags)
+                    if "--locked" not in flags.split() or not version:
+                        errors.append(f"{name}:{number}: install {tool[1]} with an exact --version and --locked")
             if workflow and continued_image and re.match(r"\s*[\"']?" + untagged_rust, line, re.IGNORECASE):
                 errors.append(f"{name}:{number}: Rust base must select {channel}-bookworm explicitly")
             continued_image = workflow and bool(re.search(r"\b(?:image|container)[\"']?\s*:\s*(?:[>|][+-]?)?\s*(?:#.*)?$", line))

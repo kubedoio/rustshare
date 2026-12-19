@@ -34,13 +34,18 @@ python3 -m unittest discover -s scripts -p 'test_check_rust_toolchain.py'
 
 The existing required `Format` CI job runs the policy guard and negative fixtures
 before installing Rust, so a policy failure blocks protected-branch merges. It
-checks exact compiler action/input pins, Rust
+checks exact compiler action/input pins, exact versions and `--locked` for direct
+`cargo install sqlx-cli` and `cargo install cargo-deny` workflow steps, Rust
 base images, common shell/Cargo overrides, nested toolchain files, and Dependabot
 compiler ignores. Its temporary Git fixtures deliberately introduce inconsistent
 workflow, container, and override selections and require a failing exit status.
 This is a lexical guard for checked-in build selectors, not a shell interpreter:
 generated commands, third-party installer internals, and historical tags still
 need review. New selector forms must extend the guard and its negative fixtures.
+
+When updating these tools, review CI and Pilot Release together. Integration
+Tests and Buzz conformance use a separate SQLx CLI pin. Exercise their migrations
+before changing that pin. The workspace lockfile does not select installed CLIs.
 
 Dependabot must ignore all independent `dtolnay/rust-toolchain` and Docker `rust`
 updates. Existing Cargo/npm groups separate routine minor/patch updates from
