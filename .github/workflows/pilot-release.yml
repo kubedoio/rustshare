@@ -751,6 +751,9 @@ jobs:
             npm run test:e2e -- tests/admin.e2e.ts \
             --grep 'disabling a user blocks their login; re-enabling restores access' \
             --workers=1 --reporter=line,json
+          PLAYWRIGHT_JSON_OUTPUT_NAME=/tmp/rustshare-pilot-evidence/file-lifecycle-playwright-results.json \
+            npm run test:e2e -- tests/file-lifecycle.e2e.ts \
+            --workers=1 --reporter=line,json
           ui_playwright_status="$(python3 ../scripts/verify_pilot_ui_results.py \
             "${PLAYWRIGHT_JSON_OUTPUT_NAME}")"
           printf 'UI_STATUS=passed\nUI_STATIC_STATUS=passed\nUI_BROWSER_STATUS=passed\nUI_URL=http://127.0.0.1/\nUI_FILE_NAME=%s\nUI_NOTE_ID=%s\nUI_NOTE_TITLE=%s\nUI_NOTE_H1=Beta Smoke H1\nUI_SOURCE_SHA=%s\nUI_BUILD_VERSION=%s\nUI_DEPLOYMENT_ID=%s\nUI_CONFIG_ID=%s\nUI_WORKFLOW_RUN_ID=%s\nUI_WORKFLOW_RUN_ATTEMPT=%s\nUI_STARTED_AT=%s\nUI_FINISHED_AT=%s\n' \

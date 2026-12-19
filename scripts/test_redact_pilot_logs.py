@@ -1150,9 +1150,12 @@ trap 'printf "cleanup=%s\\n" "$USER_LIFECYCLE_CLEANUP_RESULT"' EXIT
         )
         self.assertIn("tests/calendar-import.e2e.ts --workers=1 --reporter=line,json", ui_step)
         kanban_run = ui_step.index("tests/kanban-persistence.e2e.ts")
+        lifecycle_run = ui_step.index("tests/file-lifecycle.e2e.ts")
         fixed_schema = ui_step.index("ui_playwright_status=")
         self.assertIn("kanban-playwright-results.json", ui_step)
         self.assertLess(kanban_run, fixed_schema)
+        self.assertIn("file-lifecycle-playwright-results.json", ui_step)
+        self.assertLess(lifecycle_run, fixed_schema)
         self.assertIn(
             'ui_playwright_status="$(python3 ../scripts/verify_pilot_ui_results.py',
             ui_step,
