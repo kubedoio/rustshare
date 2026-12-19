@@ -75,6 +75,8 @@ class InstalledAcceptanceRunnerTest(unittest.TestCase):
         self.assertIn("/organization-admin/groups", groups)
         self.assertIn("/share/group", groups)
         self.assertIn("GROUP_MEMBERSHIP_REVOCATION=passed", groups)
+        self.assertIn('/administrators/$org_id', groups)
+        self.assertNotIn('/administrators/$member_id', groups)
 
 
 if __name__ == "__main__":
