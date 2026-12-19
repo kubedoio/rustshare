@@ -615,46 +615,11 @@ pub async fn delete_group(
         Err(response) => return *response,
     };
 
-    // AR-04: lock, capture, and delete in one transaction (same observable
-    // semantics as `ScimV2Service::delete_group`, scoped to the organization).
-    // The row lock serializes concurrent share creation, and the refresh of
-    // the captured targets is dispatched only after a successful commit.
-    let mut tx = match state.db_pool.begin().await {
-        Ok(tx) => tx,
-        Err(error) => return scim_error_response(ScimV2Error::Database(error.to_string())),
+    let repository = ScimV2RepositoryImpl::new(state.db_pool);
+    let targets = match repository.delete_group_and_capture_targets(scope, id).await {
+        Ok(targets) => targets,
+        Err(error) => return scim_error_response(error),
     };
-    let locked = sqlx::query_scalar!(
-        "SELECT id FROM user_groups WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
-        id,
-        scope
-    )
-    .fetch_optional(&mut *tx)
-    .await;
-    let locked = match locked {
-        Ok(locked) => locked,
-        Err(error) => return scim_error_response(ScimV2Error::Database(error.to_string())),
-    };
-    if locked.is_none() {
-        return scim_error_response(ScimV2Error::GroupNotFound(id.to_string()));
-    }
-    let targets =
-        match crate::services::note_service::capture_group_share_targets(&mut tx, id).await {
-            Ok(targets) => targets,
-            Err(error) => return scim_error_response(ScimV2Error::Database(error.to_string())),
-        };
-    let delete_result = sqlx::query!(
-        "DELETE FROM user_groups WHERE id = $1 AND tenant_id = $2",
-        id,
-        scope
-    )
-    .execute(&mut *tx)
-    .await;
-    if let Err(error) = delete_result {
-        return scim_error_response(ScimV2Error::Database(error.to_string()));
-    }
-    if let Err(error) = tx.commit().await {
-        return scim_error_response(ScimV2Error::Database(error.to_string()));
-    }
 
     crate::services::note_service::dispatch_share_target_acl_refresh(
         Arc::clone(&state.note_service),

@@ -438,12 +438,7 @@
   "backend/server/src/handlers/profile.rs": [],
   "backend/server/src/handlers/public_shares.rs": [],
   "backend/server/src/handlers/scim.rs": [],
-  "backend/server/src/handlers/scim_v2.rs": [
-    "Executor.execute:443b48ec2a3aef9de7d313b7988273637e3ee33612a27f9eeb3ebab3b38bb9af",
-    "Executor.fetch_optional:4cc930d8a4c2ab7f6e59a859c67bb55c2fcc204de182b27b668d16bbae110052",
-    "query:4d154489eed8ca19f2eddb3ad153e38f01868c79c7251af0800df1e735c0e9c6",
-    "query_scalar:58ebabf826c30ba0d170aaf49ba5535090d672e863afb6b3e0e4d8f2c7e2b75a"
-  ],
+  "backend/server/src/handlers/scim_v2.rs": [],
   "backend/server/src/handlers/search.rs": [
     "Executor.fetch_all:a8f0fc558bfc27e505b5f6573f53d248ce6c494efe748ed9b1f3f3b51cebe093",
     "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
