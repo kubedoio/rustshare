@@ -50,9 +50,7 @@ create_user org-admin
 create_user member
 org_id="$(json "$work/user-org-admin.json" id)"
 member_id="$(json "$work/user-member.json" id)"
-for id in "$org_id" "$member_id"; do
-  expect_status "$(request POST "$API/admin/organizations/$tenant/administrators/$id" "$admin_jar" "$admin_header" '{}' "$work/grant-$id.json")" 201
-done
+expect_status "$(request POST "$API/admin/organizations/$tenant/administrators/$org_id" "$admin_jar" "$admin_header" '{}' "$work/grant-$org_id.json")" 201
 login_user() {
   local role="$1" email="installed-$1-$suffix@example.com" payload
   payload="$(python3 - "$email" "$synthetic_password" <<'PY'
