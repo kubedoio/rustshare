@@ -1,0 +1,5 @@
+# Installed release qualification
+
+Run `scripts/run-installed-release-acceptance.sh <bundle.tar.gz> <evidence-dir>` on a disposable Docker host after downloading the exact candidate deployment bundle and its adjacent `.sha256` file. The runner verifies the archive and bundled file checksums, validates/pulls both digest-pinned images, checks each image's OCI version and source revision, initializes an isolated deployment from the extracted bundle, runs the existing beta synthetic smoke with user lifecycle operations, restarts the backend, then creates/verifies a backup and runs the isolated restore drill. Evidence is written with mode 0700 and contains image IDs, the deployment identity, and existing smoke/restore reports; generated deployment secrets stay in the temporary installation and are removed during cleanup.
+
+The runner never builds images. If a previously qualified image digest is unavailable, the recovery path is to restore the pre-upgrade backup and reinstall an operator-provided, already qualified prior deployment bundle. Do not rebuild or retag an image to simulate the prior version. The runner does not claim downgrade support.
