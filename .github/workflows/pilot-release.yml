@@ -744,9 +744,15 @@ jobs:
             npm run test:e2e -- \
             tests/pilot.e2e.ts tests/institutional.e2e.ts tests/organization-admin-scale.e2e.ts \
             tests/calendar-import.e2e.ts --workers=1 --reporter=line,json
+          PLAYWRIGHT_JSON_OUTPUT_NAME=/tmp/rustshare-pilot-evidence/kanban-playwright-results.json \
+            npm run test:e2e -- tests/kanban-persistence.e2e.ts \
+            --workers=1 --reporter=line,json
           PLAYWRIGHT_JSON_OUTPUT_NAME=/tmp/rustshare-pilot-evidence/disabled-user-auth-playwright-results.json \
             npm run test:e2e -- tests/admin.e2e.ts \
             --grep 'disabling a user blocks their login; re-enabling restores access' \
+            --workers=1 --reporter=line,json
+          PLAYWRIGHT_JSON_OUTPUT_NAME=/tmp/rustshare-pilot-evidence/file-lifecycle-playwright-results.json \
+            npm run test:e2e -- tests/file-lifecycle.e2e.ts \
             --workers=1 --reporter=line,json
           ui_playwright_status="$(python3 ../scripts/verify_pilot_ui_results.py \
             "${PLAYWRIGHT_JSON_OUTPUT_NAME}")"

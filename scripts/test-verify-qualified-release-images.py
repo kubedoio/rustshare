@@ -32,6 +32,7 @@ class QualifiedImageGateTest(unittest.TestCase):
             "  run = 'https://github.com/kubedoio/rustshare/actions/runs/12345/attempts/2'\n"
             "  if os.environ.get('MODE') == 'split' and 'backend' in image: run = run.replace('12345', '11111')\n"
             "  if os.environ.get('MODE') == 'split' and 'observer' in image: run = run.replace('12345', '22222')\n"
+            "  if os.environ.get('MODE') == 'attempt-split' and 'backend' in image: run = run.replace('/attempts/2', '/attempts/1')\n"
             "  if os.environ.get('MODE') == 'bad-url': run += '?unexpected=1'\n"
             "  print(json.dumps([{'verificationResult': {'statement': {'predicate': {'runDetails': {'metadata': {'invocationId': run}}}}}}]))\n"
             "elif args[0] == 'run' and args[1] == 'view':\n"
@@ -46,9 +47,23 @@ class QualifiedImageGateTest(unittest.TestCase):
             "else: sys.exit(90)\n"
         )
         mock.chmod(0o755)
+        docker = bin_dir / "docker"
+        docker.write_text(
+            "#!/usr/bin/env python3\nimport json, os, sys\n"
+            "if sys.argv[1] == 'pull': sys.exit(0)\n"
+            "if sys.argv[1:3] == ['image', 'inspect']:\n"
+            " mode=os.environ.get('MODE'); ref=sys.argv[3]\n"
+            " version='' if mode == 'missing-version' else ('0.9.0-alpha.2' if mode == 'different-version' or (mode == 'image-version-mismatch' and 'observer' in ref) else '0.9.0-alpha.1')\n"
+            " revision='f'*40 if mode == 'wrong-revision' else os.environ['SOURCE_SHA']\n"
+            " print(json.dumps({'org.opencontainers.image.version': version, 'org.opencontainers.image.revision': revision}))\n"
+            " sys.exit(0)\n"
+            "sys.exit(90)\n"
+        )
+        docker.chmod(0o755)
         self.env = os.environ | {
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "GH_CALLS": str(bin_dir / "calls.jsonl"),
+            "GITHUB_OUTPUT": str(bin_dir / "outputs"),
             "SOURCE_SHA": SOURCE_SHA,
         }
 
@@ -62,6 +77,10 @@ class QualifiedImageGateTest(unittest.TestCase):
                 "kubedoio/rustshare",
                 "--source-sha",
                 SOURCE_SHA,
+                "--version",
+                "0.9.0-alpha.1",
+                "--github-output",
+                self.env["GITHUB_OUTPUT"],
                 BACKEND,
                 OBSERVER,
             ],
@@ -73,6 +92,9 @@ class QualifiedImageGateTest(unittest.TestCase):
     def test_accepts_both_digests_from_one_successful_qualification_attempt(self):
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stderr)
+        output = Path(self.env["GH_CALLS"]).with_name("outputs").read_text()
+        self.assertIn("qualification_run_id=12345", output)
+        self.assertIn("qualification_attempt=2", output)
         calls = [json.loads(line) for line in Path(self.env["GH_CALLS"]).read_text().splitlines()]
         attestations = [call for call in calls if call[:2] == ["attestation", "verify"]]
         self.assertEqual([call[2] for call in attestations], [BACKEND, OBSERVER])
@@ -95,6 +117,7 @@ class QualifiedImageGateTest(unittest.TestCase):
 
     def test_rejects_images_from_different_attempts(self):
         self.assertNotEqual(self.run_gate("split").returncode, 0)
+        self.assertNotEqual(self.run_gate("attempt-split").returncode, 0)
 
     def test_rejects_failed_or_tag_triggered_run(self):
         self.assertNotEqual(self.run_gate("failed").returncode, 0)
@@ -106,6 +129,18 @@ class QualifiedImageGateTest(unittest.TestCase):
 
     def test_rejects_noncanonical_invocation_url(self):
         self.assertNotEqual(self.run_gate("bad-url").returncode, 0)
+
+    def test_rejects_same_commit_images_qualified_for_another_version(self):
+        self.assertNotEqual(self.run_gate("different-version").returncode, 0)
+
+    def test_rejects_missing_image_version_evidence(self):
+        self.assertNotEqual(self.run_gate("missing-version").returncode, 0)
+
+    def test_rejects_mismatched_backend_and_observer_versions(self):
+        self.assertNotEqual(self.run_gate("image-version-mismatch").returncode, 0)
+
+    def test_rejects_wrong_oci_source_revision(self):
+        self.assertNotEqual(self.run_gate("wrong-revision").returncode, 0)
 
 
 if __name__ == "__main__":

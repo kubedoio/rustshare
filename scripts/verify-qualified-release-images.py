@@ -97,11 +97,23 @@ def successful_qualification(run_id, attempt, repo, source_sha):
     return True
 
 
+def image_labels(image):
+    reference = image.removeprefix("oci://")
+    subprocess.run(["docker", "pull", reference], check=True, capture_output=True, text=True)
+    result = subprocess.run(
+        ["docker", "image", "inspect", reference, "--format", '{{json .Config.Labels}}'],
+        check=True, capture_output=True, text=True,
+    )
+    return json.loads(result.stdout)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", required=True)
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--server-url", default="https://github.com")
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--github-output")
     parser.add_argument("backend_image")
     parser.add_argument("observer_image")
     args = parser.parse_args()
@@ -112,6 +124,17 @@ def main():
     observer_runs = qualification_runs(args.observer_image, args.repo, args.source_sha, args.server_url)
     for run_id, attempt in sorted(backend_runs & observer_runs):
         if successful_qualification(run_id, attempt, args.repo, args.source_sha):
+            for image in (args.backend_image, args.observer_image):
+                labels = image_labels(image)
+                if labels.get("org.opencontainers.image.version") != args.version:
+                    print("Qualified image OCI version does not match the requested release version.", file=sys.stderr)
+                    return 1
+                if labels.get("org.opencontainers.image.revision") != args.source_sha:
+                    print("Qualified image OCI revision does not match the requested source commit.", file=sys.stderr)
+                    return 1
+            if args.github_output:
+                with open(args.github_output, "a", encoding="utf-8") as output:
+                    output.write(f"qualification_run_id={run_id}\nqualification_attempt={attempt}\n")
             print(f"Both release images are attested by successful qualification run {run_id}, attempt {attempt}.")
             return 0
     print("No shared successful main-branch qualification attests both release image digests.", file=sys.stderr)
