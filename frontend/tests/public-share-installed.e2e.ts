@@ -146,7 +146,12 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 		await reader.close();
 		reader = undefined;
 
-		const selectedLocalTime = '2030-01-15T16:30';
+		const selectedLocalTime = await page.evaluate(() => {
+			const future = new Date(Date.now() + 48 * 60 * 60 * 1000);
+			future.setSeconds(0, 0);
+			const pad = (value: number) => String(value).padStart(2, '0');
+			return `${future.getFullYear()}-${pad(future.getMonth() + 1)}-${pad(future.getDate())}T${pad(future.getHours())}:${pad(future.getMinutes())}`;
+		});
 		const expectedInstant = await page.evaluate(
 			(local) => new Date(local).toISOString(),
 			selectedLocalTime
