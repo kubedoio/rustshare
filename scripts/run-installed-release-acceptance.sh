@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  echo "Usage: $0 <deployment-bundle.tar.gz> <evidence-directory>" >&2
+}
+[[ $# == 2 ]] || { usage; exit 2; }
+archive="$(realpath "$1")"
+evidence="$(mkdir -p "$2" && cd "$2" && pwd)"
+chmod 700 "$evidence"
+for command in docker tar sha256sum python3; do command -v "$command" >/dev/null || { echo "Missing command: $command" >&2; exit 1; }; done
+[[ -f "${archive}.sha256" ]] || { echo "Missing adjacent bundle checksum: ${archive}.sha256" >&2; exit 1; }
+(cd "$(dirname "$archive")" && sha256sum --check --strict "$(basename "${archive}.sha256")")
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/rustshare-installed.XXXXXX")"
+chmod 700 "$work"
+project="rustshare-installed-$(python3 -c 'import secrets; print(secrets.token_hex(5))')"
+started=false
+cleanup() {
+  rc=$?
+  if [[ "$started" == true ]]; then
+    (cd "$bundle" && docker compose --project-name "$project" -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.alpha.yml -f docker-compose.dogfood.yml -f docker-compose.pilot.yml down -v --remove-orphans) >/dev/null 2>&1 || rc=1
+  fi
+  rm -rf -- "$work"
+  exit "$rc"
+}
+trap cleanup EXIT
+python3 - "$archive" "$work" <<'PY'
+import pathlib, subprocess, sys, tarfile
+archive, destination = map(pathlib.Path, sys.argv[1:])
+with tarfile.open(archive, "r:gz") as bundle:
+    members = bundle.getmembers()
+    root = pathlib.PurePosixPath(members[0].name).parts[0] if members else ""
+    if not root or any(pathlib.PurePosixPath(m.name).is_absolute() or ".." in pathlib.PurePosixPath(m.name).parts for m in members):
+        raise SystemExit("Unsafe deployment bundle archive paths")
+    bundle.extractall(destination, filter="data")
+print(destination / root)
+PY
+bundle="$(find "$work" -mindepth 1 -maxdepth 1 -type d -print -quit)"
+[[ -n "$bundle" && -x "$bundle/scripts/verify-installed-release-bundle.sh" ]] || { echo "Archive is not a supported release bundle." >&2; exit 1; }
+identity="$($bundle/scripts/verify-installed-release-bundle.sh "$bundle")"
+printf '%s\n' "$identity" >"$evidence/image-identity.env"
+backend="$(sed -n 's/^RUSTSHARE_BACKEND_IMAGE=//p' "$bundle/RELEASE-MANIFEST.env")"
+observer="$(sed -n 's/^ELEMBRA_CHAT_OBSERVER_IMAGE=//p' "$bundle/RELEASE-MANIFEST.env")"
+source_sha="$(sed -n 's/^SOURCE_COMMIT=//p' "$bundle/RELEASE-MANIFEST.env")"
+version="$(sed -n 's/^VERSION=//p' "$bundle/RELEASE-MANIFEST.env")"
+export COMPOSE_PROJECT_NAME="$project" RUSTSHARE_BACKEND_IMAGE="$backend" ELEMBRA_CHAT_OBSERVER_IMAGE="$observer"
+export PILOT_SOURCE_SHA="$source_sha" PILOT_BUILD_VERSION="$version" PILOT_DEPLOYMENT_ID="$project" PILOT_CONFIG_ID="$(sha256sum "$bundle/container-images.txt" | cut -d' ' -f1)"
+export PILOT_PRESERVE_DATA=1 PILOT_EXERCISE_USER_LIFECYCLE=1 REPORT_DIR="$evidence/smoke"
+export PILOT_REPORT_PATH="$evidence/smoke/installed-smoke.env"
+cd "$bundle"
+started=true
+./scripts/elembra.sh init --with-chat --release
+./scripts/elembra.sh up
+./scripts/run-beta-smoke.sh
+docker compose --project-name "$project" -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.alpha.yml -f docker-compose.dogfood.yml -f docker-compose.pilot.yml restart backend
+PILOT_VERIFY_STATE_FILE="$PILOT_REPORT_PATH" PILOT_REPORT_PATH="$evidence/smoke/restart-smoke.env" ./scripts/run-beta-smoke.sh
+backup_root="$work/backups"
+./scripts/backup-stack.sh --with-chat "$backup_root" >/dev/null
+backup="$(find "$backup_root" -mindepth 1 -maxdepth 1 -type d -print -quit)"
+[[ -n "$backup" ]]
+./scripts/verify-backup-bundle.sh "$backup" >/dev/null
+export RUSTSHARE_BACKEND_IMAGE="$backend" DRILL_PROJECT_NAME="${project}-restore" DRILL_REPORT_DIR="$evidence/restore"
+./scripts/run-restore-drill.sh "$backup" >/dev/null
+printf 'INSTALLED_ACCEPTANCE_STATUS=passed\nSOURCE_SHA=%s\nVERSION=%s\nDEPLOYMENT_ID=%s\n' "$source_sha" "$version" "$project" >"$evidence/installed-acceptance.env"
