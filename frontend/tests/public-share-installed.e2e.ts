@@ -284,10 +284,18 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 			fileId || folderId ? (cleanupSucceeded ? 'passed' : 'failed') : 'not_needed';
 		// Evidence contains scenario outcomes only; never persist tokens, links, passwords, cookies, or response bodies.
 		const evidencePath = process.env.PUBLIC_SHARE_EVIDENCE;
-		if (evidencePath)
+		if (evidencePath) {
+			const imageIdentityPath = process.env.PUBLIC_SHARE_IMAGE_IDENTITY;
+			if (imageIdentityPath) {
+				const identity = JSON.parse(await (await import('node:fs/promises')).readFile(imageIdentityPath, 'utf8'));
+				evidence.candidate_backend_digest = identity.backend_digest;
+				evidence.candidate_source_sha = identity.source_sha;
+				evidence.candidate_version = identity.version;
+			}
 			await (
 				await import('node:fs/promises')
 			).writeFile(evidencePath, JSON.stringify(evidence, null, 2) + '\n', { mode: 0o600 });
+		}
 		console.log(JSON.stringify({ scenarios: evidence }));
 		expect(cleanupSucceeded).toBe(true);
 	}

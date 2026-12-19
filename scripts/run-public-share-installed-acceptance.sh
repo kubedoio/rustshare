@@ -7,6 +7,8 @@ RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rustshare-public-share.XXXXXX")"
 PROJECT="rustshare-${RUN_ID}"
 PORT_BASE="$((20000 + RANDOM % 20000))"
 PUBLIC_PORT="$((PORT_BASE + 4))"
+QUALIFICATION_MODE="${PUBLIC_SHARE_QUALIFICATION_MODE:-false}"
+BACKEND_IMAGE="rustshare-backend:${RUN_ID}"
 ENV_FILE="$RUN_DIR/compose.env"
 OVERRIDE_FILE="$RUN_DIR/compose.override.yml"
 EVIDENCE="$RUN_DIR/evidence.json"
@@ -30,7 +32,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
-python3 - "$ENV_FILE" "$PORT_BASE" "$RUN_ID" <<'PY'
+if [[ "$QUALIFICATION_MODE" == "true" ]]; then
+	: "${PUBLIC_SHARE_CANDIDATE_IMAGE:?Set a digest-pinned backend image}"
+	: "${PUBLIC_SHARE_EXPECTED_SOURCE_SHA:?Set the expected source revision}"
+	: "${PUBLIC_SHARE_EXPECTED_VERSION:?Set the expected image version}"
+	[[ "$PUBLIC_SHARE_CANDIDATE_IMAGE" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]] || { echo "Candidate backend image must be pinned by sha256 digest" >&2; exit 1; }
+	BACKEND_IMAGE="$PUBLIC_SHARE_CANDIDATE_IMAGE"
+	IMAGE_ID="$(docker image inspect "$BACKEND_IMAGE" --format '{{.Id}}')"
+	IMAGE_DIGESTS="$(docker image inspect "$BACKEND_IMAGE" --format '{{json .RepoDigests}}')"
+	IMAGE_REVISION="$(docker image inspect "$BACKEND_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+	IMAGE_VERSION="$(docker image inspect "$BACKEND_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')"
+	[[ "$IMAGE_DIGESTS" == *"${BACKEND_IMAGE##*@}"* && "$IMAGE_REVISION" == "$PUBLIC_SHARE_EXPECTED_SOURCE_SHA" && "$IMAGE_VERSION" == "$PUBLIC_SHARE_EXPECTED_VERSION" ]] || { echo "Candidate backend image digest or OCI identity mismatch" >&2; exit 1; }
+fi
+
+python3 - "$ENV_FILE" "$PORT_BASE" "$RUN_ID" "$BACKEND_IMAGE" <<'PY'
 import base64, secrets, sys
 path, port = sys.argv[1], int(sys.argv[2])
 rustfs_password = secrets.token_urlsafe(32)
@@ -46,7 +61,7 @@ values = {
     'RUSTSHARE_ADMIN_PASSWORD': secrets.token_urlsafe(24),
     'RUSTSHARE_DEMO_VIEWER_PASSWORD': secrets.token_urlsafe(24),
     'RUSTSHARE_PUBLIC_URL': f'http://127.0.0.1:{port + 4}',
-    'RUSTSHARE_BACKEND_IMAGE': f'rustshare-backend:{sys.argv[3]}',
+    'RUSTSHARE_BACKEND_IMAGE': sys.argv[4],
     'RESTORE_DRILL_POSTGRES_HOST_PORT': str(port),
     'RESTORE_DRILL_RUSTFS_HOST_PORT': str(port + 1),
     'RESTORE_DRILL_RUSTFS_CONSOLE_HOST_PORT': str(port + 2),
@@ -66,8 +81,16 @@ services:
       RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET: "true"
 YAML
 
-docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f "$ROOT/docker-compose.yml" -f "$ROOT/docker-compose.restore-drill.yml" build backend
+if [[ "$QUALIFICATION_MODE" != "true" ]]; then
+	docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f "$ROOT/docker-compose.yml" -f "$ROOT/docker-compose.restore-drill.yml" build backend
+fi
 docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f "$ROOT/docker-compose.restore-drill.yml" -f "$OVERRIDE_FILE" up -d --wait
+if [[ "$QUALIFICATION_MODE" == "true" ]]; then
+	CONTAINER_ID="$(docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f "$ROOT/docker-compose.restore-drill.yml" -f "$OVERRIDE_FILE" ps -q backend)"
+	RUNNING_IMAGE_ID="$(docker inspect "$CONTAINER_ID" --format '{{.Image}}')"
+	[[ -n "$CONTAINER_ID" && "$RUNNING_IMAGE_ID" == "$IMAGE_ID" ]] || { echo "Running backend image identity mismatch" >&2; exit 1; }
+	printf '{"backend_image":"%s","backend_digest":"%s","source_sha":"%s","version":"%s"}\n' "$BACKEND_IMAGE" "${BACKEND_IMAGE##*@}" "$IMAGE_REVISION" "$IMAGE_VERSION" >"$RUN_DIR/image-identity.json"
+fi
 set -a
 source "$ENV_FILE"
 set +a
@@ -79,4 +102,7 @@ export PUBLIC_SHARE_COMPOSE_PROJECT="$PROJECT"
 export PUBLIC_SHARE_COMPOSE_ENV="$ENV_FILE"
 export PUBLIC_SHARE_COMPOSE_OVERRIDE="$OVERRIDE_FILE"
 export PUBLIC_SHARE_REPO_ROOT="$ROOT"
+if [[ "$QUALIFICATION_MODE" == "true" ]]; then
+	export PUBLIC_SHARE_IMAGE_IDENTITY="$RUN_DIR/image-identity.json"
+fi
 npm --prefix "$ROOT/frontend" run test:e2e -- tests/public-share-installed.e2e.ts --reporter=line
