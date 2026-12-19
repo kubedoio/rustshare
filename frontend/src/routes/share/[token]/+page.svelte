@@ -112,8 +112,11 @@
 			sessionStorage.setItem(SESSION_STORAGE_KEY, response.session_token);
 		} catch (error) {
 			const status = (error as { status?: number }).status;
+			const message = (error as { message?: string }).message?.toLowerCase() || '';
 			if (status === 401) {
 				needsPassword = true;
+			} else if (status === 410 && message.includes('revoked')) {
+				errorType = 'not-found';
 			} else if (status === 410) {
 				errorType = 'expired';
 			} else if (status === 404) {
@@ -156,7 +159,9 @@
 				return;
 			}
 
-			if (status === 410 || message.includes('expired')) {
+			if (status === 410 && message.includes('revoked')) {
+				errorType = 'not-found';
+			} else if (status === 410 || message.includes('expired')) {
 				errorType = 'expired';
 			} else if (status === 404 || message.includes('not found')) {
 				errorType = 'not-found';

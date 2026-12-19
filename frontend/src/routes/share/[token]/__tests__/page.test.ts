@@ -150,6 +150,27 @@ describe('public share session', () => {
 		expect(mocks.getPublicShareInfo).not.toHaveBeenCalled();
 	});
 
+	it('shows not found when passwordless session creation reports a revoked share', async () => {
+		mocks.createShareSession.mockRejectedValueOnce(
+			Object.assign(new Error('Share has been revoked'), { status: 410 })
+		);
+		render(SharePage);
+
+		expect(await screen.findByText('Share Not Found')).toBeTruthy();
+		expect(mocks.getPublicShareInfo).not.toHaveBeenCalled();
+	});
+
+	it('shows not found when an existing session reports a revoked share', async () => {
+		sessionStorage.setItem('share_session_share-token', 'session-token');
+		mocks.getPublicShareInfo.mockRejectedValueOnce(
+			Object.assign(new Error('Share has been revoked'), { status: 410 })
+		);
+		render(SharePage);
+
+		expect(await screen.findByText('Share Not Found')).toBeTruthy();
+		expect(mocks.createShareSession).not.toHaveBeenCalled();
+	});
+
 	it('retries passwordless session creation after a stored session expires', async () => {
 		sessionStorage.setItem('share_session_share-token', 'expired-session');
 		mocks.getPublicShareInfo
