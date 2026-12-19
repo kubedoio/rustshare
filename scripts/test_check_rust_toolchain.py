@@ -39,6 +39,9 @@ class ToolchainPolicyTests(unittest.TestCase):
 
     def test_supported_syntax_passes(self) -> None:
         fixtures = {
+            "pinned CLI": (".github/workflows/build.yml", "run: cargo install sqlx-cli --version 0.9.1 --features postgres --locked\n"),
+            "options before CLI": (".github/workflows/build.yml", "run: cargo install --locked --version=0.22.3 cargo-deny\n"),
+            "quoted CLI": (".github/workflows/build.yml", 'run: "cargo install sqlx-cli --version 0.9.1 --locked"\n'),
             "quoted YAML fields": (".github/workflows/build.yml", 'steps:\n  - uses: "dtolnay/rust-toolchain@1.97.1"\n    with:\n      "toolchain": "1.97.1"\ncontainer:\n  "image": "rust:1.97.1-bookworm"\n'),
             "flow YAML toolchain": (".github/workflows/build.yml", 'with: {"toolchain":"1.97.1"}\n'),
             "flow YAML action": (".github/workflows/build.yml", 'steps: [{"uses":"dtolnay/rust-toolchain@1.97.1"}]\ncontainer: {image: rust:1.97.1-bookworm}\n'),
@@ -56,6 +59,14 @@ class ToolchainPolicyTests(unittest.TestCase):
 
     def test_negative_selector_fixtures_fail(self) -> None:
         fixtures = {
+            "floating CLI": (".github/workflows/build.yml", "run: cargo install cargo-deny --locked\n"),
+            "range CLI": (".github/workflows/build.yml", "run: cargo install sqlx-cli --version ^0.9.1 --locked\n"),
+            "unlocked CLI": (".github/workflows/build.yml", "run: cargo install sqlx-cli --version 0.9.1 # --locked\n"),
+            "locked without version": (".github/workflows/build.yml", "run: cargo install --locked sqlx-cli\n"),
+            "version without lock": (".github/workflows/build.yml", "run: cargo install --version 0.9.1 sqlx-cli\n"),
+            "second installation": (".github/workflows/build.yml", "run: cargo install sqlx-cli --version 0.9.1 --locked && cargo install cargo-deny\n"),
+            "quoted floating CLI": (".github/workflows/build.yml", 'run: "cargo install sqlx-cli"\n'),
+            "inline unlocked CLI": (".github/workflows/build.yml", "run: cargo install cargo-deny@0.22.3\n"),
             "new workflow pin": (".github/workflows/new.yml", "uses: dtolnay/rust-toolchain@1.98.0\n"),
             "floating action": (".github/workflows/build.yml", "uses: dtolnay/rust-toolchain@stable\n"),
             "release input": (".github/workflows/release.yml", "toolchain: '1.98.0'\n"),

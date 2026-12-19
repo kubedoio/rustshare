@@ -69,6 +69,15 @@ def check(root: Path) -> list[str]:
         continued_image = False
         untagged_rust = r"(?:(?:docker.io|index.docker.io)/)?(?:library/)?rust(?=[\s\"'@},\]]|$)"
         for number, line in logical_lines((root / path).read_text()):
+            if workflow:
+                for flags in re.findall(r"\bcargo\s+install\b([^;&|]*)", line.split("#", 1)[0]):
+                    flags = flags.replace('"', "").replace("'", "")
+                    tool = re.search(r"(?:^|\s)(sqlx-cli|cargo-deny)(?=\s|@|$)", flags)
+                    if not tool:
+                        continue
+                    version = re.search(r"(?:^|\s)--version(?:=|\s+)=?\d+\.\d+\.\d+(?:\s|$)", flags)
+                    if "--locked" not in flags.split() or not version:
+                        errors.append(f"{name}:{number}: install {tool[1]} with an exact --version and --locked")
             if workflow and continued_image and re.match(r"\s*[\"']?" + untagged_rust, line, re.IGNORECASE):
                 errors.append(f"{name}:{number}: Rust base must select {channel}-bookworm explicitly")
             continued_image = workflow and bool(re.search(r"\b(?:image|container)[\"']?\s*:\s*(?:[>|][+-]?)?\s*(?:#.*)?$", line))

@@ -263,7 +263,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.1
       - uses: Swatinem/rust-cache@v2
       - name: Install sqlx-cli
-        run: cargo install sqlx-cli --features postgres
+        run: cargo install sqlx-cli --version 0.9.1 --features postgres --locked
       - name: Run migrations
         run: sqlx migrate run --source backend/migrations
       - name: Run tests
@@ -296,7 +296,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.1
       - uses: Swatinem/rust-cache@v2
       - name: Install sqlx-cli
-        run: cargo install sqlx-cli --features postgres
+        run: cargo install sqlx-cli --version 0.9.1 --features postgres --locked
       - name: Apply the baseline to an empty database
         run: sqlx migrate run --source backend/migrations
       - name: Confirm a second migration run is a no-op
@@ -343,7 +343,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.97.1
-      - run: cargo install cargo-deny --locked
+      - run: cargo install cargo-deny --version 0.22.3 --locked
       - run: cargo deny --manifest-path Cargo.toml --all-features check
 
   sqlx-check:
@@ -361,7 +361,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.1
       - uses: Swatinem/rust-cache@v2
       - name: Install sqlx-cli
-        run: cargo install sqlx-cli --features postgres
+        run: cargo install sqlx-cli --version 0.9.1 --features postgres --locked
       - name: Start PostgreSQL
         run: |
           docker run -d -e POSTGRES_PASSWORD="${POSTGRES_PASSWORD}" -p 5432:5432 pgvector/pgvector:pg16
@@ -404,7 +404,7 @@ jobs:
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
       - name: Install sqlx-cli
-        run: cargo install sqlx-cli --features postgres
+        run: cargo install sqlx-cli --version 0.9.1 --features postgres --locked
       - name: Run migrations
         run: sqlx migrate run --source backend/migrations
       - name: Generate coverage
