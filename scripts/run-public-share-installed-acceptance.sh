@@ -8,6 +8,10 @@ PROJECT="rustshare-${RUN_ID}"
 PORT_BASE="$((20000 + RANDOM % 20000))"
 PUBLIC_PORT="$((PORT_BASE + 4))"
 QUALIFICATION_MODE="${PUBLIC_SHARE_QUALIFICATION_MODE:-false}"
+[[ "$QUALIFICATION_MODE" == true || "$QUALIFICATION_MODE" == false ]] || {
+	echo "PUBLIC_SHARE_QUALIFICATION_MODE must be exactly true or false" >&2
+	exit 2
+}
 BACKEND_IMAGE="rustshare-backend:${RUN_ID}"
 ENV_FILE="$RUN_DIR/compose.env"
 OVERRIDE_FILE="$RUN_DIR/compose.override.yml"

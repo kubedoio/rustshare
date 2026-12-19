@@ -33,6 +33,10 @@ class PublicShareInstalledRunnerTest(unittest.TestCase):
         self.assertIn('Candidate backend image digest or OCI identity mismatch', RUNNER)
         self.assertIn('Running backend image identity mismatch', RUNNER)
 
+    def test_unknown_mode_is_rejected_instead_of_building_locally(self):
+        self.assertIn('QUALIFICATION_MODE" == true || "$QUALIFICATION_MODE" == false', RUNNER)
+        self.assertIn('PUBLIC_SHARE_QUALIFICATION_MODE must be exactly true or false', RUNNER)
+
     def test_rustfs_service_and_backend_use_matching_disposable_credentials(self):
         self.assertIn("'RUSTFS_ROOT_PASSWORD': rustfs_password", RUNNER)
         self.assertIn("'AWS_SECRET_ACCESS_KEY': rustfs_password", RUNNER)
