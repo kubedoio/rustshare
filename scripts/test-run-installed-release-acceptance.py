@@ -33,11 +33,11 @@ class InstalledAcceptanceRunnerTest(unittest.TestCase):
             marker = root / "calls"
             fake = {
                 "elembra.sh": "#!/bin/sh\necho elembra-$1 >>\"$CALLS\"\n",
-                "run-beta-smoke.sh": "#!/bin/sh\nif [ -n \"${PILOT_VERIFY_STATE_FILE:-}\" ]; then test -f \"$PILOT_VERIFY_STATE_FILE\"; echo persistence >>\"$CALLS\"; else mkdir -p \"$(dirname \"$PILOT_REPORT_PATH\")\"; : >\"$PILOT_REPORT_PATH\"; echo smoke >>\"$CALLS\"; fi\n",
+                "run-beta-smoke.sh": "#!/bin/sh\nmkdir -p \"$(dirname \"$PILOT_REPORT_PATH\")\"; if [ -n \"${PILOT_VERIFY_STATE_FILE:-}\" ]; then test -f \"$PILOT_VERIFY_STATE_FILE\"; printf 'BETA_SMOKE_PERSISTENCE_STATE_VERIFIED=passed\\nBETA_SMOKE_SOURCE_SHA=%s\\nBETA_SMOKE_BUILD_VERSION=%s\\nBETA_SMOKE_MODE=restore-verify\\n' \"$PILOT_SOURCE_SHA\" \"$PILOT_BUILD_VERSION\" >\"$PILOT_REPORT_PATH\"; echo persistence >>\"$CALLS\"; else : >\"$PILOT_REPORT_PATH\"; echo smoke >>\"$CALLS\"; fi\n",
                 "run-installed-group-acceptance.sh": "#!/bin/sh\necho groups >>\"$CALLS\"\n",
                 "backup-stack.sh": "#!/bin/sh\nmkdir -p \"$2/backup1\"\necho backup >>\"$CALLS\"\n",
                 "verify-backup-bundle.sh": "#!/bin/sh\necho verify-backup >>\"$CALLS\"\n",
-                "run-restore-drill.sh": "#!/bin/sh\necho restore >>\"$CALLS\"\n",
+                "run-restore-drill.sh": "#!/bin/sh\necho restore >>\"$CALLS\"\nmkdir -p \"$DRILL_REPORT_DIR\" \"$(dirname \"$RESTORE_DRILL_PILOT_REPORT_PATH\")\"\nprintf 'BETA_SMOKE_PERSISTENCE_STATE_VERIFIED=passed\\nBETA_SMOKE_SOURCE_SHA=%s\\nBETA_SMOKE_BUILD_VERSION=%s\\nBETA_SMOKE_MODE=restore-verify\\n' \"$PILOT_SOURCE_SHA\" \"$PILOT_BUILD_VERSION\" >\"$RESTORE_DRILL_PILOT_REPORT_PATH\"\nprintf 'RESTORE_DRILL_STATUS=passed\\nRESTORE_DRILL_BACKEND_IMAGE=%s\\nRESTORE_DRILL_BACKEND_IMAGE_ID=sha256:installed\\nRESTORE_DRILL_IMAGE_REVISION=%s\\nRESTORE_DRILL_BUILD_VERSION=%s\\n' \"$RUSTSHARE_BACKEND_IMAGE\" \"$PILOT_SOURCE_SHA\" \"$PILOT_BUILD_VERSION\" >\"$DRILL_REPORT_DIR/1-restore-drill.env\"\n",
             }
             for name, content in fake.items():
                 path = scripts / name
@@ -53,7 +53,7 @@ class InstalledAcceptanceRunnerTest(unittest.TestCase):
             bindir = root / "bin"
             bindir.mkdir()
             docker = bindir / "docker"
-            docker.write_text("#!/bin/sh\nexit 0\n")
+            docker.write_text("#!/bin/sh\nif [ \"$1\" = image ] && [ \"$2\" = inspect ]; then echo sha256:installed; exit 0; fi\nexit 0\n")
             docker.chmod(0o755)
             evidence = root / "evidence"
             result = subprocess.run(
@@ -77,6 +77,18 @@ class InstalledAcceptanceRunnerTest(unittest.TestCase):
         self.assertIn("GROUP_MEMBERSHIP_REVOCATION=passed", groups)
         self.assertIn('/administrators/$org_id', groups)
         self.assertNotIn('/administrators/$member_id', groups)
+
+    def test_installed_acceptance_requires_representative_restore_state_and_identity(self):
+        runner = (ROOT / "scripts/run-installed-release-acceptance.sh").read_text()
+        for required in (
+            'RESTORE_DRILL_STATE_FILE="$PILOT_REPORT_PATH"',
+            'RESTORE_DRILL_PILOT_REPORT_PATH="$restore_report"',
+            "BETA_SMOKE_PERSISTENCE_STATE_VERIFIED=passed",
+            "RESTORE_DRILL_BACKEND_IMAGE_ID=",
+            "RESTORE_DRILL_IMAGE_REVISION=$source_sha",
+            "RESTORE_DRILL_BUILD_VERSION=$version",
+        ):
+            self.assertIn(required, runner)
 
 
 if __name__ == "__main__":
