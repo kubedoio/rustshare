@@ -18,7 +18,9 @@ test('Kanban card edits, assignee, and checklist persist after reload', async ({
 	expect(csrf).toBeTruthy();
 	const headers = { 'X-Rustshare-Csrf': decodeURIComponent(csrf!) };
 	const api = page.context().request;
-	const enabled = await api.post('/api/v1/admin/applications/kanban/enable', { headers });
+	const enabled = await api.post('/api/v1/admin/applications/io.elembra.kanban/enable', {
+		headers
+	});
 	expect(enabled.ok()).toBeTruthy();
 	const suffix = crypto.randomUUID();
 	const boardResponse = await api.post('/api/v1/applications/kanban/boards', {
