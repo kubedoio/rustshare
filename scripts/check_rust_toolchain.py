@@ -28,6 +28,24 @@ def logical_lines(text: str):
         yield start, pending
 
 
+def strip_shell_comment(line: str) -> str:
+    quote = None
+    escaped = False
+    for index, character in enumerate(line):
+        if escaped:
+            escaped = False
+        elif character == "\\" and quote == '"':
+            escaped = True
+        elif quote:
+            if character == quote:
+                quote = None
+        elif character in "'\"":
+            quote = character
+        elif character == "#" and (index == 0 or line[index - 1].isspace()):
+            return line[:index]
+    return line
+
+
 def check(root: Path) -> list[str]:
     channel = tomllib.loads((root / "rust-toolchain.toml").read_text())["toolchain"][
         "channel"
@@ -72,7 +90,7 @@ def check(root: Path) -> list[str]:
             if workflow:
                 for flags in re.findall(
                     r"\bcargo(?:\s+\+[^\s]+)?\s+install\b([^;&|]*)",
-                    line.split("#", 1)[0],
+                    strip_shell_comment(line),
                 ):
                     flags = flags.replace('"', "").replace("'", "")
                     tool = re.search(r"(?:^|\s)(sqlx-cli|cargo-deny)(?=\s|@|$)", flags)

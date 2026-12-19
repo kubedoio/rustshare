@@ -62,6 +62,7 @@ class ToolchainPolicyTests(unittest.TestCase):
         fixtures = {
             "floating CLI": (".github/workflows/build.yml", "run: cargo install cargo-deny --locked\n"),
             "floating CLI with compiler override": (".github/workflows/build.yml", "run: cargo +1.97.1 install sqlx-cli --locked\n"),
+            "quoted shell marker before floating CLI": (".github/workflows/build.yml", "run: printf '# marker' && cargo +1.97.1 install sqlx-cli --locked\n"),
             "range CLI": (".github/workflows/build.yml", "run: cargo install sqlx-cli --version ^0.9.1 --locked\n"),
             "unlocked CLI": (".github/workflows/build.yml", "run: cargo install sqlx-cli --version 0.9.1 # --locked\n"),
             "locked without version": (".github/workflows/build.yml", "run: cargo install --locked sqlx-cli\n"),
