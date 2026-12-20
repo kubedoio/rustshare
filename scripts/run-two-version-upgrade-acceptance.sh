@@ -91,6 +91,7 @@ docker compose --project-name "$project" -f docker-compose.yml -f docker-compose
 cd "$previous"; export RUSTSHARE_BACKEND_IMAGE="$previous_image"; ./scripts/elembra.sh up
 verify_running_identity "$previous" "$previous_image" "$previous_sha" "$previous_version"
 PILOT_SOURCE_SHA="$previous_sha" PILOT_BUILD_VERSION="$previous_version" ./scripts/restore-stack.sh --with-chat "$backup"
+verify_running_identity "$previous" "$previous_image" "$previous_sha" "$previous_version"
 PILOT_MODE=restore-verify PILOT_VERIFY_STATE_FILE="$evidence/previous-smoke.env" PILOT_SOURCE_SHA="$previous_sha" \
   PILOT_BUILD_VERSION="$previous_version" PILOT_REPORT_PATH="$evidence/recovery-smoke.env" ./scripts/run-beta-smoke.sh
 grep -Fxq 'BETA_SMOKE_PERSISTENCE_STATE_VERIFIED=passed' "$evidence/recovery-smoke.env"

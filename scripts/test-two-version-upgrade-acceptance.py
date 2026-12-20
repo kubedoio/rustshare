@@ -129,6 +129,13 @@ class TwoVersionUpgradeContractTest(unittest.TestCase):
         )
         positions = [script.index(phase) for phase in phases]
         self.assertEqual(positions, sorted(positions))
+        restore = script.index("restore-stack.sh --with-chat")
+        identity_check = script.index(
+            'verify_running_identity "$previous" "$previous_image" "$previous_sha" "$previous_version"',
+            restore,
+        )
+        self.assertLess(restore, identity_check)
+        self.assertLess(identity_check, script.index("PILOT_MODE=restore-verify", identity_check))
         self.assertIn("<previous-bundle.tar.gz> <candidate-bundle.tar.gz>", script)
         self.assertIn("no downgrade is attempted", script)
         self.assertNotIn("docker build", script)

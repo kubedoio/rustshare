@@ -287,7 +287,9 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 		if (evidencePath) {
 			const imageIdentityPath = process.env.PUBLIC_SHARE_IMAGE_IDENTITY;
 			if (imageIdentityPath) {
-				const identity = JSON.parse(await (await import('node:fs/promises')).readFile(imageIdentityPath, 'utf8'));
+				const identity = JSON.parse(
+					await (await import('node:fs/promises')).readFile(imageIdentityPath, 'utf8')
+				);
 				evidence.candidate_backend_digest = identity.backend_digest;
 				evidence.candidate_source_sha = identity.source_sha;
 				evidence.candidate_version = identity.version;
