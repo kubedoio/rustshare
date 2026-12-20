@@ -13,6 +13,8 @@ RESULTS = (
     "restart_persistence_result",
     "group_authorization_result",
     "group_revocation_result",
+    "restore_group_authorization_result",
+    "restore_group_revocation_result",
     "public_share_browser_result",
     "backup_verification_result",
     "representative_restore_result",
