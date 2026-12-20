@@ -99,13 +99,38 @@ jobs:
           source/scripts/verify-installed-release-bundle.sh candidate/unpacked
           echo "CANDIDATE_BUNDLE_SHA256=$(sha256sum "${archive}" | awk '{print $1}')" >> "$GITHUB_ENV"
 
+      - name: Configure disposable installed admin credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::${password}"
+          override="${RUNNER_TEMP}/candidate-admin-compose-override.yml"
+          umask 077
+          cat >"${override}" <<EOF
+          services:
+            backend:
+              environment:
+                RUSTSHARE_ADMIN_PASSWORD: "${password}"
+          EOF
+          printf 'CANDIDATE_ADMIN_PASSWORD=%s\nCANDIDATE_ADMIN_COMPOSE_OVERRIDE=%s\n' \
+            "${password}" "${override}" >>"${GITHUB_ENV}"
+
       - name: Run installed smoke, restart, group, backup, and restore acceptance
         working-directory: source
+        env:
+          ADMIN_EMAIL: admin@localhost
+          ADMIN_PASSWORD: ${{ env.CANDIDATE_ADMIN_PASSWORD }}
+          ELEMBRA_COMPOSE_EXTRA_FILE: ${{ env.CANDIDATE_ADMIN_COMPOSE_OVERRIDE }}
         run: |
           set -euo pipefail
           scripts/run-installed-release-acceptance.sh \
             "../candidate/rustshare-v${{ inputs.version }}-deployment-bundle.tar.gz" \
             "$RUNNER_TEMP/installed-evidence"
+
+      - name: Remove disposable installed admin override
+        if: always()
+        run: rm -f -- "${CANDIDATE_ADMIN_COMPOSE_OVERRIDE:-}"
 
       - name: Install Playwright browser dependencies
         uses: actions/setup-node@v7
