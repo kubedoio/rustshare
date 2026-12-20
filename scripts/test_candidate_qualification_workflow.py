@@ -19,6 +19,7 @@ class CandidateQualificationWorkflowTests(unittest.TestCase):
         self.assertIn('.qualification.json', WORKFLOW)
         self.assertIn('.attestation.json', WORKFLOW)
         self.assertIn('.producer.env', WORKFLOW)
+        self.assertIn("restore/group-acceptance.env", WORKFLOW)
         self.assertLess(WORKFLOW.index('gh attestation verify "${archive}"'),
                         WORKFLOW.index('source/scripts/verify-installed-release-bundle.sh'))
 

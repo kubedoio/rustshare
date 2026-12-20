@@ -97,6 +97,9 @@ PILOT_MODE=restore-verify PILOT_VERIFY_STATE_FILE="$evidence/previous-smoke.env"
 grep -Fxq 'BETA_SMOKE_PERSISTENCE_STATE_VERIFIED=passed' "$evidence/recovery-smoke.env"
 grep -Fxq "BETA_SMOKE_SOURCE_SHA=$previous_sha" "$evidence/recovery-smoke.env"
 grep -Fxq "BETA_SMOKE_BUILD_VERSION=$previous_version" "$evidence/recovery-smoke.env"
+PILOT_IMAGE_ID="$(docker image inspect "$previous_image" --format '{{.Id}}')" ./scripts/run-installed-group-acceptance.sh >"$evidence/recovery-permissions.env"
+grep -Fxq 'GROUP_MEMBERSHIP_ACCESS=passed' "$evidence/recovery-permissions.env"
+grep -Fxq 'GROUP_MEMBERSHIP_REVOCATION=passed' "$evidence/recovery-permissions.env"
 printf 'TWO_VERSION_UPGRADE_STATUS=passed\nPREVIOUS_VERSION=%s\nCANDIDATE_VERSION=%s\nPREVIOUS_SOURCE=%s\nCANDIDATE_SOURCE=%s\nPREVIOUS_BUNDLE_SHA256=%s\nCANDIDATE_BUNDLE_SHA256=%s\n' \
   "$previous_version" "$candidate_version" "$previous_sha" "$candidate_sha" \
   "$(field "$evidence/previous-identity.env" BUNDLE_SHA256)" "$(field "$evidence/candidate-identity.env" BUNDLE_SHA256)" >"$evidence/two-version-upgrade.env"

@@ -64,8 +64,9 @@ class InstalledAcceptanceRunnerTest(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             calls = marker.read_text().splitlines()
-            self.assertEqual(calls, ["elembra-init", "elembra-up", "smoke", "persistence", "groups", "backup", "verify-backup", "restore"])
+            self.assertEqual(calls, ["elembra-init", "elembra-up", "smoke", "persistence", "groups", "backup", "verify-backup", "restore", "groups"])
             self.assertIn("INSTALLED_ACCEPTANCE_STATUS=passed", (evidence / "installed-acceptance.env").read_text())
+            self.assertIn("GROUP_MEMBERSHIP_REVOCATION=passed", (evidence / "restore/group-acceptance.env").read_text())
             self.assertNotIn("docker build", (ROOT / "scripts/run-installed-release-acceptance.sh").read_text())
             for case in ("missing", "altered", "incomplete"):
                 failed = subprocess.run(

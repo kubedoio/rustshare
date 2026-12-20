@@ -154,6 +154,8 @@ jobs:
           grep -Fx 'BETA_SMOKE_PERSISTENCE_STATE_VERIFIED=passed' "$evidence/smoke/restart-smoke.env"
           grep -Fx 'GROUP_MEMBERSHIP_ACCESS=passed' "$evidence/group-acceptance.env"
           grep -Fx 'GROUP_MEMBERSHIP_REVOCATION=passed' "$evidence/group-acceptance.env"
+          grep -Fx 'GROUP_MEMBERSHIP_ACCESS=passed' "$evidence/restore/group-acceptance.env"
+          grep -Fx 'GROUP_MEMBERSHIP_REVOCATION=passed' "$evidence/restore/group-acceptance.env"
           test -s "$evidence/backup-verification.txt"
           archive="../candidate/rustshare-v${RELEASE_VERSION}-deployment-bundle.tar.gz"
           archive_name="$(basename "$archive")"
@@ -207,6 +209,8 @@ jobs:
                   'restart_persistence_result': 'PASS',
                   'group_authorization_result': 'PASS',
                   'group_revocation_result': 'PASS',
+                  'restore_group_authorization_result': 'PASS',
+                  'restore_group_revocation_result': 'PASS',
                   'public_share_browser_result': 'PASS',
                   'backup_verification_result': 'PASS',
                   'representative_restore_result': 'PASS',

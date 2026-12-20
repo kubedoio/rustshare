@@ -126,6 +126,7 @@ class TwoVersionUpgradeContractTest(unittest.TestCase):
             "restore-stack.sh --with-chat",
             "PILOT_MODE=restore-verify",
             "BETA_SMOKE_PERSISTENCE_STATE_VERIFIED=passed",
+            "recovery-permissions.env",
         )
         positions = [script.index(phase) for phase in phases]
         self.assertEqual(positions, sorted(positions))
