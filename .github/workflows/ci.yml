@@ -76,6 +76,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Verify pilot image publication is manually gated
         run: python3 scripts/test_redact_pilot_logs.py
+      - name: Test Kanban E2E fixture cleanup contract
+        run: python3 scripts/test_kanban_persistence_e2e_cleanup.py
       - name: Test release deployment bundle
         run: python3 scripts/test_release_bundle.py
       - name: Verify production deployment safeguards
