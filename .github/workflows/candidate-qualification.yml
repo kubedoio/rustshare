@@ -79,7 +79,7 @@ jobs:
           jq -e --arg sha "${SOURCE_COMMIT}" --argjson attempt "${QUALIFICATION_ATTEMPT}" '
             .name == "Release" and .event == "workflow_dispatch" and .status == "completed" and
             .conclusion == "success" and .head_branch == "main" and .head_sha == $sha and
-            .run_attempt == $attempt and (.path | startswith(".github/workflows/release.yml@"))
+            .run_attempt == $attempt and .path == ".github/workflows/release.yml"
           ' candidate/qualification-run.json >/dev/null
           archive="candidate/rustshare-v${RELEASE_VERSION}-deployment-bundle.tar.gz"
           test -s "${archive}" && test -s "${archive}.sha256"

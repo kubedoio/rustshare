@@ -1,3 +1,6 @@
+import json
+import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -22,6 +25,39 @@ class CandidateQualificationWorkflowTests(unittest.TestCase):
         self.assertIn("restore/group-acceptance.env", WORKFLOW)
         self.assertLess(WORKFLOW.index('gh attestation verify "${archive}"'),
                         WORKFLOW.index('source/scripts/verify-installed-release-bundle.sh'))
+
+    def test_candidate_workflow_accepts_only_the_release_workflow_path(self):
+        match = re.search(
+            r"jq -e --arg sha .*? '([\s\S]*?)'\s+candidate/qualification-run\.json",
+            WORKFLOW,
+        )
+        self.assertIsNotNone(match)
+        predicate = match.group(1)
+        run = {
+            'name': 'Release',
+            'event': 'workflow_dispatch',
+            'status': 'completed',
+            'conclusion': 'success',
+            'head_branch': 'main',
+            'head_sha': '8fb9dd6090ad68a93ba9aafe45d5360761f87599',
+            'run_attempt': 1,
+        }
+        for path, accepted in (
+            ('.github/workflows/release.yml', True),
+            ('.github/workflows/other.yml', False),
+            ('.github/workflows/release.yml@refs/heads/main', False),
+        ):
+            with self.subTest(path=path):
+                result = subprocess.run(
+                    [
+                        'jq', '-e', '--arg', 'sha', run['head_sha'],
+                        '--argjson', 'attempt', str(run['run_attempt']), predicate,
+                    ],
+                    input=json.dumps({**run, 'path': path}),
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
 
     def test_installed_public_share_uses_digest_mode_and_retains_sanitized_evidence(self):
         self.assertIn('scripts/run-installed-release-acceptance.sh', WORKFLOW)
