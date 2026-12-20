@@ -29,6 +29,7 @@ Environment overrides:
 - DRILL_BACKEND_HOST_PORT (default: 18081)
 - DRILL_NGINX_HOST_PORT (default: 18080)
 - DRILL_KEEP_STACK (default: false)
+- RESTORE_DRILL_GROUP_ACCEPTANCE (default: false; run synthetic group authorization after restore)
 - restore drills sharing a DRILL_PROJECT_NAME are serialized with an OS lock
 - DRILL_REPORT_DIR (default: ./restore-drill-reports)
 - ADMIN_EMAIL (default: admin@localhost)
@@ -107,6 +108,11 @@ DRILL_NGINX_HOST_PORT="${DRILL_NGINX_HOST_PORT:-18080}"
 DRILL_BASE_URL="${DRILL_BASE_URL:-http://localhost:${DRILL_NGINX_HOST_PORT}}"
 DRILL_API_BASE_URL="${DRILL_API_BASE_URL:-${DRILL_BASE_URL%/}/api/v1}"
 DRILL_KEEP_STACK="${DRILL_KEEP_STACK:-false}"
+RESTORE_DRILL_GROUP_ACCEPTANCE="${RESTORE_DRILL_GROUP_ACCEPTANCE:-false}"
+[[ "${RESTORE_DRILL_GROUP_ACCEPTANCE}" == "true" || "${RESTORE_DRILL_GROUP_ACCEPTANCE}" == "false" ]] || {
+	echo "RESTORE_DRILL_GROUP_ACCEPTANCE must be exactly true or false." >&2
+	exit 2
+}
 if [[ -n "${RUSTSHARE_BACKEND_IMAGE:-}" ]]; then
 	DRILL_BACKEND_IMAGE="${RUSTSHARE_BACKEND_IMAGE}"
 	DRILL_BACKEND_IMAGE_PREBUILT=true
@@ -260,6 +266,15 @@ if [[ -n "${RESTORE_DRILL_STATE_FILE}" ]]; then
 	VIEWER_EMAIL="${VIEWER_EMAIL}" \
 	VIEWER_PASSWORD="${VIEWER_PASSWORD}" \
 		"${PROJECT_ROOT}/scripts/run-beta-smoke.sh"
+fi
+
+if [[ "${RESTORE_DRILL_GROUP_ACCEPTANCE}" == "true" ]]; then
+	BASE_URL="${DRILL_BASE_URL}" \
+	ADMIN_EMAIL="${ADMIN_EMAIL}" \
+	ADMIN_PASSWORD="${ADMIN_PASSWORD}" \
+	PILOT_IMAGE_ID="${DRILL_BACKEND_IMAGE_ID}" \
+		"${PROJECT_ROOT}/scripts/run-installed-group-acceptance.sh" \
+		>"${DRILL_REPORT_DIR}/group-acceptance.env"
 fi
 
 if ! cleanup; then

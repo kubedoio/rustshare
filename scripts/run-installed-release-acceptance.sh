@@ -70,6 +70,7 @@ backup="$(find "$backup_root" -mindepth 1 -maxdepth 1 -type d -print -quit)"
 export RUSTSHARE_BACKEND_IMAGE="$backend" DRILL_PROJECT_NAME="${project}-restore" DRILL_REPORT_DIR="$evidence/restore"
 RESTORE_DRILL_STATE_FILE="$PILOT_REPORT_PATH" \
 RESTORE_DRILL_PILOT_REPORT_PATH="$restore_report" \
+RESTORE_DRILL_GROUP_ACCEPTANCE=true \
 PILOT_IMAGE_ID="$(docker image inspect "$backend" --format '{{.Id}}')" \
 ./scripts/run-restore-drill.sh "$backup" >/dev/null
 grep -Fxq 'BETA_SMOKE_PERSISTENCE_STATE_VERIFIED=passed' "$restore_report"
@@ -83,7 +84,6 @@ grep -Fxq "RESTORE_DRILL_BACKEND_IMAGE=$backend" "$restore_report_file"
 grep -Fxq "RESTORE_DRILL_BACKEND_IMAGE_ID=$(docker image inspect "$backend" --format '{{.Id}}')" "$restore_report_file"
 grep -Fxq "RESTORE_DRILL_IMAGE_REVISION=$source_sha" "$restore_report_file"
 grep -Fxq "RESTORE_DRILL_BUILD_VERSION=$version" "$restore_report_file"
-PILOT_IMAGE_ID="$(docker image inspect "$backend" --format '{{.Id}}')" ./scripts/run-installed-group-acceptance.sh >"$evidence/restore/group-acceptance.env"
 grep -Fxq 'GROUP_MEMBERSHIP_ACCESS=passed' "$evidence/restore/group-acceptance.env"
 grep -Fxq 'GROUP_MEMBERSHIP_REVOCATION=passed' "$evidence/restore/group-acceptance.env"
 printf 'INSTALLED_ACCEPTANCE_STATUS=passed\nSOURCE_SHA=%s\nVERSION=%s\nDEPLOYMENT_ID=%s\n' "$source_sha" "$version" "$project" >"$evidence/installed-acceptance.env"
