@@ -44,6 +44,11 @@ class CandidateQualificationWorkflowTests(unittest.TestCase):
         self.assertIn('verify_protected_main_workflows.py', RELEASE)
         self.assertIn('skipped runs do not count as passing', RELEASE)
 
+    def test_attestation_job_has_one_package_permission(self):
+        job = RELEASE.split('\n  attest-artifacts:', 1)[1].split('\n  prepare-candidate-bundle:', 1)[0]
+        permissions = job.split('\n    steps:', 1)[0]
+        self.assertEqual(permissions.count('packages:'), 1)
+
 
 if __name__ == '__main__':
     unittest.main()
