@@ -51,10 +51,19 @@ test('Kanban card edits, assignee, and checklist persist after reload', async ({
 		await page.goto('/apps/kanban');
 		await page.getByText(board.title, { exact: true }).click();
 		await page.getByRole('button', { name: card.title }).click();
+		const cardDialog = page.getByRole('dialog');
+		await expect(cardDialog).toHaveCount(1);
 		const titleInput = page.getByPlaceholder('Card Title');
 		await titleInput.fill(`Edited ${suffix}`);
-		await page.getByRole('button', { name: 'Assign' }).click();
-		await page.getByRole('button', { name: new RegExp(users[0].display_name) }).click();
+		await cardDialog.getByRole('button', { name: 'Assign', exact: true }).click();
+		const assigneeMenu = cardDialog.locator('.assignee-menu');
+		await expect(assigneeMenu).toBeVisible();
+		const assigneeOption = assigneeMenu
+			.getByRole('button')
+			.filter({ hasText: users[0].display_name });
+		await expect(assigneeOption).toHaveCount(1);
+		await expect(assigneeOption).toBeVisible();
+		await assigneeOption.click();
 		const checklistInput = page.getByPlaceholder('+ Add an item');
 		await checklistInput.fill(`Persist ${suffix}`);
 		await checklistInput.press('Enter');
