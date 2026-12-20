@@ -2,6 +2,7 @@
 """Fixture checks for the explicit two-bundle upgrade harness."""
 
 import hashlib
+import json
 import os
 import subprocess
 import tarfile
@@ -30,19 +31,48 @@ class TwoVersionUpgradeContractTest(unittest.TestCase):
             output.add(root, arcname=label)
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         archive.with_suffix(archive.suffix + ".sha256").write_text(f"{digest}  {archive.name}\n")
+        (root / "RELEASE-MANIFEST.env").write_text(
+            f"VERSION={version}\nSOURCE_COMMIT={revision}\nRUSTSHARE_BACKEND_IMAGE={image}\nELEMBRA_CHAT_OBSERVER_IMAGE={observer}\n"
+        )
+        manifest = {
+            "version": version,
+            "source": {"commit": revision, "tree": "c" * 40},
+            "qualification": {"run_id": 123, "attempt": 1},
+            "images": {
+                "backend": {"reference": image, "digest": "sha256:" + image_digest},
+                "observer": {"reference": observer, "digest": "sha256:" + "2" * 64},
+            },
+            "bundle_sha256": digest,
+            "qualification_only": True,
+        }
+        Path(str(archive) + ".qualification.json").write_text(json.dumps(manifest))
+        invocation = "https://github.com/kubedoio/rustshare/actions/runs/123/attempts/1"
+        attestation = [{"verificationResult": {
+            "signature": {"certificate": {"runInvocationUri": invocation}},
+            "statement": {
+                "predicate": {"runDetails": {"metadata": {"invocationId": invocation}}},
+                "subject": [{"digest": {"sha256": digest}}],
+            },
+        }}]
+        Path(str(archive) + ".attestation.json").write_text(json.dumps(attestation))
+        Path(str(archive) + ".producer.env").write_text("ATTESTATION_RUN_ID=123\nATTESTATION_ATTEMPT=1\n")
         return archive
 
-    def test_requires_two_distinct_digest_pinned_qualified_identities_before_docker(self):
+    def test_rejects_invalid_attestation_before_docker(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             previous = self.make_bundle(root, "previous", "0.8.0-alpha.8", "a" * 40, "1" * 64)
             candidate = self.make_bundle(root, "candidate", "0.8.0-alpha.8", "b" * 40, "3" * 64)
+            Path(str(candidate) + ".attestation.json").write_text("[]")
             bindir = root / "bin"
             bindir.mkdir()
             docker_calls = root / "docker-calls"
             docker = bindir / "docker"
             docker.write_text(f"#!/bin/sh\necho called >>'{docker_calls}'\nexit 99\n")
             docker.chmod(0o755)
+            gh = bindir / "gh"
+            gh.write_text("#!/bin/sh\necho cccccccccccccccccccccccccccccccccccccccc\n")
+            gh.chmod(0o755)
             result = subprocess.run(
                 [str(RUNNER), str(previous), str(candidate), str(root / "evidence")],
                 env=os.environ | {"PATH": f"{bindir}:{os.environ['PATH']}"},
@@ -50,7 +80,33 @@ class TwoVersionUpgradeContractTest(unittest.TestCase):
                 text=True,
             )
             self.assertNotEqual(result.returncode, 0)
+            self.assertIn("provenance does not match", result.stderr)
             self.assertFalse(docker_calls.exists(), "invalid candidate identity must fail before deployment")
+
+    def test_rejects_missing_attestation_before_docker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            previous = self.make_bundle(root, "previous", "0.8.0-alpha.8", "a" * 40, "1" * 64)
+            candidate = self.make_bundle(root, "candidate", "0.8.0-alpha.9", "b" * 40, "3" * 64)
+            Path(str(candidate) + ".attestation.json").unlink()
+            bindir = root / "bin"
+            bindir.mkdir()
+            docker_calls = root / "docker-calls"
+            docker = bindir / "docker"
+            docker.write_text(f"#!/bin/sh\necho called >>'{docker_calls}'\nexit 99\n")
+            docker.chmod(0o755)
+            gh = bindir / "gh"
+            gh.write_text("#!/bin/sh\necho cccccccccccccccccccccccccccccccccccccccc\n")
+            gh.chmod(0o755)
+            result = subprocess.run(
+                [str(RUNNER), str(previous), str(candidate), str(root / "evidence")],
+                env=os.environ | {"PATH": f"{bindir}:{os.environ['PATH']}"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("trusted bundle evidence is missing", result.stderr)
+            self.assertFalse(docker_calls.exists())
 
     def test_harness_orders_upgrade_and_fresh_volume_recovery_without_downgrade(self):
         script = RUNNER.read_text()
@@ -69,6 +125,8 @@ class TwoVersionUpgradeContractTest(unittest.TestCase):
         self.assertIn("<previous-bundle.tar.gz> <candidate-bundle.tar.gz>", script)
         self.assertIn("no downgrade is attempted", script)
         self.assertNotIn("docker build", script)
+        self.assertIn("PREVIOUS_BUNDLE_SHA256", script)
+        self.assertIn("CANDIDATE_BUNDLE_SHA256", script)
 
 
 if __name__ == "__main__":

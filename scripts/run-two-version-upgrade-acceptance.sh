@@ -37,21 +37,27 @@ PY
 }
 previous="$(extract "$previous_archive" "$work/previous")"; candidate="$(extract "$candidate_archive" "$work/candidate")"
 verify() {
-  local root="$1" key value
+  local root="$1" archive="$2" kind="$3" output="$4"
   [[ -x "$root/scripts/verify-installed-release-bundle.sh" ]] || { echo "Unsupported bundle: $root" >&2; return 1; }
+  python3 "$(dirname "$0")/verify-two-version-bundle-evidence.py" --archive "$archive" --bundle "$root" --evidence-kind "$kind" >"$output"
   "$root/scripts/verify-installed-release-bundle.sh" "$root" | grep -Fxq 'INSTALLED_BUNDLE_VERIFIED=true'
-  for key in VERSION SOURCE_COMMIT RUSTSHARE_BACKEND_IMAGE ELEMBRA_CHAT_OBSERVER_IMAGE; do
-    value="$(sed -n "s/^${key}=//p" "$root/RELEASE-MANIFEST.env")"
-    [[ -n "$value" && "$value" != *$'\n'* ]] || { echo "Missing or ambiguous $key in $root" >&2; return 1; }
-    printf '%s=%s\n' "$key" "$value"
-  done
 }
-verify "$previous" >"$evidence/previous-identity.env"; verify "$candidate" >"$evidence/candidate-identity.env"
+verify "$previous" "$previous_archive" previous "$evidence/previous-identity.env"
+verify "$candidate" "$candidate_archive" candidate "$evidence/candidate-identity.env"
 field() { sed -n "s/^$2=//p" "$1"; }
 previous_version="$(field "$evidence/previous-identity.env" VERSION)"; candidate_version="$(field "$evidence/candidate-identity.env" VERSION)"
 previous_sha="$(field "$evidence/previous-identity.env" SOURCE_COMMIT)"; candidate_sha="$(field "$evidence/candidate-identity.env" SOURCE_COMMIT)"
 previous_image="$(field "$evidence/previous-identity.env" RUSTSHARE_BACKEND_IMAGE)"; candidate_image="$(field "$evidence/candidate-identity.env" RUSTSHARE_BACKEND_IMAGE)"
 [[ "$previous_version" != "$candidate_version" && "$previous_sha" =~ ^[0-9a-f]{40}$ && "$candidate_sha" =~ ^[0-9a-f]{40}$ && "$previous_image" =~ @sha256:[0-9a-f]{64}$ && "$candidate_image" =~ @sha256:[0-9a-f]{64}$ ]] || { echo "Bundle identities are invalid or inconsistent." >&2; exit 1; }
+for kind in previous candidate; do
+  identity="$evidence/${kind}-identity.env"
+  qualified_run="$work/${kind}-qualified-run.env"
+  source_sha="$(field "$identity" SOURCE_COMMIT)"; version="$(field "$identity" VERSION)"
+  backend="$(field "$identity" RUSTSHARE_BACKEND_IMAGE)"; observer="$(field "$identity" ELEMBRA_CHAT_OBSERVER_IMAGE)"
+  python3 "$(dirname "$0")/verify-qualified-release-images.py" --repo kubedoio/rustshare --source-sha "$source_sha" --version "$version" --github-output "$qualified_run" "$backend" "$observer"
+  grep -Fxq "qualification_run_id=$(field "$identity" QUALIFICATION_RUN_ID)" "$qualified_run"
+  grep -Fxq "qualification_attempt=$(field "$identity" QUALIFICATION_ATTEMPT)" "$qualified_run"
+done
 export COMPOSE_PROJECT_NAME="$project" PILOT_DEPLOYMENT_ID="$project" PILOT_CONFIG_ID=two-version-upgrade PILOT_PRESERVE_DATA=1 PILOT_EXERCISE_USER_LIFECYCLE=1 REPORT_DIR="$evidence"
 verify_running_identity() {
   local root="$1" image="$2" revision="$3" version="$4" container expected running
@@ -89,4 +95,6 @@ PILOT_MODE=restore-verify PILOT_VERIFY_STATE_FILE="$evidence/previous-smoke.env"
 grep -Fxq 'BETA_SMOKE_PERSISTENCE_STATE_VERIFIED=passed' "$evidence/recovery-smoke.env"
 grep -Fxq "BETA_SMOKE_SOURCE_SHA=$previous_sha" "$evidence/recovery-smoke.env"
 grep -Fxq "BETA_SMOKE_BUILD_VERSION=$previous_version" "$evidence/recovery-smoke.env"
-printf 'TWO_VERSION_UPGRADE_STATUS=passed\nPREVIOUS_VERSION=%s\nCANDIDATE_VERSION=%s\nPREVIOUS_SOURCE=%s\nCANDIDATE_SOURCE=%s\n' "$previous_version" "$candidate_version" "$previous_sha" "$candidate_sha" >"$evidence/two-version-upgrade.env"
+printf 'TWO_VERSION_UPGRADE_STATUS=passed\nPREVIOUS_VERSION=%s\nCANDIDATE_VERSION=%s\nPREVIOUS_SOURCE=%s\nCANDIDATE_SOURCE=%s\nPREVIOUS_BUNDLE_SHA256=%s\nCANDIDATE_BUNDLE_SHA256=%s\n' \
+  "$previous_version" "$candidate_version" "$previous_sha" "$candidate_sha" \
+  "$(field "$evidence/previous-identity.env" BUNDLE_SHA256)" "$(field "$evidence/candidate-identity.env" BUNDLE_SHA256)" >"$evidence/two-version-upgrade.env"
