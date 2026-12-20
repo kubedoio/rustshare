@@ -1,0 +1,254 @@
+name: Candidate Qualification Acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Candidate release version, without the v prefix
+        required: true
+        type: string
+      source_sha:
+        description: Exact protected-main source commit
+        required: true
+        type: string
+      source_tree:
+        description: Exact source tree identity
+        required: true
+        type: string
+      qualification_run_id:
+        description: Successful Release qualification workflow run ID
+        required: true
+        type: string
+      qualification_attempt:
+        description: Successful Release qualification run attempt
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  attestations: write
+  contents: read
+  packages: read
+  id-token: write
+
+concurrency:
+  group: candidate-qualification-${{ inputs.source_sha }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  installed-acceptance:
+    name: Installed and browser acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout exact candidate source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          path: source
+
+      - name: Download candidate bundle from qualification run
+        uses: actions/download-artifact@v8
+        with:
+          name: candidate-deployment-bundle-${{ inputs.qualification_run_id }}-${{ inputs.qualification_attempt }}
+          path: candidate
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.qualification_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Login to GHCR for digest-pinned images
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Verify qualification producer and candidate bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUALIFICATION_RUN_ID: ${{ inputs.qualification_run_id }}
+          QUALIFICATION_ATTEMPT: ${{ inputs.qualification_attempt }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          SOURCE_COMMIT: ${{ inputs.source_sha }}
+          SOURCE_TREE: ${{ inputs.source_tree }}
+        run: |
+          set -euo pipefail
+          [[ "${QUALIFICATION_RUN_ID}" =~ ^[0-9]+$ && "${QUALIFICATION_ATTEMPT}" =~ ^[1-9][0-9]*$ ]]
+          [[ "${SOURCE_COMMIT}" =~ ^[0-9a-f]{40}$ && "${SOURCE_TREE}" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${QUALIFICATION_RUN_ID}" > candidate/qualification-run.json
+          jq -e --arg sha "${SOURCE_COMMIT}" --argjson attempt "${QUALIFICATION_ATTEMPT}" '
+            .name == "Release" and .event == "workflow_dispatch" and .status == "completed" and
+            .conclusion == "success" and .head_branch == "main" and .head_sha == $sha and
+            .run_attempt == $attempt and (.path | startswith(".github/workflows/release.yml@"))
+          ' candidate/qualification-run.json >/dev/null
+          archive="candidate/rustshare-v${RELEASE_VERSION}-deployment-bundle.tar.gz"
+          test -s "${archive}" && test -s "${archive}.sha256"
+          (cd candidate && sha256sum --check --strict "$(basename "${archive}").sha256")
+          mkdir candidate/unpacked
+          tar -xzf "${archive}" --strip-components=1 -C candidate/unpacked
+          source_tree="$(git -C source rev-parse 'HEAD^{tree}')"
+          test "${source_tree}" = "${SOURCE_TREE}"
+          grep -Fx "VERSION=${RELEASE_VERSION}" candidate/unpacked/RELEASE-MANIFEST.env
+          grep -Fx "SOURCE_COMMIT=${SOURCE_COMMIT}" candidate/unpacked/RELEASE-MANIFEST.env
+          grep -Fx "SOURCE_TREE=${SOURCE_TREE}" candidate/unpacked/RELEASE-MANIFEST.env
+          grep -Fx "QUALIFICATION_RUN_ID=${QUALIFICATION_RUN_ID}" candidate/unpacked/RELEASE-MANIFEST.env
+          grep -Fx "QUALIFICATION_ATTEMPT=${QUALIFICATION_ATTEMPT}" candidate/unpacked/RELEASE-MANIFEST.env
+          grep -Fx "QUALIFICATION_ONLY=true" candidate/unpacked/RELEASE-MANIFEST.env
+          gh attestation verify "${archive}" --repo "${GITHUB_REPOSITORY}" \
+            --cert-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/heads/main" >/dev/null
+          source/scripts/verify-installed-release-bundle.sh candidate/unpacked
+          echo "CANDIDATE_BUNDLE_SHA256=$(sha256sum "${archive}" | awk '{print $1}')" >> "$GITHUB_ENV"
+
+      - name: Run installed smoke, restart, group, backup, and restore acceptance
+        working-directory: source
+        run: |
+          set -euo pipefail
+          scripts/run-installed-release-acceptance.sh \
+            "../candidate/rustshare-v${{ inputs.version }}-deployment-bundle.tar.gz" \
+            "$RUNNER_TEMP/installed-evidence"
+
+      - name: Install Playwright browser dependencies
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: source/frontend/package-lock.json
+      - name: Install frontend dependencies and Chromium
+        working-directory: source/frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Run digest-pinned public-share browser acceptance
+        working-directory: source
+        env:
+          PUBLIC_SHARE_QUALIFICATION_MODE: "true"
+          PUBLIC_SHARE_EXPECTED_SOURCE_SHA: ${{ inputs.source_sha }}
+          PUBLIC_SHARE_EXPECTED_VERSION: ${{ inputs.version }}
+          PUBLIC_SHARE_EVIDENCE_DEST: ${{ runner.temp }}/installed-evidence/public-share-browser.json
+          KEEP_PUBLIC_SHARE_EVIDENCE: "1"
+        run: |
+          set -euo pipefail
+          images=( $(cat ../candidate/unpacked/container-images.txt) )
+          export PUBLIC_SHARE_CANDIDATE_IMAGE="${images[0]}"
+          if ! scripts/run-public-share-installed-acceptance.sh >/dev/null 2>&1; then
+            echo "Public-share browser acceptance failed; raw browser output was discarded." >&2
+            exit 1
+          fi
+          test -s "$PUBLIC_SHARE_EVIDENCE_DEST"
+
+      - name: Create sanitized machine-verifiable acceptance evidence
+        working-directory: source
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          SOURCE_COMMIT: ${{ inputs.source_sha }}
+          SOURCE_TREE: ${{ inputs.source_tree }}
+          QUALIFICATION_RUN_ID: ${{ inputs.qualification_run_id }}
+          QUALIFICATION_ATTEMPT: ${{ inputs.qualification_attempt }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/installed-evidence"
+          grep -Fx "INSTALLED_ACCEPTANCE_STATUS=passed" "$evidence/installed-acceptance.env"
+          grep -Fx "SOURCE_SHA=${SOURCE_COMMIT}" "$evidence/installed-acceptance.env"
+          grep -Fx "VERSION=${RELEASE_VERSION}" "$evidence/installed-acceptance.env"
+          grep -Fx 'BETA_SMOKE_PERSISTENCE_STATE_VERIFIED=passed' "$evidence/smoke/restart-smoke.env"
+          grep -Fx 'GROUP_MEMBERSHIP_ACCESS=passed' "$evidence/group-acceptance.env"
+          grep -Fx 'GROUP_MEMBERSHIP_REVOCATION=passed' "$evidence/group-acceptance.env"
+          grep -Fx 'GROUP_MEMBERSHIP_ACCESS=passed' "$evidence/restore/group-acceptance.env"
+          grep -Fx 'GROUP_MEMBERSHIP_REVOCATION=passed' "$evidence/restore/group-acceptance.env"
+          test -s "$evidence/backup-verification.txt"
+          archive="../candidate/rustshare-v${RELEASE_VERSION}-deployment-bundle.tar.gz"
+          archive_name="$(basename "$archive")"
+          cp "$archive" "$archive.sha256" "$evidence/"
+          gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow kubedoio/rustshare/.github/workflows/release.yml --format json \
+            > "$evidence/${archive_name}.attestation.json"
+          python3 - "$evidence" <<'PY'
+          import hashlib, json, os, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          images = pathlib.Path('../candidate/unpacked/container-images.txt').read_text().splitlines()
+          if len(images) != 2:
+              raise SystemExit('candidate bundle must contain both immutable image references')
+          public_share = json.loads((root / 'public-share-browser.json').read_text())
+          mandatory_browser = (
+              'file_password_reload_download', 'folder_password_metadata',
+              'expiry_timezone_display', 'expiry_denial', 'revocation_existing_and_fresh',
+          )
+          if any(public_share.get(name) != 'passed' for name in mandatory_browser):
+              raise SystemExit('public-share browser result is failed or incomplete')
+          if public_share.get('synthetic_cleanup') != 'passed':
+              raise SystemExit('synthetic public-share resources were not cleaned up')
+          if public_share.get('candidate_backend_digest') != images[0].split('@', 1)[1]:
+              raise SystemExit('browser evidence backend digest does not match candidate bundle')
+          if public_share.get('candidate_source_sha') != os.environ['SOURCE_COMMIT'] or public_share.get('candidate_version') != os.environ['RELEASE_VERSION']:
+              raise SystemExit('browser evidence source/version does not match candidate bundle')
+          record = {
+              'schema_version': 1,
+              'producer': {
+                  'run_id': int(os.environ['GITHUB_RUN_ID']),
+                  'attempt': int(os.environ['GITHUB_RUN_ATTEMPT']),
+                  'workflow_path': '.github/workflows/candidate-qualification.yml',
+              },
+              'qualification': {
+                  'run_id': int(os.environ['QUALIFICATION_RUN_ID']),
+                  'attempt': int(os.environ['QUALIFICATION_ATTEMPT']),
+                  'workflow': 'Release', 'event': 'workflow_dispatch',
+                  'qualification_only': True, 'conclusion': 'success',
+                  'source_commit': os.environ['SOURCE_COMMIT'],
+                  'source_tree': os.environ['SOURCE_TREE'],
+              },
+              'candidate': {
+                  'version': os.environ['RELEASE_VERSION'],
+                  'source_commit': os.environ['SOURCE_COMMIT'],
+                  'source_tree': os.environ['SOURCE_TREE'],
+                  'bundle_sha256': os.environ['CANDIDATE_BUNDLE_SHA256'],
+                  'backend_image': images[0], 'observer_image': images[1],
+              },
+              'results': {
+                  'installed_smoke_result': 'PASS',
+                  'restart_persistence_result': 'PASS',
+                  'group_authorization_result': 'PASS',
+                  'group_revocation_result': 'PASS',
+                  'restore_group_authorization_result': 'PASS',
+                  'restore_group_revocation_result': 'PASS',
+                  'public_share_browser_result': 'PASS',
+                  'backup_verification_result': 'PASS',
+                  'representative_restore_result': 'PASS',
+              },
+          }
+          path = root / 'acceptance-evidence.json'
+          path.write_text(json.dumps(record, sort_keys=True, indent=2) + '\n')
+          (root / 'acceptance-evidence.json.sha256').write_text(
+              f"{hashlib.sha256(path.read_bytes()).hexdigest()}  acceptance-evidence.json\n")
+          archive = root / f"rustshare-v{os.environ['RELEASE_VERSION']}-deployment-bundle.tar.gz"
+          manifest = {
+              'version': os.environ['RELEASE_VERSION'],
+              'source': {'commit': os.environ['SOURCE_COMMIT'], 'tree': os.environ['SOURCE_TREE']},
+              'qualification': {'run_id': int(os.environ['QUALIFICATION_RUN_ID']),
+                                'attempt': int(os.environ['QUALIFICATION_ATTEMPT'])},
+              'images': {
+                  'backend': {'reference': images[0], 'digest': images[0].split('@', 1)[1]},
+                  'observer': {'reference': images[1], 'digest': images[1].split('@', 1)[1]},
+              },
+              'bundle_sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
+              'qualification_only': True,
+          }
+          pathlib.Path(str(archive) + '.qualification.json').write_text(
+              json.dumps(manifest, sort_keys=True, indent=2) + '\n')
+          pathlib.Path(str(archive) + '.producer.env').write_text(
+              f"ATTESTATION_RUN_ID={os.environ['QUALIFICATION_RUN_ID']}\n"
+              f"ATTESTATION_ATTEMPT={os.environ['QUALIFICATION_ATTEMPT']}\n")
+          PY
+
+      - name: Attest acceptance evidence
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ runner.temp }}/installed-evidence/acceptance-evidence.json
+
+      - name: Retain sanitized acceptance evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: candidate-installed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/installed-evidence
+          if-no-files-found: error
+          retention-days: 90

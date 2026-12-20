@@ -16,6 +16,27 @@ class PublicShareInstalledRunnerTest(unittest.TestCase):
         self.assertIn("process.env.PUBLIC_SHARE_COMPOSE_OVERRIDE", SPEC)
         self.assertNotIn('"$ROOT/docker-compose.yml" -f "$ROOT/docker-compose.restore-drill.yml" up', RUNNER)
 
+    def test_candidate_mode_requires_digest_and_exact_oci_identity_without_build_fallback(self):
+        self.assertIn('PUBLIC_SHARE_CANDIDATE_IMAGE:?Set a digest-pinned backend image', RUNNER)
+        self.assertIn('^[^[:space:]@]+@sha256:[0-9a-f]{64}$', RUNNER)
+        self.assertIn('org.opencontainers.image.revision', RUNNER)
+        self.assertIn('org.opencontainers.image.version', RUNNER)
+        self.assertIn('if [[ "$QUALIFICATION_MODE" != "true" ]]; then', RUNNER)
+        self.assertIn('RUNNING_IMAGE_ID" == "$IMAGE_ID"', RUNNER)
+        self.assertIn('candidate_backend_digest', SPEC)
+        self.assertIn('candidate_source_sha', SPEC)
+        self.assertIn('candidate_version', SPEC)
+
+    def test_candidate_mode_fails_closed_when_artifact_or_identity_is_missing(self):
+        self.assertIn('PUBLIC_SHARE_EXPECTED_SOURCE_SHA:?Set the expected source revision', RUNNER)
+        self.assertIn('PUBLIC_SHARE_EXPECTED_VERSION:?Set the expected image version', RUNNER)
+        self.assertIn('Candidate backend image digest or OCI identity mismatch', RUNNER)
+        self.assertIn('Running backend image identity mismatch', RUNNER)
+
+    def test_unknown_mode_is_rejected_instead_of_building_locally(self):
+        self.assertIn('QUALIFICATION_MODE" == true || "$QUALIFICATION_MODE" == false', RUNNER)
+        self.assertIn('PUBLIC_SHARE_QUALIFICATION_MODE must be exactly true or false', RUNNER)
+
     def test_rustfs_service_and_backend_use_matching_disposable_credentials(self):
         self.assertIn("'RUSTFS_ROOT_PASSWORD': rustfs_password", RUNNER)
         self.assertIn("'AWS_SECRET_ACCESS_KEY': rustfs_password", RUNNER)

@@ -48,6 +48,7 @@ export COMPOSE_PROJECT_NAME="$project" RUSTSHARE_BACKEND_IMAGE="$backend" ELEMBR
 export BASE_URL=http://localhost:8080 PILOT_SOURCE_SHA="$source_sha" PILOT_BUILD_VERSION="$version" PILOT_DEPLOYMENT_ID="$project" PILOT_CONFIG_ID="$(sha256sum "$bundle/container-images.txt" | cut -d' ' -f1)"
 export PILOT_PRESERVE_DATA=1 PILOT_EXERCISE_USER_LIFECYCLE=1 REPORT_DIR="$evidence/smoke"
 export PILOT_REPORT_PATH="$evidence/smoke/installed-smoke.env"
+restore_report="$evidence/restore/representative-state.env"
 cd "$bundle"
 started=true
 ./scripts/elembra.sh init --with-chat --release
@@ -55,12 +56,34 @@ started=true
 ./scripts/run-beta-smoke.sh
 docker compose --project-name "$project" -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.alpha.yml -f docker-compose.dogfood.yml -f docker-compose.pilot.yml restart backend
 PILOT_VERIFY_STATE_FILE="$PILOT_REPORT_PATH" PILOT_REPORT_PATH="$evidence/smoke/restart-smoke.env" ./scripts/run-beta-smoke.sh
+grep -Fxq 'BETA_SMOKE_PERSISTENCE_STATE_VERIFIED=passed' "$evidence/smoke/restart-smoke.env"
 ./scripts/run-installed-group-acceptance.sh >"$evidence/group-acceptance.env"
+grep -Fxq 'INSTALLED_GROUP_ACCEPTANCE_STATUS=passed' "$evidence/group-acceptance.env"
+grep -Fxq 'GROUP_MEMBERSHIP_ACCESS=passed' "$evidence/group-acceptance.env"
+grep -Fxq 'GROUP_MEMBERSHIP_REVOCATION=passed' "$evidence/group-acceptance.env"
 backup_root="$work/backups"
 ./scripts/backup-stack.sh --with-chat "$backup_root" >/dev/null
 backup="$(find "$backup_root" -mindepth 1 -maxdepth 1 -type d -print -quit)"
 [[ -n "$backup" ]]
-./scripts/verify-backup-bundle.sh "$backup" >/dev/null
+./scripts/verify-backup-bundle.sh "$backup" >"$evidence/backup-verification.txt"
+[[ -s "$evidence/backup-verification.txt" ]]
 export RUSTSHARE_BACKEND_IMAGE="$backend" DRILL_PROJECT_NAME="${project}-restore" DRILL_REPORT_DIR="$evidence/restore"
+RESTORE_DRILL_STATE_FILE="$PILOT_REPORT_PATH" \
+RESTORE_DRILL_PILOT_REPORT_PATH="$restore_report" \
+RESTORE_DRILL_GROUP_ACCEPTANCE=true \
+PILOT_IMAGE_ID="$(docker image inspect "$backend" --format '{{.Id}}')" \
 ./scripts/run-restore-drill.sh "$backup" >/dev/null
+grep -Fxq 'BETA_SMOKE_PERSISTENCE_STATE_VERIFIED=passed' "$restore_report"
+grep -Fxq "BETA_SMOKE_SOURCE_SHA=$source_sha" "$restore_report"
+grep -Fxq "BETA_SMOKE_BUILD_VERSION=$version" "$restore_report"
+grep -Fxq 'BETA_SMOKE_MODE=restore-verify' "$restore_report"
+restore_report_file="$(find "$evidence/restore" -maxdepth 1 -name '*-restore-drill.env' -print -quit)"
+[[ -n "$restore_report_file" ]]
+grep -Fxq 'RESTORE_DRILL_STATUS=passed' "$restore_report_file"
+grep -Fxq "RESTORE_DRILL_BACKEND_IMAGE=$backend" "$restore_report_file"
+grep -Fxq "RESTORE_DRILL_BACKEND_IMAGE_ID=$(docker image inspect "$backend" --format '{{.Id}}')" "$restore_report_file"
+grep -Fxq "RESTORE_DRILL_IMAGE_REVISION=$source_sha" "$restore_report_file"
+grep -Fxq "RESTORE_DRILL_BUILD_VERSION=$version" "$restore_report_file"
+grep -Fxq 'GROUP_MEMBERSHIP_ACCESS=passed' "$evidence/restore/group-acceptance.env"
+grep -Fxq 'GROUP_MEMBERSHIP_REVOCATION=passed' "$evidence/restore/group-acceptance.env"
 printf 'INSTALLED_ACCEPTANCE_STATUS=passed\nSOURCE_SHA=%s\nVERSION=%s\nDEPLOYMENT_ID=%s\n' "$source_sha" "$version" "$project" >"$evidence/installed-acceptance.env"

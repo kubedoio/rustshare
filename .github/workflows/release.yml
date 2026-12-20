@@ -15,6 +15,10 @@ on:
         required: false
         default: false
         type: boolean
+      acceptance_run_id:
+        description: 'Successful Candidate archive installation run ID with exact candidate acceptance evidence'
+        required: false
+        type: string
 
 env:
   CARGO_TERM_COLOR: always
@@ -96,14 +100,10 @@ jobs:
               echo "::error::unable to verify that ${TAG} is absent (${tag_lookup:-git ls-remote exited ${tag_lookup_rc}})"
               exit 1
             fi
-            CHECK_SUMMARY="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${COMMIT}/check-runs?per_page=100" --jq '[.check_runs[] | select(.name != "Validate tag")] | {total:length, bad:[.[] | select(.status != "completed" or (.conclusion != "success" and .conclusion != "neutral" and .conclusion != "skipped"))] | length}')"
-            CHECK_TOTAL="$(jq -r '.total' <<<"${CHECK_SUMMARY}")"
-            CHECK_BAD="$(jq -r '.bad' <<<"${CHECK_SUMMARY}")"
-            if [[ "${CHECK_TOTAL}" -eq 0 || "${CHECK_BAD}" -ne 0 ]]; then
-              echo "::error::protected-main checks are missing or not all successful (${CHECK_SUMMARY})"
-              exit 1
-            fi
-            echo "Protected main checks passed: ${CHECK_TOTAL} completed checks"
+            gh api "repos/${GITHUB_REPOSITORY}/actions/runs?branch=main&head_sha=${COMMIT}&per_page=100" > /tmp/protected-main-runs.json
+            python3 scripts/verify_protected_main_workflows.py \
+              --runs /tmp/protected-main-runs.json --commit "${COMMIT}" > /tmp/protected-main-acceptance.json
+            echo "Protected-main qualification workflows completed successfully; skipped runs do not count as passing."
           fi
 
           # Single source of truth for tag grammar and release metadata.
@@ -604,6 +604,7 @@ jobs:
       contents: read
       id-token: write
       attestations: write
+      packages: read
       packages: write
     steps:
       - name: Download binary artifacts
@@ -639,20 +640,86 @@ jobs:
           subject-digest: ${{ needs.build-and-push-image.outputs.observer_digest }}
           push-to-registry: true
 
+  prepare-candidate-bundle:
+    name: Prepare and attest pre-tag candidate bundle
+    needs: [validate-tag, build-and-push-image, attest-artifacts]
+    if: needs.validate-tag.outputs.qualification_only == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      packages: read
+    steps:
+      - name: Checkout exact protected source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate-tag.outputs.commit }}
+
+      - name: Login to GHCR for digest-pinned images
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Package deterministic candidate deployment bundle
+        env:
+          RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
+          SOURCE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
+          BACKEND_DIGEST: ${{ needs.build-and-push-image.outputs.digest }}
+          OBSERVER_DIGEST: ${{ needs.build-and-push-image.outputs.observer_digest }}
+        run: |
+          set -euo pipefail
+          source_tree="$(git rev-parse "${SOURCE_COMMIT}^{tree}")"
+          scripts/package-release-bundle.sh \
+            --candidate-qualification "${GITHUB_RUN_ID}" "${GITHUB_RUN_ATTEMPT}" "${source_tree}" \
+            "${RELEASE_VERSION}" "${SOURCE_COMMIT}" \
+            "${IMAGE_NAME}@${BACKEND_DIGEST}" "${OBSERVER_IMAGE_NAME}@${OBSERVER_DIGEST}" \
+            ./candidate-artifacts
+          archive="./candidate-artifacts/rustshare-v${RELEASE_VERSION}-deployment-bundle.tar.gz"
+          (cd candidate-artifacts && sha256sum --check --strict "$(basename "${archive}").sha256")
+          mkdir -p candidate-unpacked
+          tar -xzf "${archive}" --strip-components=1 -C candidate-unpacked
+          scripts/verify-installed-release-bundle.sh candidate-unpacked
+          grep -Fx "QUALIFICATION_RUN_ID=${GITHUB_RUN_ID}" candidate-unpacked/RELEASE-MANIFEST.env
+          grep -Fx "QUALIFICATION_ATTEMPT=${GITHUB_RUN_ATTEMPT}" candidate-unpacked/RELEASE-MANIFEST.env
+
+      - name: Attest candidate deployment bundle
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ./candidate-artifacts/rustshare-v${{ needs.validate-tag.outputs.version }}-deployment-bundle.tar.gz
+
+      - name: Retain candidate deployment bundle and checksum
+        uses: actions/upload-artifact@v7
+        with:
+          name: candidate-deployment-bundle-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ./candidate-artifacts/*
+          if-no-files-found: error
+          retention-days: 90
+
   prepare-release-assets:
     name: Prepare and attest release assets
-    needs: [validate-tag, build-and-push-image, generate-sbom, attest-artifacts]
+    needs: [validate-tag, build-and-push-image, generate-sbom, attest-artifacts, verify-installed-acceptance]
     if: needs.validate-tag.outputs.qualification_only != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
       attestations: write
+      packages: read
     steps:
       - name: Checkout release source for asset preparation
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.validate-tag.outputs.commit }}
+
+      - name: Login to GHCR for digest-pinned images
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Download binary artifacts
         uses: actions/download-artifact@v8
@@ -685,19 +752,37 @@ jobs:
           ${OBSERVER_IMAGE_NAME}@${OBSERVER_DIGEST}
           EOF
 
-      - name: Package no-checkout deployment bundle
+      - name: Reuse the accepted candidate deployment bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUALIFICATION_RUN_ID: ${{ needs.verify-installed-acceptance.outputs.qualification_run_id }}
+          QUALIFICATION_ATTEMPT: ${{ needs.verify-installed-acceptance.outputs.qualification_attempt }}
+          CANDIDATE_BUNDLE_SHA256: ${{ needs.verify-installed-acceptance.outputs.candidate_bundle_sha256 }}
+          RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh run download "${QUALIFICATION_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
+            --name "candidate-deployment-bundle-${QUALIFICATION_RUN_ID}-${QUALIFICATION_ATTEMPT}" \
+            --dir ./accepted-candidate-bundle
+          archive="./accepted-candidate-bundle/rustshare-v${RELEASE_VERSION}-deployment-bundle.tar.gz"
+          test -s "${archive}" && test -s "${archive}.sha256"
+          (cd "$(dirname "${archive}")" && sha256sum --check --strict "$(basename "${archive}.sha256")")
+          gh attestation verify "${archive}" --repo "${GITHUB_REPOSITORY}" \
+            --cert-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/heads/main" >/dev/null
+          test "$(sha256sum "${archive}" | awk '{print $1}')" = "${CANDIDATE_BUNDLE_SHA256}"
+          cp "${archive}" "${archive}.sha256" ./artifacts/
+
+      - name: Confirm accepted candidate bundle identity
         env:
           RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
           SOURCE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
-          BACKEND_DIGEST: ${{ needs.build-and-push-image.outputs.digest }}
-          OBSERVER_DIGEST: ${{ needs.build-and-push-image.outputs.observer_digest }}
         run: |
-          scripts/package-release-bundle.sh \
-            "${RELEASE_VERSION}" \
-            "${SOURCE_COMMIT}" \
-            "${IMAGE_NAME}@${BACKEND_DIGEST}" \
-            "${OBSERVER_IMAGE_NAME}@${OBSERVER_DIGEST}" \
-            ./artifacts
+          set -euo pipefail
+          extracted="$(mktemp -d)"
+          tar -xzf "./artifacts/rustshare-v${RELEASE_VERSION}-deployment-bundle.tar.gz" --strip-components=1 -C "${extracted}"
+          scripts/verify-installed-release-bundle.sh "${extracted}"
+          grep -Fx "VERSION=${RELEASE_VERSION}" "${extracted}/RELEASE-MANIFEST.env"
+          grep -Fx "SOURCE_COMMIT=${SOURCE_COMMIT}" "${extracted}/RELEASE-MANIFEST.env"
 
       - name: Attest deployment bundle archive
         uses: actions/attest-build-provenance@v4
@@ -710,8 +795,8 @@ jobs:
           SOURCE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
           BACKEND_DIGEST: ${{ needs.build-and-push-image.outputs.digest }}
           OBSERVER_DIGEST: ${{ needs.build-and-push-image.outputs.observer_digest }}
-          QUALIFICATION_RUN_ID: ${{ needs.build-and-push-image.outputs.qualification_run_id }}
-          QUALIFICATION_ATTEMPT: ${{ needs.build-and-push-image.outputs.qualification_attempt }}
+          QUALIFICATION_RUN_ID: ${{ needs.verify-installed-acceptance.outputs.qualification_run_id }}
+          QUALIFICATION_ATTEMPT: ${{ needs.verify-installed-acceptance.outputs.qualification_attempt }}
         run: |
           set -euo pipefail
           source_tree="$(git rev-parse "${SOURCE_COMMIT}^{tree}")"
@@ -741,10 +826,131 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  verify-installed-acceptance:
+    name: Verify exact candidate installed acceptance
+    needs: validate-tag
+    if: needs.validate-tag.outputs.qualification_only != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
+      packages: read
+    outputs:
+      qualification_run_id: ${{ steps.contract.outputs.qualification_run_id }}
+      qualification_attempt: ${{ steps.contract.outputs.qualification_attempt }}
+      candidate_bundle_sha256: ${{ steps.contract.outputs.candidate_bundle_sha256 }}
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate-tag.outputs.commit }}
+
+      - name: Login to GHCR for digest-pinned images
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify acceptance evidence and exact candidate bundle
+        id: contract
+        env:
+          ACCEPTANCE_RUN_ID: ${{ github.event.inputs.acceptance_run_id }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
+          SOURCE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${ACCEPTANCE_RUN_ID}" =~ ^[0-9]+$ ]] || {
+            echo "::error::tag promotion requires acceptance_run_id; use Release workflow_dispatch after exact candidate acceptance"
+            exit 1
+          }
+          mkdir -p acceptance qualification
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ACCEPTANCE_RUN_ID}" > acceptance/run.json
+          jq -e '
+            .event == "workflow_dispatch" and .status == "completed" and .conclusion == "success" and
+            .head_branch == "main" and
+            (.path | startswith(".github/workflows/candidate-qualification.yml@"))
+          ' acceptance/run.json >/dev/null || {
+            echo "::error::acceptance run is unsuccessful or was not produced by candidate-qualification.yml"
+            exit 1
+          }
+          acceptance_attempt="$(jq -er '.run_attempt' acceptance/run.json)"
+          gh run download "${ACCEPTANCE_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
+            --name "candidate-installed-${ACCEPTANCE_RUN_ID}-${acceptance_attempt}" \
+            --dir acceptance/artifact
+          test -s acceptance/artifact/acceptance-evidence.json
+          test -s acceptance/artifact/acceptance-evidence.json.sha256
+          gh attestation verify acceptance/artifact/acceptance-evidence.json \
+            --repo "${GITHUB_REPOSITORY}" \
+            --cert-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/candidate-qualification.yml@refs/heads/main" >/dev/null
+          qualification_run_id="$(jq -er '.qualification.run_id' acceptance/artifact/acceptance-evidence.json)"
+          qualification_attempt="$(jq -er '.qualification.attempt' acceptance/artifact/acceptance-evidence.json)"
+          [[ "${qualification_run_id}" =~ ^[0-9]+$ && "${qualification_attempt}" =~ ^[0-9]+$ ]]
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${qualification_run_id}" > qualification/run.json
+          jq -e --arg sha "${SOURCE_COMMIT}" --argjson attempt "${qualification_attempt}" '
+            .name == "Release" and .event == "workflow_dispatch" and .status == "completed" and
+            .conclusion == "success" and .head_branch == "main" and .head_sha == $sha and
+            .run_attempt == $attempt and (.path | startswith(".github/workflows/release.yml@"))
+          ' qualification/run.json >/dev/null
+          gh run download "${qualification_run_id}" --repo "${GITHUB_REPOSITORY}" \
+            --name "candidate-deployment-bundle-${qualification_run_id}-${qualification_attempt}" \
+            --dir qualification/artifact
+          archive="$(find qualification/artifact -maxdepth 1 -type f -name '*-deployment-bundle.tar.gz' -print -quit)"
+          [[ -n "${archive}" && -s "${archive}.sha256" ]]
+          (cd "$(dirname "${archive}")" && sha256sum --check --strict "$(basename "${archive}.sha256")")
+          bundle_sha256="$(sha256sum "${archive}" | awk '{print $1}')"
+          source_tree="$(git rev-parse "${SOURCE_COMMIT}^{tree}")"
+          mkdir -p extracted
+          tar -xzf "${archive}" --strip-components=1 -C extracted
+          grep -Fx "VERSION=${RELEASE_VERSION}" extracted/RELEASE-MANIFEST.env
+          grep -Fx "SOURCE_COMMIT=${SOURCE_COMMIT}" extracted/RELEASE-MANIFEST.env
+          grep -Fx "SOURCE_TREE=${source_tree}" extracted/RELEASE-MANIFEST.env
+          grep -Fx "QUALIFICATION_RUN_ID=${qualification_run_id}" extracted/RELEASE-MANIFEST.env
+          grep -Fx "QUALIFICATION_ATTEMPT=${qualification_attempt}" extracted/RELEASE-MANIFEST.env
+          grep -Fx "QUALIFICATION_ONLY=true" extracted/RELEASE-MANIFEST.env
+          gh attestation verify "${archive}" --repo "${GITHUB_REPOSITORY}" \
+            --cert-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/heads/main" >/dev/null
+          scripts/verify-installed-release-bundle.sh extracted > acceptance/bundle-identity.env
+          export ACCEPTANCE_ATTEMPT="${acceptance_attempt}" QUALIFICATION_RUN_ID="${qualification_run_id}" QUALIFICATION_ATTEMPT="${qualification_attempt}" RELEASE_VERSION SOURCE_COMMIT="${SOURCE_COMMIT}" SOURCE_TREE="${source_tree}" BUNDLE_SHA256="${bundle_sha256}"
+          python3 - <<'PY'
+          import json, os, pathlib
+          evidence = json.loads(pathlib.Path('acceptance/artifact/acceptance-evidence.json').read_text())
+          images = pathlib.Path('extracted/container-images.txt').read_text().splitlines()
+          if len(images) != 2:
+              raise SystemExit('candidate bundle must bind backend and observer images')
+          expected = {
+              'version': os.environ['RELEASE_VERSION'],
+              'source_commit': os.environ['SOURCE_COMMIT'],
+              'source_tree': os.environ['SOURCE_TREE'],
+              'qualification_run_id': int(os.environ['QUALIFICATION_RUN_ID']),
+              'qualification_attempt': int(os.environ['QUALIFICATION_ATTEMPT']),
+              'bundle_sha256': os.environ['BUNDLE_SHA256'],
+              'backend_image': images[0],
+              'observer_image': images[1],
+          }
+          if evidence.get('producer', {}).get('attempt') != int(os.environ['ACCEPTANCE_ATTEMPT']):
+              raise SystemExit('acceptance evidence producer attempt does not match workflow run')
+          pathlib.Path('acceptance/expected.json').write_text(json.dumps(expected))
+          PY
+          python3 scripts/verify-installed-acceptance.py \
+            --evidence acceptance/artifact/acceptance-evidence.json \
+            --checksum acceptance/artifact/acceptance-evidence.json.sha256 \
+            --qualification-run qualification/run.json \
+            --acceptance-run acceptance/run.json \
+            --expected acceptance/expected.json
+          {
+            echo "qualification_run_id=${qualification_run_id}"
+            echo "qualification_attempt=${qualification_attempt}"
+            echo "candidate_bundle_sha256=${bundle_sha256}"
+          } >> "$GITHUB_OUTPUT"
+
   promote-verified-images:
     name: Publish verified image references
-    needs: [validate-tag, build-and-push-image, generate-sbom, attest-artifacts, prepare-release-assets]
-    if: always() && needs.validate-tag.result == 'success' && needs.build-and-push-image.result == 'success' && needs.generate-sbom.result == 'success' && needs.attest-artifacts.result == 'success' && (needs.validate-tag.outputs.qualification_only == 'true' || needs.prepare-release-assets.result == 'success')
+    needs: [validate-tag, build-and-push-image, generate-sbom, attest-artifacts, prepare-candidate-bundle, prepare-release-assets, verify-installed-acceptance]
+    if: always() && needs.validate-tag.result == 'success' && needs.build-and-push-image.result == 'success' && needs.generate-sbom.result == 'success' && needs.attest-artifacts.result == 'success' && ((needs.validate-tag.outputs.qualification_only == 'true' && needs.prepare-candidate-bundle.result == 'success') || (needs.validate-tag.outputs.qualification_only != 'true' && needs.prepare-release-assets.result == 'success' && needs.verify-installed-acceptance.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -772,13 +978,22 @@ jobs:
           RELEASE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
           IMAGE_DIGEST: ${{ needs.build-and-push-image.outputs.digest }}
           OBSERVER_IMAGE_DIGEST: ${{ needs.build-and-push-image.outputs.observer_digest }}
+          IMAGE_QUALIFICATION_RUN_ID: ${{ needs.build-and-push-image.outputs.qualification_run_id }}
+          IMAGE_QUALIFICATION_ATTEMPT: ${{ needs.build-and-push-image.outputs.qualification_attempt }}
+          ACCEPTED_QUALIFICATION_RUN_ID: ${{ needs.verify-installed-acceptance.outputs.qualification_run_id }}
+          ACCEPTED_QUALIFICATION_ATTEMPT: ${{ needs.verify-installed-acceptance.outputs.qualification_attempt }}
         shell: bash
         run: |
+          set -euo pipefail
+          if [[ "${QUALIFICATION_ONLY}" != true && ( "${IMAGE_QUALIFICATION_RUN_ID}" != "${ACCEPTED_QUALIFICATION_RUN_ID}" || "${IMAGE_QUALIFICATION_ATTEMPT}" != "${ACCEPTED_QUALIFICATION_ATTEMPT}" ) ]]; then
+            echo "::error::published image digests were not qualified by the installed-acceptance source run and attempt"
+            exit 1
+          fi
           scripts/promote-release-images.sh
 
   create-release:
     name: Create GitHub Release
-    needs: [validate-tag, build-and-push-image, generate-sbom, attest-artifacts, prepare-release-assets, promote-verified-images]
+    needs: [validate-tag, build-and-push-image, generate-sbom, attest-artifacts, prepare-release-assets, promote-verified-images, verify-installed-acceptance]
     if: needs.validate-tag.outputs.qualification_only != 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -801,8 +1016,8 @@ jobs:
           SOURCE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
           BACKEND_DIGEST: ${{ needs.build-and-push-image.outputs.digest }}
           OBSERVER_DIGEST: ${{ needs.build-and-push-image.outputs.observer_digest }}
-          QUALIFICATION_RUN_ID: ${{ needs.build-and-push-image.outputs.qualification_run_id }}
-          QUALIFICATION_ATTEMPT: ${{ needs.build-and-push-image.outputs.qualification_attempt }}
+          QUALIFICATION_RUN_ID: ${{ needs.verify-installed-acceptance.outputs.qualification_run_id }}
+          QUALIFICATION_ATTEMPT: ${{ needs.verify-installed-acceptance.outputs.qualification_attempt }}
         run: |
           set -euo pipefail
           source_tree="$(git rev-parse "${SOURCE_COMMIT}^{tree}")"

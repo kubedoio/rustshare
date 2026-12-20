@@ -113,17 +113,24 @@ This guidance grants no publication or deployment approval.
 
 Do not create a version tag to start qualification. From the current protected
 `main` commit, run **Release → Run workflow** with the version and
-`qualification_only=true`. This path verifies that protected-main checks have
-completed successfully, rejects an existing version tag/release, builds and
-tests the exact commit, runs strict image scans, and generates SBOMs and
-provenance before attaching `qualified-<full-commit-sha>` to the verified image
-digests. The workflow summary records the source SHA and both immutable digests.
+`qualification_only=true`. This path requires each named protected-main
+workflow to complete successfully; a missing, running, or skipped workflow
+is not a pass. It rejects an existing version tag/release, tests the exact
+commit, runs strict image scans, and retains an attested deterministic
+candidate bundle bound to the source tree, run/attempt, and both image digests.
+Qualification does not create a tag or GitHub Release.
 
-Only after qualification succeeds, create and push the signed `vX.Y.Z` or
-`vX.Y.Z-alpha.N` tag at that exact commit. The tag-triggered run resolves the
-qualified digests, repeats the platform boot and vulnerability gates, promotes
-the version tags without rebuilding the images, and publishes the GitHub
-release. Prereleases use the version and short SHA tags only.
+Then run **Candidate Qualification Acceptance** from that same source SHA. It
+consumes the retained bundle and produces attested installed, restart, group
+authorization/revocation, public-share browser, backup, and representative
+restore results. Tag-driven publication is blocked without evidence matching
+the exact version, source, image digests, and bundle checksum; publication
+reuses the accepted archive. See [Installed Release Candidate Qualification](runbooks/installed-release-qualification.md)
+for the operator sequence and artifact checks.
+
+This changes the release gate and operator sequence; release-owner review is
+required before relying on it. It does not replace separate human review,
+environment approval, live QA, or customer deployment authorization.
 
 Before pushing a stable tag, the maintainer must complete the validation
 checklist against the exact commit to be tagged:
@@ -158,25 +165,27 @@ before creating its version tag.
 
 ## Promotion Pipeline
 
-`release.yml` uses a pre-tag qualification dispatch followed by a tag-triggered
-publication. Both use the exact same immutable image digests:
+`release.yml` uses a pre-tag qualification dispatch followed by a
+human-authorized publication. Both use the exact same immutable image digests:
 
 1. **Qualify before tag** — dispatch on the current protected `main` SHA with
    `qualification_only=true`. The workflow verifies the main ref and completed
    checks, builds and pushes run-scoped candidate images, records each
    platform's backend ELF dependencies, boots both platforms, and strictly
    scans backend and observer images on amd64 and arm64.
-2. **Qualify artifacts** — only after those gates pass, the workflow generates
-   binary and image SBOMs and provenance attestations, then publishes
-   `qualified-<full-commit-sha>` references to the verified digests. The run
-   summary is the evidence to use before creating the Git tag.
-3. **Create the version tag** — create and push the signed version tag at the
-   qualified SHA. This is the first point at which the release version tag
-   exists.
-4. **Reverify and promote** — the tag-triggered workflow resolves those
-   qualified image digests (it fails if qualification is missing), repeats the
-   platform boot and strict vulnerability scans, then promotes the verified
-   digests to the version and `sha-<short>` tags. It does not rebuild images.
+2. **Prepare the candidate bundle** — the workflow generates SBOMs and
+   provenance, records its run/attempt, uploads a deterministic bundle with a
+   checksum and attestation, and retains `qualified-<full-commit-sha>` images.
+3. **Installed acceptance** — dispatch Candidate Qualification Acceptance
+   against that run. It verifies the bundle and image identities and retains
+   machine-verifiable acceptance evidence.
+4. **Create the version tag** — only after acceptance and required owner
+   decisions, create and push the signed version tag at the qualified SHA.
+5. **Reverify and promote** — the release workflow requires the exact
+   `acceptance_run_id`, verifies its producer and evidence, resolves the
+   qualified image digests, repeats the platform boot and strict vulnerability
+   scans, then promotes the digests. It does not rebuild images or regenerate
+   the accepted deployment bundle.
    Digest inspection captures the full registry response before parsing it;
    this avoids a possible SIGPIPE when an early parser exit is combined with
    `pipefail`. The recorded alpha.7 tag run ended at this lookup with exit 255

@@ -516,6 +516,22 @@ class PilotAttestationTests(unittest.TestCase):
         with self.assertRaisesRegex(AttestationError, "producer run, attempt"):
             verify_attestation(self.path, REPOSITORY, RUN_ID, RUN_ATTEMPT, "d" * 64)
 
+    def test_signer_workflow_ref_is_bound_to_certificate_identity(self) -> None:
+        content = json.loads(self.path.read_text(encoding="utf-8"))
+        certificate = content[0]["verificationResult"]["signature"]["certificate"]
+        certificate["extensions"] = {
+            "sourceRepository": REPOSITORY,
+            "sourceRepositoryWorkflow": ".github/workflows/release.yml",
+            "sourceRepositoryRef": "refs/heads/main",
+        }
+        self.path.write_text(json.dumps(content), encoding="utf-8")
+        workflow_ref = f"{REPOSITORY}/.github/workflows/release.yml@refs/heads/main"
+        verify_attestation(self.path, REPOSITORY, RUN_ID, RUN_ATTEMPT, "d" * 64, workflow_ref)
+        certificate["extensions"]["sourceRepositoryWorkflow"] = ".github/workflows/other.yml"
+        self.path.write_text(json.dumps(content), encoding="utf-8")
+        with self.assertRaisesRegex(AttestationError, "producer run, attempt"):
+            verify_attestation(self.path, REPOSITORY, RUN_ID, RUN_ATTEMPT, "d" * 64, workflow_ref)
+
 
 if __name__ == "__main__":
     unittest.main()

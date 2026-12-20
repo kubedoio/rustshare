@@ -2,11 +2,19 @@
 set -euo pipefail
 
 CORE_ONLY=false
+QUALIFICATION_RUN_ID=""
+QUALIFICATION_ATTEMPT=""
+SOURCE_TREE=""
 PUBLIC_BACKEND_IMAGE="${RUSTSHARE_PUBLIC_BACKEND_IMAGE:-}"
 PUBLIC_IMAGE_REQUESTED=false
 POSITIONAL=()
 while [[ $# -gt 0 ]]; do
 	case "$1" in
+		--candidate-qualification)
+			[[ $# -ge 4 ]] || { echo "--candidate-qualification requires run-id attempt source-tree" >&2; exit 2; }
+			QUALIFICATION_RUN_ID="$2"; QUALIFICATION_ATTEMPT="$3"; SOURCE_TREE="$4"
+			shift 4
+			;;
 		--core-only)
 			CORE_ONLY=true
 			shift
@@ -67,7 +75,13 @@ fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 source "${ROOT}/scripts/release-tag.sh"
-resolve_release_tag "v${VERSION}" >/dev/null
+if [[ -n "${QUALIFICATION_RUN_ID}" ]]; then
+	resolve_release_tag "v${VERSION}" >/dev/null
+	[[ "${QUALIFICATION_RUN_ID}" =~ ^[0-9]+$ && "${QUALIFICATION_ATTEMPT}" =~ ^[1-9][0-9]*$ && "${SOURCE_TREE}" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid candidate qualification identity" >&2; exit 2; }
+	[[ "$(git -C "${ROOT}" rev-parse "${SOURCE_COMMIT}^{tree}")" == "${SOURCE_TREE}" ]] || { echo "Source commit and tree do not match" >&2; exit 2; }
+else
+	resolve_release_tag "v${VERSION}" >/dev/null
+fi
 [[ "${SOURCE_COMMIT}" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid source commit" >&2; exit 2; }
 if [[ "${CORE_ONLY}" == true ]]; then
 	[[ "${BACKEND_IMAGE}" =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]+)?/[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}$ ]] || { echo "Backend image must use a registry sha256 digest" >&2; exit 2; }
@@ -135,6 +149,16 @@ ELEMBRA_CORE_ONLY=${CORE_ONLY}
 RUSTSHARE_BACKEND_IMAGE=${CANONICAL_BACKEND_IMAGE}
 ELEMBRA_CHAT_OBSERVER_IMAGE=${OBSERVER_IMAGE}
 EOF
+if [[ -n "${QUALIFICATION_RUN_ID}" ]]; then
+	cat >>"${BUNDLE_DIR}/RELEASE-MANIFEST.env" <<EOF
+QUALIFICATION_RUN_ID=${QUALIFICATION_RUN_ID}
+QUALIFICATION_ATTEMPT=${QUALIFICATION_ATTEMPT}
+SOURCE_TREE=${SOURCE_TREE}
+QUALIFICATION_ONLY=true
+BACKEND_IMAGE_DIGEST=${BACKEND_IMAGE##*@}
+OBSERVER_IMAGE_DIGEST=${OBSERVER_IMAGE##*@}
+EOF
+fi
 if [[ -n "${PUBLIC_BACKEND_IMAGE}" ]]; then
 	cat >>"${BUNDLE_DIR}/RELEASE-MANIFEST.env" <<EOF
 RUSTSHARE_BACKEND_QUALIFICATION_IMAGE=${BACKEND_IMAGE}
@@ -198,7 +222,7 @@ fi
 )
 
 ARCHIVE="${OUT_DIR}/${BUNDLE_NAME}.tar.gz"
-tar -czf "${ARCHIVE}" -C "${STAGING_DIR}" "${BUNDLE_NAME}"
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "${ARCHIVE}" -C "${STAGING_DIR}" "${BUNDLE_NAME}"
 (
 	cd "${OUT_DIR}"
 	sha256sum "${BUNDLE_NAME}.tar.gz" >"${BUNDLE_NAME}.tar.gz.sha256"
