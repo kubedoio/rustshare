@@ -95,6 +95,7 @@ grep -F '"${BACKEND_OCI_REVISION}" == "${SOURCE_SHA}"' "${ROOT}/scripts/run-chat
 grep -F '"${OBSERVER_OCI_REVISION}" == "${SOURCE_SHA}"' "${ROOT}/scripts/run-chat-recovery-drill.sh" >/dev/null
 grep -F 'org.opencontainers.image.revision="${REVISION}"' "${ROOT}/docker/chat-observer.Dockerfile" >/dev/null
 grep -F 'org.opencontainers.image.version="${VERSION}"' "${ROOT}/docker/chat-observer.Dockerfile" >/dev/null
+grep -F 'apk upgrade --no-cache busybox' "${ROOT}/docker/chat-observer.Dockerfile" >/dev/null
 grep -F 'args.get("REVISION") == revision' "${ROOT}/scripts/run-chat-recovery-drill.sh" >/dev/null
 grep -F 'BACKEND_OCI_REVISION=${BACKEND_OCI_REVISION}' "${ROOT}/scripts/run-chat-recovery-drill.sh" >/dev/null
 grep -F 'OBSERVER_OCI_REVISION=${OBSERVER_OCI_REVISION}' "${ROOT}/scripts/run-chat-recovery-drill.sh" >/dev/null
