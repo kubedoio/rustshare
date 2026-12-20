@@ -82,12 +82,19 @@ def main():
     producer_run, producer_attempt = producer.get("ATTESTATION_RUN_ID", ""), producer.get("ATTESTATION_ATTEMPT", "")
     if not producer_run.isdecimal() or not producer_attempt.isdecimal() or int(producer_attempt) < 1:
         fail("trusted attestation producer run identity is missing or invalid")
-    subprocess.run(
-        [sys.executable, str(Path(__file__).with_name("verify_pilot_attestation.py")),
-         "--attestation-json", str(attestation_path), "--repository", "kubedoio/rustshare",
-         "--run-id", producer_run, "--run-attempt", producer_attempt, "--subject-sha256", digest],
-        check=True,
-    )
+    signer_refs = [
+        "kubedoio/rustshare/.github/workflows/release.yml@refs/heads/main"
+    ]
+    if args.evidence_kind == "previous":
+        signer_refs.append(f"kubedoio/rustshare/.github/workflows/release.yml@refs/tags/v{version}")
+    command = [
+        sys.executable, str(Path(__file__).with_name("verify_pilot_attestation.py")),
+        "--attestation-json", str(attestation_path), "--repository", "kubedoio/rustshare",
+        "--run-id", producer_run, "--run-attempt", producer_attempt, "--subject-sha256", digest,
+    ]
+    for signer_ref in signer_refs:
+        command.extend(("--signer-workflow-ref", signer_ref))
+    subprocess.run(command, check=True)
     if args.evidence_kind == "candidate" and manifest.get("qualification_only") is not True:
         fail("candidate bundle evidence is not qualification-only")
     print(f"VERSION={version}")

@@ -1,0 +1,48 @@
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = (ROOT / '.github/workflows/candidate-qualification.yml').read_text()
+RELEASE = (ROOT / '.github/workflows/release.yml').read_text()
+
+
+class CandidateQualificationWorkflowTests(unittest.TestCase):
+    def test_candidate_workflow_requires_exact_qualified_run_and_bundle(self):
+        for field in ('version', 'source_sha', 'source_tree', 'qualification_run_id', 'qualification_attempt'):
+            self.assertIn(f'      {field}:', WORKFLOW)
+        self.assertIn('status == "completed"', WORKFLOW)
+        self.assertIn('conclusion == "success"', WORKFLOW)
+        self.assertIn('head_branch == "main"', WORKFLOW)
+        self.assertIn('head_sha == $sha', WORKFLOW)
+        self.assertIn('sha256sum --check --strict', WORKFLOW)
+        self.assertIn('scripts/verify-installed-release-bundle.sh', WORKFLOW)
+        self.assertIn('.qualification.json', WORKFLOW)
+        self.assertIn('.attestation.json', WORKFLOW)
+        self.assertIn('.producer.env', WORKFLOW)
+        self.assertLess(WORKFLOW.index('gh attestation verify "${archive}"'),
+                        WORKFLOW.index('source/scripts/verify-installed-release-bundle.sh'))
+
+    def test_installed_public_share_uses_digest_mode_and_retains_sanitized_evidence(self):
+        self.assertIn('scripts/run-installed-release-acceptance.sh', WORKFLOW)
+        self.assertIn('PUBLIC_SHARE_QUALIFICATION_MODE: "true"', WORKFLOW)
+        self.assertIn('scripts/run-public-share-installed-acceptance.sh', WORKFLOW)
+        self.assertIn('candidate_backend_digest', (ROOT / 'frontend/tests/public-share-installed.e2e.ts').read_text())
+        self.assertIn('actions/attest-build-provenance@v4', WORKFLOW)
+        self.assertIn('candidate-installed-${{ github.run_id }}-${{ github.run_attempt }}', WORKFLOW)
+        self.assertNotIn('trace', WORKFLOW.lower())
+
+    def test_release_promotion_requires_and_reuses_verified_acceptance_bundle(self):
+        self.assertIn('acceptance_run_id:', RELEASE)
+        self.assertIn('verify-installed-acceptance.result == \'success\'', RELEASE)
+        self.assertIn('gh attestation verify acceptance/artifact/acceptance-evidence.json', RELEASE)
+        self.assertIn('Reuse the accepted candidate deployment bundle', RELEASE)
+        self.assertLess(RELEASE.index('jq -e --arg sha "${SOURCE_COMMIT}"'),
+                        RELEASE.index('scripts/verify-installed-release-bundle.sh extracted'))
+
+    def test_release_qualification_does_not_count_skipped_protected_workflows_as_pass(self):
+        self.assertIn('verify_protected_main_workflows.py', RELEASE)
+        self.assertIn('skipped runs do not count as passing', RELEASE)
+
+
+if __name__ == '__main__':
+    unittest.main()

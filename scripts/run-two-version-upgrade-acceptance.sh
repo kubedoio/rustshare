@@ -40,7 +40,6 @@ verify() {
   local root="$1" archive="$2" kind="$3" output="$4"
   [[ -x "$root/scripts/verify-installed-release-bundle.sh" ]] || { echo "Unsupported bundle: $root" >&2; return 1; }
   python3 "$(dirname "$0")/verify-two-version-bundle-evidence.py" --archive "$archive" --bundle "$root" --evidence-kind "$kind" >"$output"
-  "$root/scripts/verify-installed-release-bundle.sh" "$root" | grep -Fxq 'INSTALLED_BUNDLE_VERIFIED=true'
 }
 verify "$previous" "$previous_archive" previous "$evidence/previous-identity.env"
 verify "$candidate" "$candidate_archive" candidate "$evidence/candidate-identity.env"
@@ -58,6 +57,8 @@ for kind in previous candidate; do
   grep -Fxq "qualification_run_id=$(field "$identity" QUALIFICATION_RUN_ID)" "$qualified_run"
   grep -Fxq "qualification_attempt=$(field "$identity" QUALIFICATION_ATTEMPT)" "$qualified_run"
 done
+"$previous/scripts/verify-installed-release-bundle.sh" "$previous" | grep -Fxq 'INSTALLED_BUNDLE_VERIFIED=true'
+"$candidate/scripts/verify-installed-release-bundle.sh" "$candidate" | grep -Fxq 'INSTALLED_BUNDLE_VERIFIED=true'
 export COMPOSE_PROJECT_NAME="$project" PILOT_DEPLOYMENT_ID="$project" PILOT_CONFIG_ID=two-version-upgrade PILOT_PRESERVE_DATA=1 PILOT_EXERCISE_USER_LIFECYCLE=1 REPORT_DIR="$evidence"
 verify_running_identity() {
   local root="$1" image="$2" revision="$3" version="$4" container expected running

@@ -56,12 +56,17 @@ started=true
 ./scripts/run-beta-smoke.sh
 docker compose --project-name "$project" -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.alpha.yml -f docker-compose.dogfood.yml -f docker-compose.pilot.yml restart backend
 PILOT_VERIFY_STATE_FILE="$PILOT_REPORT_PATH" PILOT_REPORT_PATH="$evidence/smoke/restart-smoke.env" ./scripts/run-beta-smoke.sh
+grep -Fxq 'BETA_SMOKE_PERSISTENCE_STATE_VERIFIED=passed' "$evidence/smoke/restart-smoke.env"
 ./scripts/run-installed-group-acceptance.sh >"$evidence/group-acceptance.env"
+grep -Fxq 'INSTALLED_GROUP_ACCEPTANCE_STATUS=passed' "$evidence/group-acceptance.env"
+grep -Fxq 'GROUP_MEMBERSHIP_ACCESS=passed' "$evidence/group-acceptance.env"
+grep -Fxq 'GROUP_MEMBERSHIP_REVOCATION=passed' "$evidence/group-acceptance.env"
 backup_root="$work/backups"
 ./scripts/backup-stack.sh --with-chat "$backup_root" >/dev/null
 backup="$(find "$backup_root" -mindepth 1 -maxdepth 1 -type d -print -quit)"
 [[ -n "$backup" ]]
-./scripts/verify-backup-bundle.sh "$backup" >/dev/null
+./scripts/verify-backup-bundle.sh "$backup" >"$evidence/backup-verification.txt"
+[[ -s "$evidence/backup-verification.txt" ]]
 export RUSTSHARE_BACKEND_IMAGE="$backend" DRILL_PROJECT_NAME="${project}-restore" DRILL_REPORT_DIR="$evidence/restore"
 RESTORE_DRILL_STATE_FILE="$PILOT_REPORT_PATH" \
 RESTORE_DRILL_PILOT_REPORT_PATH="$restore_report" \

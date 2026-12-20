@@ -48,7 +48,14 @@ class TwoVersionUpgradeContractTest(unittest.TestCase):
         Path(str(archive) + ".qualification.json").write_text(json.dumps(manifest))
         invocation = "https://github.com/kubedoio/rustshare/actions/runs/123/attempts/1"
         attestation = [{"verificationResult": {
-            "signature": {"certificate": {"runInvocationUri": invocation}},
+            "signature": {"certificate": {
+                "runInvocationUri": invocation,
+                "extensions": {
+                    "sourceRepository": "kubedoio/rustshare",
+                    "sourceRepositoryWorkflow": ".github/workflows/release.yml",
+                    "sourceRepositoryRef": "refs/heads/main",
+                },
+            }},
             "statement": {
                 "predicate": {"runDetails": {"metadata": {"invocationId": invocation}}},
                 "subject": [{"digest": {"sha256": digest}}],

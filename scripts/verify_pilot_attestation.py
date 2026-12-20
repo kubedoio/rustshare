@@ -15,7 +15,8 @@ class AttestationError(ValueError):
 
 
 def verify_attestation(
-    path: Path, repository: str, run_id: str, attempt: int, subject_sha256: str
+    path: Path, repository: str, run_id: str, attempt: int, subject_sha256: str,
+    signer_workflow_ref: str | tuple[str, ...] | None = None,
 ) -> None:
     records = json.loads(path.read_text(encoding="utf-8"))
     expected_invocation = (
@@ -45,6 +46,19 @@ def verify_attestation(
         )
         if certificate_invocation != expected_invocation:
             continue
+        if signer_workflow_ref is not None:
+            expected_refs = (signer_workflow_ref,) if isinstance(signer_workflow_ref, str) else signer_workflow_ref
+            if not any(
+                reference.startswith(f"{repository}/")
+                and "@" in reference.removeprefix(f"{repository}/")
+                and certificate_extensions.get("sourceRepository") == repository
+                and certificate_extensions.get("sourceRepositoryWorkflow")
+                == reference.removeprefix(f"{repository}/").rsplit("@", 1)[0]
+                and certificate_extensions.get("sourceRepositoryRef")
+                == reference.removeprefix(f"{repository}/").rsplit("@", 1)[1]
+                for reference in expected_refs
+            ):
+                continue
         predicate = statement.get("predicate", {})
         invocation = (
             predicate.get("runDetails", {}).get("metadata", {}).get("invocationId")
@@ -69,6 +83,7 @@ def main() -> int:
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--run-attempt", required=True, type=int)
     parser.add_argument("--subject-sha256", required=True)
+    parser.add_argument("--signer-workflow-ref", action="append")
     args = parser.parse_args()
     try:
         if re.fullmatch(r"[0-9a-f]{64}", args.subject_sha256) is None:
@@ -79,6 +94,7 @@ def main() -> int:
             args.run_id,
             args.run_attempt,
             args.subject_sha256,
+            tuple(args.signer_workflow_ref) if args.signer_workflow_ref else None,
         )
     except Exception as error:
         print(f"Pilot provenance verification failed: {error}", file=sys.stderr)
