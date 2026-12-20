@@ -130,7 +130,9 @@ jobs:
 
       - name: Remove disposable installed admin override
         if: always()
-        run: rm -f -- "${CANDIDATE_ADMIN_COMPOSE_OVERRIDE:-}"
+        run: |
+          rm -f -- "${CANDIDATE_ADMIN_COMPOSE_OVERRIDE:-}"
+          printf 'CANDIDATE_ADMIN_PASSWORD=\nCANDIDATE_ADMIN_COMPOSE_OVERRIDE=\n' >>"$GITHUB_ENV"
 
       - name: Install Playwright browser dependencies
         uses: actions/setup-node@v7
