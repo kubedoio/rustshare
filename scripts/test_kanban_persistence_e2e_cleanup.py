@@ -29,6 +29,7 @@ class KanbanPersistenceCleanupTest(unittest.TestCase):
             TEST.index("const cardDialog = page.getByRole('dialog')"),
         )
         self.assertIn("const cardDialog = page.getByRole('dialog')", TEST)
+        self.assertIn("cardDialog.getByRole('button', { name: 'Assign', exact: true }).click()", TEST)
         self.assertIn("const assigneeMenu = cardDialog.locator('.assignee-menu')", TEST)
         self.assertIn("await expect(assigneeOption).toHaveCount(1)", TEST)
         self.assertIn("await expect(assigneeOption).toBeVisible()", TEST)
