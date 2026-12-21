@@ -50,22 +50,28 @@ export PILOT_PRESERVE_DATA=1 PILOT_EXERCISE_USER_LIFECYCLE=1 REPORT_DIR="$eviden
 export PILOT_REPORT_PATH="$evidence/smoke/installed-smoke.env"
 restore_report="$evidence/restore/representative-state.env"
 env_file_get() {
-  local key="$1" line value
-  [[ -f .env ]] || return 1
-  line="$(grep "^${key}=" .env 2>/dev/null | tail -n 1 || true)"
-  [[ -n "$line" ]] || return 1
-  value="${line#*=}"
-  value="$(printf '%s' "$value" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-  if [[ "$value" == \"* ]]; then
-    value="${value#\"}"
-    value="${value%\"}"
-  elif [[ "$value" == \'* ]]; then
-    value="${value#\'}"
-    value="${value%\'}"
-  else
-    value="$(printf '%s' "$value" | sed 's/[[:space:]]*#.*//' | sed 's/[[:space:]]*$//')"
-  fi
-  printf '%s' "$value"
+  python3 - "$1" .env <<'PY'
+import pathlib
+import re
+import sys
+
+key, path = sys.argv[1:]
+lines = pathlib.Path(path).read_text().splitlines() if pathlib.Path(path).is_file() else []
+matches = [line[len(key) + 1:].strip() for line in lines if line.startswith(f"{key}=")]
+if not matches:
+    raise SystemExit(1)
+value = matches[-1]
+if value.startswith(("'", '"')):
+    quote = value[0]
+    end = value.find(quote, 1)
+    trailing = value[end + 1:].strip() if end >= 0 else ""
+    if end < 0 or (trailing and not trailing.startswith("#")):
+        raise SystemExit(1)
+    value = value[1:end]
+else:
+    value = re.sub(r"\s+#.*$", "", value).strip()
+print(value, end="")
+PY
 }
 cd "$bundle"
 started=true
