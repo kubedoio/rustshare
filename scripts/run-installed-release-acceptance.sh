@@ -93,6 +93,7 @@ backup="$(find "$backup_root" -mindepth 1 -maxdepth 1 -type d -print -quit)"
 [[ -n "$backup" ]]
 ./scripts/verify-backup-bundle.sh "$backup" >"$evidence/backup-verification.txt"
 [[ -s "$evidence/backup-verification.txt" ]]
+mkdir -p "$(dirname "$restore_report")"
 export RUSTSHARE_BACKEND_IMAGE="$backend" DRILL_PROJECT_NAME="${project}-restore" DRILL_REPORT_DIR="$evidence/restore"
 VIEWER_PASSWORD="$viewer_password" \
 RESTORE_DRILL_STATE_FILE="$PILOT_REPORT_PATH" \
