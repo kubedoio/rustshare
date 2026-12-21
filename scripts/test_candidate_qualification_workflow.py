@@ -26,6 +26,16 @@ class CandidateQualificationWorkflowTests(unittest.TestCase):
         self.assertLess(WORKFLOW.index('gh attestation verify "${archive}"'),
                         WORKFLOW.index('source/scripts/verify-installed-release-bundle.sh'))
 
+    def test_installed_acceptance_gets_masked_disposable_admin_credential(self):
+        self.assertIn('password="$(openssl rand -hex 32)"', WORKFLOW)
+        self.assertIn('echo "::add-mask::${password}"', WORKFLOW)
+        self.assertIn('RUSTSHARE_ADMIN_PASSWORD: "${password}"', WORKFLOW)
+        self.assertIn('ADMIN_PASSWORD: ${{ env.CANDIDATE_ADMIN_PASSWORD }}', WORKFLOW)
+        self.assertIn('ELEMBRA_COMPOSE_EXTRA_FILE: ${{ env.CANDIDATE_ADMIN_COMPOSE_OVERRIDE }}', WORKFLOW)
+        self.assertIn('Remove disposable installed admin override', WORKFLOW)
+        self.assertIn('rm -f -- "${CANDIDATE_ADMIN_COMPOSE_OVERRIDE:-}"', WORKFLOW)
+        self.assertIn('printf \'CANDIDATE_ADMIN_PASSWORD=\\nCANDIDATE_ADMIN_COMPOSE_OVERRIDE=\\n\' >>"$GITHUB_ENV"', WORKFLOW)
+
     def test_candidate_workflow_accepts_only_the_release_workflow_path(self):
         match = re.search(
             r"jq -e --arg sha .*? '([\s\S]*?)'\s+candidate/qualification-run\.json",
