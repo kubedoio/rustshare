@@ -49,9 +49,35 @@ export BASE_URL=http://localhost:8080 PILOT_SOURCE_SHA="$source_sha" PILOT_BUILD
 export PILOT_PRESERVE_DATA=1 PILOT_EXERCISE_USER_LIFECYCLE=1 REPORT_DIR="$evidence/smoke"
 export PILOT_REPORT_PATH="$evidence/smoke/installed-smoke.env"
 restore_report="$evidence/restore/representative-state.env"
+env_file_get() {
+  python3 - "$1" .env <<'PY'
+import pathlib
+import re
+import sys
+
+key, path = sys.argv[1:]
+lines = pathlib.Path(path).read_text().splitlines() if pathlib.Path(path).is_file() else []
+matches = [line[len(key) + 1:].strip() for line in lines if line.startswith(f"{key}=")]
+if not matches:
+    raise SystemExit(1)
+value = matches[-1]
+if value.startswith(("'", '"')):
+    quote = value[0]
+    end = value.find(quote, 1)
+    trailing = value[end + 1:].strip() if end >= 0 else ""
+    if end < 0 or (trailing and not trailing.startswith("#")):
+        raise SystemExit(1)
+    value = value[1:end]
+else:
+    value = re.sub(r"\s+#.*$", "", value).strip()
+print(value, end="")
+PY
+}
 cd "$bundle"
 started=true
 ./scripts/elembra.sh init --with-chat --release
+viewer_password="${RUSTSHARE_DEMO_VIEWER_PASSWORD:-$(env_file_get RUSTSHARE_DEMO_VIEWER_PASSWORD || true)}"
+[[ -n "$viewer_password" ]] || { echo "Missing required RUSTSHARE_DEMO_VIEWER_PASSWORD for installed restore acceptance." >&2; exit 1; }
 ./scripts/elembra.sh up
 ./scripts/run-beta-smoke.sh
 docker compose --project-name "$project" -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.alpha.yml -f docker-compose.dogfood.yml -f docker-compose.pilot.yml restart backend
@@ -67,7 +93,9 @@ backup="$(find "$backup_root" -mindepth 1 -maxdepth 1 -type d -print -quit)"
 [[ -n "$backup" ]]
 ./scripts/verify-backup-bundle.sh "$backup" >"$evidence/backup-verification.txt"
 [[ -s "$evidence/backup-verification.txt" ]]
+mkdir -p "$(dirname "$restore_report")"
 export RUSTSHARE_BACKEND_IMAGE="$backend" DRILL_PROJECT_NAME="${project}-restore" DRILL_REPORT_DIR="$evidence/restore"
+VIEWER_PASSWORD="$viewer_password" \
 RESTORE_DRILL_STATE_FILE="$PILOT_REPORT_PATH" \
 RESTORE_DRILL_PILOT_REPORT_PATH="$restore_report" \
 RESTORE_DRILL_GROUP_ACCEPTANCE=true \

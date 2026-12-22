@@ -73,10 +73,30 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 			return body.share_token as string;
 		};
 		const createFileShareFromOwnerUi = async (localExpiry: string) => {
-			await page.goto('/files');
+			const rootContents = await adminApi.get('/api/v1/folders/root/contents');
+			expect(rootContents.ok()).toBeTruthy();
+			const listedFile = (await rootContents.json()).files.find(
+				(file: { id: string; effective_permission?: string }) => file.id === fileId
+			);
+			expect(listedFile).toBeTruthy();
+			expect(listedFile.effective_permission ?? 'Admin').toBe('Admin');
+			const refreshed = page.waitForResponse(
+				(response) =>
+					response.url().endsWith('/api/v1/folders/root/contents') &&
+					response.request().method() === 'GET'
+			);
+			await page.reload();
+			await refreshed;
 			const fileRow = page.getByRole('row').filter({ hasText: fileName });
-			await fileRow.getByRole('button', { name: 'Actions' }).click();
-			await page.getByRole('menu').getByRole('button', { name: 'Share', exact: true }).click();
+			await expect(fileRow).toHaveCount(1);
+			const actions = fileRow.getByRole('button', { name: 'Actions' });
+			await expect(actions).toBeVisible();
+			await actions.click({ timeout: 10_000 });
+			const menu = page.getByRole('menu');
+			await expect(menu).toBeVisible();
+			const shareAction = menu.getByRole('button', { name: 'Share', exact: true });
+			await expect(shareAction).toBeVisible();
+			await shareAction.click({ timeout: 10_000 });
 			await page.locator('#password').fill(secret);
 			await page.locator('#expires-at').fill(localExpiry);
 			const created = page.waitForResponse(
@@ -262,22 +282,40 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 				cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
 			}
 			if (fileId) {
-				const response = await adminApi
-					.delete(`/api/v1/files/${fileId}/permanent`, { headers })
+				const softDelete = await adminApi
+					.delete(`/api/v1/files/${fileId}`, { headers })
 					.catch(() => undefined);
-				cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
+				cleanupSucceeded &&= softDelete?.status() === 204 || softDelete?.status() === 404;
+				if (softDelete?.status() === 204) {
+					const response = await adminApi
+						.delete(`/api/v1/files/${fileId}/permanent`, { headers })
+						.catch(() => undefined);
+					cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
+				}
 			}
 			if (nestedFileId) {
-				const response = await adminApi
-					.delete(`/api/v1/files/${nestedFileId}/permanent`, { headers })
+				const softDelete = await adminApi
+					.delete(`/api/v1/files/${nestedFileId}`, { headers })
 					.catch(() => undefined);
-				cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
+				cleanupSucceeded &&= softDelete?.status() === 204 || softDelete?.status() === 404;
+				if (softDelete?.status() === 204) {
+					const response = await adminApi
+						.delete(`/api/v1/files/${nestedFileId}/permanent`, { headers })
+						.catch(() => undefined);
+					cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
+				}
 			}
 			if (folderId) {
-				const response = await adminApi
-					.delete(`/api/v1/folders/${folderId}/permanent`, { headers })
+				const softDelete = await adminApi
+					.delete(`/api/v1/folders/${folderId}`, { headers })
 					.catch(() => undefined);
-				cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
+				cleanupSucceeded &&= softDelete?.status() === 204 || softDelete?.status() === 404;
+				if (softDelete?.status() === 204) {
+					const response = await adminApi
+						.delete(`/api/v1/folders/${folderId}/permanent`, { headers })
+						.catch(() => undefined);
+					cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
+				}
 			}
 		}
 		evidence.synthetic_cleanup =

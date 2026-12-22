@@ -182,20 +182,23 @@ if [[ "${WITH_CHAT}" == true ]]; then
 fi
 
 echo "Creating configuration snapshot..."
-tar -czf "${TARGET_DIR}/config.tar.gz" \
+
+config_files=(
 	docker-compose.yml \
 	docker-compose.prod.yml \
 	docker-compose.alpha.yml \
 	docker-compose.dogfood.yml \
 	docker-compose.pilot.yml \
-	docker-compose.fws-candidate.yml \
-	docker-compose.dev.yml \
 	docker \
 	scripts \
 	config/buzz-compatibility.env \
 	README.md \
-	docs/PRODUCTION_READINESS.md \
-	>/dev/null 2>&1
+	docs/PRODUCTION_READINESS.md
+)
+for optional_file in docker-compose.fws-candidate.yml docker-compose.dev.yml; do
+	[[ ! -f "${optional_file}" ]] || config_files+=("${optional_file}")
+done
+tar -czf "${TARGET_DIR}/config.tar.gz" "${config_files[@]}" >/dev/null 2>&1
 
 cat >"${TARGET_DIR}/manifest.env" <<EOF
 BACKUP_TIMESTAMP=${TIMESTAMP}

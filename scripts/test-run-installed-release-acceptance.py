@@ -32,12 +32,12 @@ class InstalledAcceptanceRunnerTest(unittest.TestCase):
             verifier.chmod(0o755)
             marker = root / "calls"
             fake = {
-                "elembra.sh": "#!/bin/sh\necho elembra-$1 >>\"$CALLS\"\n",
+                "elembra.sh": "#!/bin/sh\necho elembra-$1 >>\"$CALLS\"\nif [ \"$1\" = init ]; then printf 'RUSTSHARE_DEMO_VIEWER_PASSWORD=\"%s\" # generated credential\\n' \"${INSTALL_VIEWER_PASSWORD-fixture#viewer-password}\" > .env; fi\n",
                 "run-beta-smoke.sh": "#!/bin/sh\nmkdir -p \"$(dirname \"$PILOT_REPORT_PATH\")\"; if [ -n \"${PILOT_VERIFY_STATE_FILE:-}\" ]; then test -f \"$PILOT_VERIFY_STATE_FILE\"; printf 'BETA_SMOKE_PERSISTENCE_STATE_VERIFIED=passed\\nBETA_SMOKE_SOURCE_SHA=%s\\nBETA_SMOKE_BUILD_VERSION=%s\\nBETA_SMOKE_MODE=restore-verify\\n' \"$state_sha\" \"$PILOT_BUILD_VERSION\" >\"$PILOT_REPORT_PATH\"; echo persistence >>\"$CALLS\"; else : >\"$PILOT_REPORT_PATH\"; echo smoke >>\"$CALLS\"; fi\n",
                 "run-installed-group-acceptance.sh": "#!/bin/sh\ntest \"$ADMIN_EMAIL\" = admin@localhost && test \"$ADMIN_PASSWORD\" = fixture-admin-password || exit 23\necho groups >>\"$CALLS\"\nprintf 'INSTALLED_GROUP_ACCEPTANCE_STATUS=passed\\nGROUP_MEMBERSHIP_ACCESS=passed\\nGROUP_MEMBERSHIP_REVOCATION=passed\\n'\n",
                 "backup-stack.sh": "#!/bin/sh\nmkdir -p \"$2/backup1\"\necho backup >>\"$CALLS\"\n",
                 "verify-backup-bundle.sh": "#!/bin/sh\necho verify-backup >>\"$CALLS\"\nprintf 'BACKUP_VERIFY_STATUS=passed\\n'\n",
-                "run-restore-drill.sh": "#!/bin/sh\necho restore >>\"$CALLS\"\nmkdir -p \"$DRILL_REPORT_DIR\" \"$(dirname \"$RESTORE_DRILL_PILOT_REPORT_PATH\")\"\nstate_sha=\"$PILOT_SOURCE_SHA\"\ncase \"${RESTORE_CASE:-pass}\" in missing) exit 0 ;; altered) state_sha=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ;; incomplete) printf 'BETA_SMOKE_SOURCE_SHA=%s\\nBETA_SMOKE_BUILD_VERSION=%s\\nBETA_SMOKE_MODE=restore-verify\\n' \"$state_sha\" \"$PILOT_BUILD_VERSION\" >\"$RESTORE_DRILL_PILOT_REPORT_PATH\" ;; *) printf 'BETA_SMOKE_PERSISTENCE_STATE_VERIFIED=passed\\nBETA_SMOKE_SOURCE_SHA=%s\\nBETA_SMOKE_BUILD_VERSION=%s\\nBETA_SMOKE_MODE=restore-verify\\n' \"$state_sha\" \"$PILOT_BUILD_VERSION\" >\"$RESTORE_DRILL_PILOT_REPORT_PATH\" ;; esac\nprintf 'RESTORE_DRILL_STATUS=passed\\nRESTORE_DRILL_BACKEND_IMAGE=%s\\nRESTORE_DRILL_BACKEND_IMAGE_ID=sha256:installed\\nRESTORE_DRILL_IMAGE_REVISION=%s\\nRESTORE_DRILL_BUILD_VERSION=%s\\n' \"$RUSTSHARE_BACKEND_IMAGE\" \"$PILOT_SOURCE_SHA\" \"$PILOT_BUILD_VERSION\" >\"$DRILL_REPORT_DIR/1-restore-drill.env\"\nif [ \"$RESTORE_DRILL_GROUP_ACCEPTANCE\" = true ]; then test \"$ADMIN_EMAIL\" = admin@localhost && test \"$ADMIN_PASSWORD\" = fixture-admin-password || exit 24; printf 'GROUP_MEMBERSHIP_ACCESS=passed\\nGROUP_MEMBERSHIP_REVOCATION=passed\\n' >\"$DRILL_REPORT_DIR/group-acceptance.env\"; echo groups-after-restore >>\"$CALLS\"; fi\n",
+                "run-restore-drill.sh": "#!/bin/sh\ntest -n \"$VIEWER_PASSWORD\" || exit 25\ntest \"$VIEWER_PASSWORD\" = 'fixture#viewer-password' || exit 26\ntest -d \"$DRILL_REPORT_DIR\" || exit 27\ntest -d \"$(dirname \"$RESTORE_DRILL_PILOT_REPORT_PATH\")\" || exit 28\necho restore >>\"$CALLS\"\nstate_sha=\"$PILOT_SOURCE_SHA\"\ncase \"${RESTORE_CASE:-pass}\" in missing) exit 0 ;; altered) state_sha=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ;; incomplete) printf 'BETA_SMOKE_SOURCE_SHA=%s\\nBETA_SMOKE_BUILD_VERSION=%s\\nBETA_SMOKE_MODE=restore-verify\\n' \"$state_sha\" \"$PILOT_BUILD_VERSION\" >\"$RESTORE_DRILL_PILOT_REPORT_PATH\" ;; *) printf 'BETA_SMOKE_PERSISTENCE_STATE_VERIFIED=passed\\nBETA_SMOKE_SOURCE_SHA=%s\\nBETA_SMOKE_BUILD_VERSION=%s\\nBETA_SMOKE_MODE=restore-verify\\n' \"$state_sha\" \"$PILOT_BUILD_VERSION\" >\"$RESTORE_DRILL_PILOT_REPORT_PATH\" ;; esac\nprintf 'RESTORE_DRILL_STATUS=passed\\nRESTORE_DRILL_BACKEND_IMAGE=%s\\nRESTORE_DRILL_BACKEND_IMAGE_ID=sha256:installed\\nRESTORE_DRILL_IMAGE_REVISION=%s\\nRESTORE_DRILL_BUILD_VERSION=%s\\n' \"$RUSTSHARE_BACKEND_IMAGE\" \"$PILOT_SOURCE_SHA\" \"$PILOT_BUILD_VERSION\" >\"$DRILL_REPORT_DIR/1-restore-drill.env\"\nif [ \"$RESTORE_DRILL_GROUP_ACCEPTANCE\" = true ]; then test \"$ADMIN_EMAIL\" = admin@localhost && test \"$ADMIN_PASSWORD\" = fixture-admin-password || exit 24; printf 'GROUP_MEMBERSHIP_ACCESS=passed\\nGROUP_MEMBERSHIP_REVOCATION=passed\\n' >\"$DRILL_REPORT_DIR/group-acceptance.env\"; echo groups-after-restore >>\"$CALLS\"; fi\n",
             }
             for name, content in fake.items():
                 path = scripts / name
@@ -69,11 +69,16 @@ class InstalledAcceptanceRunnerTest(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertNotIn("fixture-admin-password", result.stdout + result.stderr)
+            self.assertNotIn("fixture#viewer-password", result.stdout + result.stderr)
             calls = marker.read_text().splitlines()
             self.assertEqual(calls, ["elembra-init", "elembra-up", "smoke", "persistence", "groups", "backup", "verify-backup", "restore", "groups-after-restore"])
             self.assertIn("INSTALLED_ACCEPTANCE_STATUS=passed", (evidence / "installed-acceptance.env").read_text())
             self.assertNotIn(
                 "fixture-admin-password",
+                "".join(path.read_text(errors="ignore") for path in evidence.rglob("*") if path.is_file()),
+            )
+            self.assertNotIn(
+                "fixture#viewer-password",
                 "".join(path.read_text(errors="ignore") for path in evidence.rglob("*") if path.is_file()),
             )
             self.assertIn("GROUP_MEMBERSHIP_REVOCATION=passed", (evidence / "restore/group-acceptance.env").read_text())
@@ -86,6 +91,20 @@ class InstalledAcceptanceRunnerTest(unittest.TestCase):
                     text=True,
                 )
                 self.assertNotEqual(failed.returncode, 0, case)
+            missing_viewer_calls = root / "calls-missing-viewer"
+            missing_viewer = subprocess.run(
+                [str(ROOT / "scripts/run-installed-release-acceptance.sh"), str(archive), str(root / "evidence-missing-viewer")],
+                env=os.environ | {
+                    "PATH": f"{bindir}:{os.environ['PATH']}",
+                    "CALLS": str(missing_viewer_calls),
+                    "INSTALL_VIEWER_PASSWORD": "",
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(missing_viewer.returncode, 0)
+            self.assertIn("Missing required RUSTSHARE_DEMO_VIEWER_PASSWORD", missing_viewer.stderr)
+            self.assertNotIn("elembra-up", missing_viewer_calls.read_text())
 
     def test_group_acceptance_uses_installed_bundle_script(self):
         runner = (ROOT / "scripts/run-installed-release-acceptance.sh").read_text()
@@ -110,6 +129,7 @@ class InstalledAcceptanceRunnerTest(unittest.TestCase):
         ):
             self.assertIn(required, runner)
         self.assertIn("RESTORE_DRILL_GROUP_ACCEPTANCE=true", runner)
+        self.assertIn('VIEWER_PASSWORD="$viewer_password"', runner)
         self.assertIn('BASE_URL="${DRILL_BASE_URL}"', drill)
         self.assertIn('PILOT_IMAGE_ID="${DRILL_BACKEND_IMAGE_ID}"', drill)
         self.assertLess(

@@ -78,6 +78,13 @@ class CandidateQualificationWorkflowTests(unittest.TestCase):
         self.assertIn('candidate-installed-${{ github.run_id }}-${{ github.run_attempt }}', WORKFLOW)
         self.assertNotIn('trace', WORKFLOW.lower())
 
+    def test_sanitized_acceptance_evidence_can_verify_github_attestation(self):
+        evidence_step = WORKFLOW.split(
+            '- name: Create sanitized machine-verifiable acceptance evidence\n', 1
+        )[1].split('\n      - name: Attest acceptance evidence', 1)[0]
+        self.assertIn('GH_TOKEN: ${{ github.token }}', evidence_step)
+        self.assertIn('gh attestation verify "$archive"', evidence_step)
+
     def test_release_promotion_requires_and_reuses_verified_acceptance_bundle(self):
         self.assertIn('acceptance_run_id:', RELEASE)
         self.assertIn('verify-installed-acceptance.result == \'success\'', RELEASE)
