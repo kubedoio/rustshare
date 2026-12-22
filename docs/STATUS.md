@@ -102,7 +102,8 @@ post-publication release-integrity gaps are tracked by
 release is currently `isPrerelease:false`; the deployment bundle is attested,
 but the container image has no OCI image attestation and the release as a set is
 not attested; the published bundle-internal `container-images.txt` records the
-qualification-time staging reference rather than the published GHCR digest. The
+qualification-time staging reference rather than the published GHCR
+reference/path. The
 proposed exception or superseding publication is recorded in the
 [v0.8.0-alpha.8 attestation-gap decision](releases/v0.8.0-alpha.8-attestation-gap.md)
 and remains pending maintainer and security-owner sign-off. This status does not

@@ -27,9 +27,10 @@ Canonical status and release-gate references:
 
 ## In Progress
 
-The remaining launch work is mandatory target-environment evidence recorded in
-`docs/releases/customer-alpha-gate.yaml`: clean install from exact published
-artifacts, backup/restore rehearsal, TLS/WSS, OIDC, product/admin smoke including
+The remaining launch work is the mandatory evidence recorded in
+`docs/releases/customer-alpha-gate.yaml`: immutable artifacts and
+supply-chain gates, clean install from exact published artifacts,
+backup/restore rehearsal, TLS/WSS, OIDC, product/admin smoke including
 offboarding, upgrade/recovery, monitoring/alerting, support-bundle review,
 cross-tenant adversarial campaign, and bounded release security review. A
 mandatory gate that has not been executed is not a PASS.
