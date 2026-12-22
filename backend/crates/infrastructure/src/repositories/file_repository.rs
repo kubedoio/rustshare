@@ -1,5 +1,46 @@
-use rustshare_core::domain::{File, FileId};
+use chrono::{DateTime, Utc};
+use rustshare_core::domain::{File, FileId, FolderId, UserId};
 use sqlx::PgPool;
+
+/// SQLx row projection for the `files` table.
+#[derive(Debug, sqlx::FromRow)]
+struct FileRow {
+    id: FileId,
+    name: String,
+    path: String,
+    content_hash: String,
+    size: i64,
+    mime_type: String,
+    parent_folder_id: Option<FolderId>,
+    owner_id: UserId,
+    current_version: i32,
+    created_at: DateTime<Utc>,
+    modified_at: DateTime<Utc>,
+    starred_at: Option<DateTime<Utc>>,
+    deleted_at: Option<DateTime<Utc>>,
+    tenant_id: uuid::Uuid,
+}
+
+impl FileRow {
+    fn into_domain(self) -> File {
+        File {
+            id: self.id,
+            name: self.name,
+            path: self.path,
+            content_hash: self.content_hash,
+            size: self.size,
+            mime_type: self.mime_type,
+            parent_folder_id: self.parent_folder_id,
+            owner_id: self.owner_id,
+            current_version: self.current_version,
+            created_at: self.created_at,
+            modified_at: self.modified_at,
+            starred_at: self.starred_at,
+            deleted_at: self.deleted_at,
+            tenant_id: self.tenant_id,
+        }
+    }
+}
 
 /// Repository for file database operations.
 pub struct FileRepository {
@@ -20,7 +61,7 @@ impl FileRepository {
         tenant_id: uuid::Uuid,
     ) -> anyhow::Result<Option<File>> {
         let file = sqlx::query_as!(
-            File,
+            FileRow,
             r#"
             SELECT id, name, path, content_hash, size, mime_type,
                    parent_folder_id, owner_id, current_version,
@@ -36,7 +77,7 @@ impl FileRepository {
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(file)
+        Ok(file.map(FileRow::into_domain))
     }
 }
 
@@ -62,6 +103,51 @@ mod tests {
     async fn test_pool() -> PgPool {
         let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| TEST_DATABASE_URL.to_string());
         PgPool::connect(&url).await.expect("DB connect failed")
+    }
+
+    #[test]
+    fn row_maps_all_fields_to_domain_file() {
+        let created_at = Utc::now();
+        let modified_at = created_at + chrono::Duration::seconds(1);
+        let starred_at = Some(created_at + chrono::Duration::seconds(2));
+        let deleted_at = Some(created_at + chrono::Duration::seconds(3));
+        let id = Uuid::new_v4();
+        let parent_folder_id = Some(Uuid::new_v4());
+        let owner_id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let row = FileRow {
+            id,
+            name: "preview.png".to_string(),
+            path: "/preview.png".to_string(),
+            content_hash: "abc123".to_string(),
+            size: 123,
+            mime_type: "image/png".to_string(),
+            parent_folder_id,
+            owner_id,
+            current_version: 2,
+            created_at,
+            modified_at,
+            starred_at,
+            deleted_at,
+            tenant_id,
+        };
+
+        let file = row.into_domain();
+
+        assert_eq!(file.id, id);
+        assert_eq!(file.name, "preview.png");
+        assert_eq!(file.path, "/preview.png");
+        assert_eq!(file.content_hash, "abc123");
+        assert_eq!(file.size, 123);
+        assert_eq!(file.mime_type, "image/png");
+        assert_eq!(file.parent_folder_id, parent_folder_id);
+        assert_eq!(file.owner_id, owner_id);
+        assert_eq!(file.current_version, 2);
+        assert_eq!(file.created_at, created_at);
+        assert_eq!(file.modified_at, modified_at);
+        assert_eq!(file.starred_at, starred_at);
+        assert_eq!(file.deleted_at, deleted_at);
+        assert_eq!(file.tenant_id, tenant_id);
     }
 
     #[tokio::test]
