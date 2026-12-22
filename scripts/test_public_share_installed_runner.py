@@ -51,6 +51,23 @@ class PublicShareInstalledRunnerTest(unittest.TestCase):
         self.assertIn('Synthetic stack teardown failed; recovery files: %s (Compose project: %s)', RUNNER)
         self.assertIn('"$RUN_DIR" "$PROJECT" >&2', RUNNER)
 
+    def test_synthetic_resources_are_soft_deleted_before_permanent_deletion(self):
+        cleanup = SPEC[SPEC.index("\t\tif (fileId) {", SPEC.index("finally {")):]
+        for resource, identifier in (("files", "fileId"), ("files", "nestedFileId"), ("folders", "folderId")):
+            soft = cleanup.index(f".delete(`/api/v1/{resource}/${{{identifier}}}`, {{ headers }})")
+            permanent = cleanup.index(f".delete(`/api/v1/{resource}/${{{identifier}}}/permanent`, {{ headers }})")
+            self.assertLess(soft, permanent)
+            guard = cleanup.index("if (softDelete?.status() === 204) {", soft)
+            guard_end = cleanup.index("\n\t\t\t\t}", guard)
+            self.assertLess(guard, permanent)
+            self.assertLess(permanent, guard_end)
+
+    def test_owner_ui_share_verifies_and_refreshes_the_root_file_listing(self):
+        self.assertIn("adminApi.get('/api/v1/folders/root/contents')", SPEC)
+        self.assertIn("file.id === fileId", SPEC)
+        self.assertIn("response.url().endsWith('/api/v1/folders/root/contents')", SPEC)
+        self.assertIn("await page.reload();", SPEC)
+
 
 if __name__ == "__main__":
     unittest.main()
