@@ -62,6 +62,12 @@ class PublicShareInstalledRunnerTest(unittest.TestCase):
             self.assertLess(guard, permanent)
             self.assertLess(permanent, guard_end)
 
+    def test_owner_ui_share_verifies_and_refreshes_the_root_file_listing(self):
+        self.assertIn("adminApi.get('/api/v1/folders/root/contents')", SPEC)
+        self.assertIn("file.id === fileId", SPEC)
+        self.assertIn("response.url().endsWith('/api/v1/folders/root/contents')", SPEC)
+        self.assertIn("await page.reload();", SPEC)
+
 
 if __name__ == "__main__":
     unittest.main()

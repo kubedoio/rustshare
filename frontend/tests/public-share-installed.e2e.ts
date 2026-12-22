@@ -73,8 +73,20 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 			return body.share_token as string;
 		};
 		const createFileShareFromOwnerUi = async (localExpiry: string) => {
-			await page.goto('/files');
+			const rootContents = await adminApi.get('/api/v1/folders/root/contents');
+			expect(rootContents.ok()).toBeTruthy();
+			expect(
+				(await rootContents.json()).files.some((file: { id: string }) => file.id === fileId)
+			).toBe(true);
+			const refreshed = page.waitForResponse(
+				(response) =>
+					response.url().endsWith('/api/v1/folders/root/contents') &&
+					response.request().method() === 'GET'
+			);
+			await page.reload();
+			await refreshed;
 			const fileRow = page.getByRole('row').filter({ hasText: fileName });
+			await expect(fileRow).toHaveCount(1);
 			await fileRow.getByRole('button', { name: 'Actions' }).click();
 			await page.getByRole('menu').getByRole('button', { name: 'Share', exact: true }).click();
 			await page.locator('#password').fill(secret);
