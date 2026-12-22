@@ -15,6 +15,59 @@ use uuid::Uuid;
 use crate::services::icon_registry::is_approved_icon_key;
 use rustshare_infrastructure::repositories::PermissionResolverRepository;
 
+#[derive(Debug, sqlx::FromRow)]
+struct TemplateRow {
+    id: Uuid,
+    template_key: String,
+    name: String,
+    application_id: String,
+    version: String,
+    description: String,
+    ui_config: serde_json::Value,
+    folder_structure: serde_json::Value,
+    default_files: serde_json::Value,
+    metadata_schema: serde_json::Value,
+    renderer: Option<String>,
+    visibility_policy: String,
+    ai_indexing_policy: serde_json::Value,
+    audit_logging_policy: serde_json::Value,
+    application_config: serde_json::Value,
+    created_by: Option<Uuid>,
+    created_at: chrono::DateTime<Utc>,
+    updated_at: chrono::DateTime<Utc>,
+    enabled: bool,
+    system_template: bool,
+    tenant_id: Uuid,
+}
+
+impl TemplateRow {
+    fn into_domain(self) -> Template {
+        Template {
+            id: self.id,
+            template_key: self.template_key,
+            name: self.name,
+            application_id: self.application_id,
+            version: self.version,
+            description: self.description,
+            ui_config: self.ui_config,
+            folder_structure: self.folder_structure,
+            default_files: self.default_files,
+            metadata_schema: self.metadata_schema,
+            renderer: self.renderer,
+            visibility_policy: self.visibility_policy,
+            ai_indexing_policy: self.ai_indexing_policy,
+            audit_logging_policy: self.audit_logging_policy,
+            application_config: self.application_config,
+            created_by: self.created_by,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            enabled: self.enabled,
+            system_template: self.system_template,
+            tenant_id: self.tenant_id,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TemplateCreationMode {
     SingleFile,
@@ -788,39 +841,14 @@ rustshare:
 
     /// List all templates.
     pub async fn list_templates(&self, tenant_id: Uuid) -> Result<Vec<Template>, TemplateError> {
-        let rows = sqlx::query_as::<_, Template>(
+        let rows = sqlx::query_as::<_, TemplateRow>(
             "SELECT * FROM templates WHERE tenant_id = $1 ORDER BY name",
         )
         .bind(tenant_id)
         .fetch_all(self.metadata_store.pool())
         .await?;
 
-        let templates: Vec<Template> = rows
-            .into_iter()
-            .map(|row| Template {
-                id: row.id,
-                template_key: row.template_key,
-                name: row.name,
-                application_id: row.application_id,
-                version: row.version,
-                description: row.description,
-                ui_config: row.ui_config,
-                folder_structure: row.folder_structure,
-                default_files: row.default_files,
-                metadata_schema: row.metadata_schema,
-                renderer: row.renderer,
-                visibility_policy: row.visibility_policy,
-                ai_indexing_policy: row.ai_indexing_policy,
-                audit_logging_policy: row.audit_logging_policy,
-                application_config: row.application_config,
-                created_by: row.created_by,
-                created_at: row.created_at,
-                updated_at: row.updated_at,
-                enabled: row.enabled,
-                system_template: row.system_template,
-                tenant_id: row.tenant_id,
-            })
-            .collect();
+        let templates: Vec<Template> = rows.into_iter().map(TemplateRow::into_domain).collect();
 
         Ok(templates)
     }
@@ -831,7 +859,7 @@ rustshare:
         application_id: &str,
         tenant_id: Uuid,
     ) -> Result<Vec<Template>, TemplateError> {
-        let rows = sqlx::query_as::<_, Template>(
+        let rows = sqlx::query_as::<_, TemplateRow>(
             "SELECT * FROM templates WHERE application_id = $1 AND tenant_id = $2 ORDER BY name",
         )
         .bind(application_id)
@@ -839,32 +867,7 @@ rustshare:
         .fetch_all(self.metadata_store.pool())
         .await?;
 
-        let templates: Vec<Template> = rows
-            .into_iter()
-            .map(|row| Template {
-                id: row.id,
-                template_key: row.template_key,
-                name: row.name,
-                application_id: row.application_id,
-                version: row.version,
-                description: row.description,
-                ui_config: row.ui_config,
-                folder_structure: row.folder_structure,
-                default_files: row.default_files,
-                metadata_schema: row.metadata_schema,
-                renderer: row.renderer,
-                visibility_policy: row.visibility_policy,
-                ai_indexing_policy: row.ai_indexing_policy,
-                audit_logging_policy: row.audit_logging_policy,
-                application_config: row.application_config,
-                created_by: row.created_by,
-                created_at: row.created_at,
-                updated_at: row.updated_at,
-                enabled: row.enabled,
-                system_template: row.system_template,
-                tenant_id: row.tenant_id,
-            })
-            .collect();
+        let templates: Vec<Template> = rows.into_iter().map(TemplateRow::into_domain).collect();
 
         Ok(templates)
     }
@@ -875,7 +878,7 @@ rustshare:
         key: &str,
         tenant_id: Uuid,
     ) -> Result<Template, TemplateError> {
-        let row = sqlx::query_as::<_, Template>(
+        let row = sqlx::query_as::<_, TemplateRow>(
             "SELECT * FROM templates WHERE template_key = $1 AND tenant_id = $2",
         )
         .bind(key)
@@ -883,29 +886,7 @@ rustshare:
         .fetch_optional(self.metadata_store.pool())
         .await?;
 
-        let template: Option<Template> = row.map(|row| Template {
-            id: row.id,
-            template_key: row.template_key,
-            name: row.name,
-            application_id: row.application_id,
-            version: row.version,
-            description: row.description,
-            ui_config: row.ui_config,
-            folder_structure: row.folder_structure,
-            default_files: row.default_files,
-            metadata_schema: row.metadata_schema,
-            renderer: row.renderer,
-            visibility_policy: row.visibility_policy,
-            ai_indexing_policy: row.ai_indexing_policy,
-            audit_logging_policy: row.audit_logging_policy,
-            application_config: row.application_config,
-            created_by: row.created_by,
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-            enabled: row.enabled,
-            system_template: row.system_template,
-            tenant_id: row.tenant_id,
-        });
+        let template: Option<Template> = row.map(TemplateRow::into_domain);
 
         template.ok_or_else(|| TemplateError::NotFound(key.to_string()))
     }
@@ -918,13 +899,14 @@ rustshare:
         tenant_id: Uuid,
         tx: &mut Transaction<'_, Postgres>,
     ) -> Result<Template, TemplateError> {
-        let template = sqlx::query_as::<_, Template>(
+        let template = sqlx::query_as::<_, TemplateRow>(
             "SELECT * FROM templates WHERE template_key = $1 AND tenant_id = $2 FOR UPDATE",
         )
         .bind(key)
         .bind(tenant_id)
         .fetch_optional(&mut **tx)
         .await?
+        .map(TemplateRow::into_domain)
         .ok_or_else(|| TemplateError::NotFound(key.to_string()))?;
 
         if let Some(folders) = request.folder_structure.as_ref() {
@@ -1009,14 +991,15 @@ rustshare:
         .execute(&mut **tx)
         .await?;
 
-        sqlx::query_as::<_, Template>(
+        let row = sqlx::query_as::<_, TemplateRow>(
             "SELECT * FROM templates WHERE template_key = $1 AND tenant_id = $2",
         )
         .bind(key)
         .bind(tenant_id)
         .fetch_one(&mut **tx)
         .await
-        .map_err(TemplateError::from)
+        .map_err(TemplateError::from)?;
+        Ok(row.into_domain())
     }
 
     /// Delete a template. Predefined templates cannot be deleted; they are disabled.
@@ -1026,13 +1009,14 @@ rustshare:
         tenant_id: Uuid,
         tx: &mut Transaction<'_, Postgres>,
     ) -> Result<Template, TemplateError> {
-        let template = sqlx::query_as::<_, Template>(
+        let template = sqlx::query_as::<_, TemplateRow>(
             "SELECT * FROM templates WHERE template_key = $1 AND tenant_id = $2 FOR UPDATE",
         )
         .bind(key)
         .bind(tenant_id)
         .fetch_optional(&mut **tx)
         .await?
+        .map(TemplateRow::into_domain)
         .ok_or_else(|| TemplateError::NotFound(key.to_string()))?;
 
         // Prevent deletion of predefined templates
