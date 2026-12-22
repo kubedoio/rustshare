@@ -48,7 +48,7 @@ def verify_attestation(
             continue
         if signer_workflow_ref is not None:
             expected_refs = (signer_workflow_ref,) if isinstance(signer_workflow_ref, str) else signer_workflow_ref
-            if not any(
+            old_identity_matches = any(
                 reference.startswith(f"{repository}/")
                 and "@" in reference.removeprefix(f"{repository}/")
                 and certificate_extensions.get("sourceRepository") == repository
@@ -57,7 +57,17 @@ def verify_attestation(
                 and certificate_extensions.get("sourceRepositoryRef")
                 == reference.removeprefix(f"{repository}/").rsplit("@", 1)[1]
                 for reference in expected_refs
-            ):
+            )
+            current_identity_matches = any(
+                reference.startswith(f"{repository}/")
+                and "@" in reference.removeprefix(f"{repository}/")
+                and certificate.get("subjectAlternativeName") == f"https://github.com/{reference}"
+                and certificate.get("githubWorkflowRepository") == repository
+                and certificate.get("githubWorkflowRef")
+                == reference.removeprefix(f"{repository}/").rsplit("@", 1)[1]
+                for reference in expected_refs
+            )
+            if not old_identity_matches and not current_identity_matches:
                 continue
         predicate = statement.get("predicate", {})
         invocation = (
