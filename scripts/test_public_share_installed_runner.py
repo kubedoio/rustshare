@@ -65,8 +65,11 @@ class PublicShareInstalledRunnerTest(unittest.TestCase):
     def test_owner_ui_share_verifies_and_refreshes_the_root_file_listing(self):
         self.assertIn("adminApi.get('/api/v1/folders/root/contents')", SPEC)
         self.assertIn("file.id === fileId", SPEC)
+        self.assertIn("listedFile.effective_permission ?? 'Admin'", SPEC)
         self.assertIn("response.url().endsWith('/api/v1/folders/root/contents')", SPEC)
         self.assertIn("await page.reload();", SPEC)
+        self.assertIn("await expect(menu).toBeVisible();", SPEC)
+        self.assertIn("await expect(shareAction).toBeVisible();", SPEC)
 
 
 if __name__ == "__main__":
