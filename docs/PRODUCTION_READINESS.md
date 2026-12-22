@@ -1,7 +1,7 @@
 # Production Readiness
 
 > **Status:** pre-release; Customer Alpha qualification in progress
-> **Last updated:** 2026-09-26
+> **Last updated:** 2026-12-22
 > **Launch decision source:** `docs/releases/customer-alpha-gate.yaml`
 
 Elembra is **not currently production-ready**. Repository-level controls are
@@ -154,7 +154,8 @@ Alerting is not a PASS until a real notification route is triggered and observed
 
 ## 7. Known Alpha limitations
 
-- Obsidian/vault sync is excluded while #236 remains open.
+- Obsidian/vault sync is outside the controlled Customer Alpha claim and is not
+  qualified by the Alpha gate.
 - Full account-managed Chat device administration is not part of the first Alpha.
 - Mobile/desktop production clients are excluded.
 - No HA, multi-region or zero-downtime-upgrade claim.

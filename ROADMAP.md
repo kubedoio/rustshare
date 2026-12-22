@@ -1,57 +1,61 @@
-# RustShare Roadmap
+# Elembra Roadmap
 
-This document outlines the public roadmap for RustShare. It is a living document that reflects our current priorities and planned direction.
+This document outlines the public roadmap for Elembra (the GitHub repository is
+still named `rustshare` for historical reasons). It is a living document that
+reflects our current priorities and planned direction, not committed timelines.
 
-## Current Status (Phase 1)
+## Current Status (Controlled Customer Alpha)
 
-RustShare is in late MVP / pre-release. For a detailed snapshot of current maturity, see [docs/STATUS.md](docs/STATUS.md) and [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md).
+Elembra is in **controlled Customer Alpha qualification** and is **not
+production-ready**. The current product is an Application-based sovereign
+business-memory workspace with Files, Notes, Buzz-backed Chat, Memory/Search and
+permission-aware cited Ask.
 
-The project currently focuses on:
+The controlled Alpha supports a single Linux host with Docker Engine + Docker
+Compose, PostgreSQL, and RustFS-compatible object storage, with externally
+terminated HTTPS/WSS. It does not claim Kubernetes, HA, multi-region,
+zero-downtime upgrades, production mobile/desktop clients, or enterprise
+security certification.
 
-- **Web file-sharing** — the most mature component, approximately 94-96% complete
-- **Secure sharing and permissions** — role-based access controls and share links
-- **Admin panel and configuration** — web-based administration and settings
-- **Docker-based deployment** — containerized backend and frontend deployment
+Canonical status and release-gate references:
+
+- [README.md](README.md)
+- [docs/STATUS.md](docs/STATUS.md)
+- [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md)
+- [docs/releases/customer-alpha-gate.yaml](docs/releases/customer-alpha-gate.yaml) —
+  authoritative Customer Alpha evidence and decision record
 
 ## In Progress
 
-The following items are actively being worked on:
+The remaining launch work is mandatory target-environment evidence recorded in
+`docs/releases/customer-alpha-gate.yaml`: clean install from exact published
+artifacts, backup/restore rehearsal, TLS/WSS, OIDC, product/admin smoke including
+offboarding, upgrade/recovery, monitoring/alerting, support-bundle review,
+cross-tenant adversarial campaign, and bounded release security review. A
+mandatory gate that has not been executed is not a PASS.
 
-- **Public Beta readiness** — see
-  [docs/plans/2026-09-30-beta-readiness-plan.md](docs/plans/2026-09-30-beta-readiness-plan.md)
-  and the beta launch decision record
-  [docs/releases/beta-gate.yaml](docs/releases/beta-gate.yaml): hosted beta
-  environment, monitoring/alerting, tester cohort onboarding, and the
-  remaining target-environment evidence campaign
-- Frontend polish and responsive design
-- OIDC production validation
-- Real-world restore drill validation
-- Replication alerting
+## Planned Direction
 
-## Near Term (Next 3-6 months)
-
-- Stable v1.0 release with SemVer versioning
-- TLS/HTTPS deployment guides
-- Complete CI/CD hardening
-- Security audit
-- Mobile responsiveness improvements
-
-## Medium Term (6-12 months)
+Planned directions, without committed dates:
 
 - Kubernetes / Helm deployment options
 - SCIM v2 provisioning support
 - Desktop sync client productionization
-- Enterprise features (audit logs, SSO enhancements)
-
-## Long Term
-
+- Advanced retrieval quality, additional Connector sources, and broader
+  rebuild/audit coverage
 - Mobile applications
-- AI-assisted content features (permission-aware)
-- Federation between RustShare instances
+- Federation between Elembra instances
 
-## Deferred / Postponed
+## Deferred / Out of Scope for the Controlled Alpha
 
-- **Mobile native apps** — postponed until the web experience is stable and v1.0 has shipped
+- Obsidian/vault sync is outside the controlled Customer Alpha claim.
+- Per-device Buzz key administration and safe membership migration remain
+  deferred under #424; the unsafe legacy `rotation_of` activation path is
+  fail-closed pending Buzz-authoritative membership read-back.
+- Reply/thread composer UI remains deferred under #243.
+- Connector/Agent expansion, Object Spaces, HA/Kubernetes and broad architecture
+  refactors (#286/#287) do not block the controlled Alpha.
+- Mobile/desktop are not part of the production claim.
 
 ## How to Influence the Roadmap
 
@@ -61,4 +65,5 @@ We welcome community input. You can influence the roadmap by:
 - Joining discussions on existing issues and pull requests
 - Contributing code, documentation, or design work
 
-For detailed implementation specifications, see the plans in [docs/plans/](docs/plans/) and [docs/superpowers/plans/](docs/superpowers/plans/).
+For detailed implementation specifications, see the plans in
+[docs/plans/](docs/plans/) and [docs/superpowers/plans/](docs/superpowers/plans/).
