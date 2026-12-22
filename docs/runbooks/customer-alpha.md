@@ -146,7 +146,8 @@ restore the pre-upgrade snapshot instead.
 ## Known Alpha limitations
 
 This milestone is a controlled pilot gate, not a general production claim.
-Obsidian/vault sync remains excluded while issue #236 is open. Device
+Obsidian/vault sync is outside the controlled Customer Alpha claim and is not
+qualified by the Alpha gate. Device
 management is limited to encrypted identity export/import; a full device
 administration portal is not part of Alpha.
 

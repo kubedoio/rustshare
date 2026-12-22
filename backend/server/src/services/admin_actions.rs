@@ -1,4 +1,4 @@
-//! Shared persistence helpers for admin audit actions.
+//! Shared admin action audit persistence.
 
 use crate::services::admin_audit_projection::project_audit_detail;
 use sqlx::{Postgres, Transaction};
