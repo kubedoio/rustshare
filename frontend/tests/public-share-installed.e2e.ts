@@ -262,22 +262,40 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 				cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
 			}
 			if (fileId) {
-				const response = await adminApi
-					.delete(`/api/v1/files/${fileId}/permanent`, { headers })
+				const softDelete = await adminApi
+					.delete(`/api/v1/files/${fileId}`, { headers })
 					.catch(() => undefined);
-				cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
+				cleanupSucceeded &&= softDelete?.status() === 204 || softDelete?.status() === 404;
+				if (softDelete?.status() === 204) {
+					const response = await adminApi
+						.delete(`/api/v1/files/${fileId}/permanent`, { headers })
+						.catch(() => undefined);
+					cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
+				}
 			}
 			if (nestedFileId) {
-				const response = await adminApi
-					.delete(`/api/v1/files/${nestedFileId}/permanent`, { headers })
+				const softDelete = await adminApi
+					.delete(`/api/v1/files/${nestedFileId}`, { headers })
 					.catch(() => undefined);
-				cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
+				cleanupSucceeded &&= softDelete?.status() === 204 || softDelete?.status() === 404;
+				if (softDelete?.status() === 204) {
+					const response = await adminApi
+						.delete(`/api/v1/files/${nestedFileId}/permanent`, { headers })
+						.catch(() => undefined);
+					cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
+				}
 			}
 			if (folderId) {
-				const response = await adminApi
-					.delete(`/api/v1/folders/${folderId}/permanent`, { headers })
+				const softDelete = await adminApi
+					.delete(`/api/v1/folders/${folderId}`, { headers })
 					.catch(() => undefined);
-				cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
+				cleanupSucceeded &&= softDelete?.status() === 204 || softDelete?.status() === 404;
+				if (softDelete?.status() === 204) {
+					const response = await adminApi
+						.delete(`/api/v1/folders/${folderId}/permanent`, { headers })
+						.catch(() => undefined);
+					cleanupSucceeded &&= response?.status() === 204 || response?.status() === 404;
+				}
 			}
 		}
 		evidence.synthetic_cleanup =
