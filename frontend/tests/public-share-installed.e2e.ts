@@ -75,9 +75,11 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 		const createFileShareFromOwnerUi = async (localExpiry: string) => {
 			const rootContents = await adminApi.get('/api/v1/folders/root/contents');
 			expect(rootContents.ok()).toBeTruthy();
-			expect(
-				(await rootContents.json()).files.some((file: { id: string }) => file.id === fileId)
-			).toBe(true);
+			const listedFile = (await rootContents.json()).files.find(
+				(file: { id: string; effective_permission?: string }) => file.id === fileId
+			);
+			expect(listedFile).toBeTruthy();
+			expect(listedFile.effective_permission ?? 'Admin').toBe('Admin');
 			const refreshed = page.waitForResponse(
 				(response) =>
 					response.url().endsWith('/api/v1/folders/root/contents') &&
@@ -87,8 +89,14 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 			await refreshed;
 			const fileRow = page.getByRole('row').filter({ hasText: fileName });
 			await expect(fileRow).toHaveCount(1);
-			await fileRow.getByRole('button', { name: 'Actions' }).click();
-			await page.getByRole('menu').getByRole('button', { name: 'Share', exact: true }).click();
+			const actions = fileRow.getByRole('button', { name: 'Actions' });
+			await expect(actions).toBeVisible();
+			await actions.click({ timeout: 10_000 });
+			const menu = page.getByRole('menu');
+			await expect(menu).toBeVisible();
+			const shareAction = menu.getByRole('button', { name: 'Share', exact: true });
+			await expect(shareAction).toBeVisible();
+			await shareAction.click({ timeout: 10_000 });
 			await page.locator('#password').fill(secret);
 			await page.locator('#expires-at').fill(localExpiry);
 			const created = page.waitForResponse(
