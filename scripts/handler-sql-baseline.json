@@ -45,9 +45,7 @@
     "query_scalar:c8e49de8b32d66bd6c18c9dcb754c8dc0a5682b799d50d50398809f7d0a2862b"
   ],
   "backend/server/src/handlers/admin/mod.rs": [
-    "Executor.execute:aa638b028484a4666d899e058d1c60857321c4ddd2b329a803ae822cd0d8fd50",
     "Executor.execute:f2ee7d3055cda71b06cc46d321321db3919d90a318293cfd0ff2980fa9d23453",
-    "query:39ec619369f0d4a067ede2a04323ae70a1a7f6cafb64bf4c204a34810f653366",
     "query:39ec619369f0d4a067ede2a04323ae70a1a7f6cafb64bf4c204a34810f653366"
   ],
   "backend/server/src/handlers/admin/organization_administrators.rs": [],
@@ -96,20 +94,7 @@
     "query_as:1f57fe3475abff6cc6eee7b4d0a94bc413bca4213f1bd865063857b595f7ba89",
     "query_as:4311914ec23180a6132fc094e91573a4e7d7bc53d2c21a486964b9b20830c6dc"
   ],
-  "backend/server/src/handlers/admin/workflows.rs": [
-    "Executor.fetch_one:078961ba422cc8bdfdb000a68a447ba1d69b84ec2c805a7614ae8ad295251aab",
-    "Executor.fetch_one:821bde5c037524ede64b9c4a2cb289e2caa301848153bcb1593a3cd1f2a7f908",
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "Executor.fetch_optional:4cc930d8a4c2ab7f6e59a859c67bb55c2fcc204de182b27b668d16bbae110052",
-    "Executor.fetch_optional:4cc930d8a4c2ab7f6e59a859c67bb55c2fcc204de182b27b668d16bbae110052",
-    "query_as:09a31ba41c7565fa5b31d16dca6421b553d750f4af58716a78e6deab2eb9d98a",
-    "query_as:0ceaa12b743fd6c9c14bc1f983d7f31b109fa014a66ebe84cc959c3d7ecf1ae6",
-    "query_as:cb84186797ae2bf278ec67627df4f3dca34f380ea9663c069f88384dc609d86f",
-    "query_as:e574964645cf1c983bca8af7946db0f914beb5dd46a2f1a002cb53e5e1869394",
-    "query_as:e574964645cf1c983bca8af7946db0f914beb5dd46a2f1a002cb53e5e1869394",
-    "query_scalar:c0861c82628fbc9445d61a0b331b3079fad280d76ebb7e282914e276d8b05176"
-  ],
+  "backend/server/src/handlers/admin/workflows.rs": [],
   "backend/server/src/handlers/ai.rs": [],
   "backend/server/src/handlers/applications.rs": [],
   "backend/server/src/handlers/ask_workspace.rs": [],
