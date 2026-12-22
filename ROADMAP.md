@@ -53,7 +53,7 @@ Planned directions, without committed dates:
 - Per-device Buzz key administration and safe membership migration remain
   deferred under #424; the unsafe legacy `rotation_of` activation path is
   fail-closed pending Buzz-authoritative membership read-back.
-- Reply/thread composer UI remains deferred under #243.
+- Reply/thread composer UI remains deferred.
 - Connector/Agent expansion, Object Spaces, HA/Kubernetes and broad architecture
   refactors (#286/#287) do not block the controlled Alpha.
 - Mobile/desktop are not part of the production claim.
