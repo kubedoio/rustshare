@@ -1,6 +1,6 @@
 # Elembra Project Status
 
-> **Last updated:** 2026-09-26
+> **Last updated:** 2026-12-22
 > **Maturity:** controlled Customer Alpha qualification; **not production-ready**
 
 Elembra has moved beyond the original RustShare MVP architecture. The current
@@ -95,6 +95,20 @@ Current controls include:
 The next release candidate must use the hardened Buzz compatibility baseline and
 pass the same exact-artifact security/product gates before external qualification.
 
+`v0.8.0-alpha.8` is the latest published release (tag `v0.8.0-alpha.8`, source
+commit `218615ffc89b5277717b4689083044e0f647c7be`). Documented
+post-publication release-integrity gaps are tracked by
+[#644](https://github.com/kubedoio/rustshare/issues/644): the live GitHub
+release is currently `isPrerelease:false`; the deployment bundle is attested,
+but the container image has no OCI image attestation and the release as a set is
+not attested; the published bundle-internal `container-images.txt` records the
+qualification-time staging reference rather than the published GHCR
+reference/path. The
+proposed exception or superseding publication is recorded in the
+[v0.8.0-alpha.8 attestation-gap decision](releases/v0.8.0-alpha.8-attestation-gap.md)
+and remains pending maintainer and security-owner sign-off. This status does not
+change the release decision.
+
 ## What still blocks Customer Alpha GO
 
 The authoritative state is `docs/releases/customer-alpha-gate.yaml`. Mandatory
@@ -115,7 +129,8 @@ Until those gates pass, the correct decision remains **NO-GO**.
 
 ## Known exclusions / deferred work
 
-- Obsidian/vault sync is excluded from the first Customer Alpha while #236 is open.
+- Obsidian/vault sync is outside the controlled Customer Alpha claim and is not
+  qualified by the Alpha gate.
 - Per-device Buzz key administration and safe membership migration remain
   deferred under #424. The unsafe legacy `rotation_of` activation path is now
   fail-closed; replacement needs Buzz-authoritative membership read-back.
