@@ -12,9 +12,12 @@ use serde_json::json;
 use sha2::Sha256;
 use uuid::Uuid;
 
-use super::{admin_bad_request, admin_internal_error, admin_not_found, insert_admin_action};
+use super::{admin_bad_request, admin_internal_error, admin_not_found};
 use crate::{
     handlers::{AdminUser, AppError},
+    services::admin_webhooks::{
+        self, DeleteWebhookOutcome, NewWebhook, UpdateWebhookError, WebhookRow, WebhookUpdate,
+    },
     AppState,
 };
 
@@ -34,23 +37,6 @@ const VALID_EVENTS: &[&str] = &[
     "user.disabled",
     "user.deleted",
 ];
-
-// ---------------------------------------------------------------------------
-// Row type
-// ---------------------------------------------------------------------------
-
-#[derive(sqlx::FromRow)]
-struct WebhookRow {
-    id: Uuid,
-    name: String,
-    url: String,
-    secret_enc: Option<String>,
-    enabled: bool,
-    events: Vec<String>,
-    created_by: Option<Uuid>,
-    created_at: chrono::DateTime<chrono::Utc>,
-    updated_at: chrono::DateTime<chrono::Utc>,
-}
 
 // ---------------------------------------------------------------------------
 // Response type
@@ -114,8 +100,6 @@ pub struct UpdateWebhookRequest {
 // Handlers
 // ---------------------------------------------------------------------------
 
-const COLS: &str = "id, name, url, secret_enc, enabled, events, created_by, created_at, updated_at";
-
 /// GET /api/v1/admin/integrations/webhooks
 #[utoipa::path(
     get,
@@ -131,12 +115,9 @@ pub async fn list_webhooks(
     State(state): State<AppState>,
     AdminUser { .. }: AdminUser,
 ) -> Result<Json<Vec<WebhookResponse>>, AppError> {
-    let rows = sqlx::query_as::<_, WebhookRow>(&format!(
-        "SELECT {COLS} FROM webhook_configs ORDER BY created_at DESC"
-    ))
-    .fetch_all(&state.db_pool)
-    .await
-    .map_err(db_error)?;
+    let rows = admin_webhooks::list(&state.db_pool)
+        .await
+        .map_err(db_error)?;
 
     Ok(Json(rows.into_iter().map(WebhookResponse::from).collect()))
 }
@@ -171,34 +152,19 @@ pub async fn create_webhook(
     let secret_enc = encrypt_optional_secret(req.secret.as_deref(), &state)?;
     let enabled = req.enabled.unwrap_or(true);
 
-    let mut tx = state.db_pool.begin().await.map_err(db_error)?;
-    let row = sqlx::query_as::<_, WebhookRow>(&format!(
-        "INSERT INTO webhook_configs (name, url, secret_enc, enabled, events, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING {COLS}"
-    ))
-    .bind(&req.name)
-    .bind(&req.url)
-    .bind(&secret_enc)
-    .bind(enabled)
-    .bind(&req.events)
-    .bind(actor_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(db_error)?;
-
-    let webhook_id = row.id;
-    insert_admin_action(
-        &mut tx,
+    let row = admin_webhooks::create(
+        &state.db_pool,
         actor_id,
-        "webhook.created",
-        Some("webhook"),
-        Some(webhook_id),
-        json!({"name": req.name}),
+        NewWebhook {
+            name: req.name,
+            url: req.url,
+            secret_enc,
+            enabled,
+            events: req.events,
+        },
     )
     .await
     .map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
 
     Ok((StatusCode::CREATED, Json(WebhookResponse::from(row))))
 }
@@ -224,70 +190,50 @@ pub async fn update_webhook(
     Path(webhook_id): Path<Uuid>,
     Json(req): Json<UpdateWebhookRequest>,
 ) -> Result<Json<WebhookResponse>, AppError> {
-    let mut tx = state.db_pool.begin().await.map_err(db_error)?;
-    // Fetch current while holding the transaction used for the update and audit.
-    let current = sqlx::query_as::<_, WebhookRow>(&format!(
-        "SELECT {COLS} FROM webhook_configs WHERE id = $1"
-    ))
-    .bind(webhook_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(db_error)?
-    .ok_or_else(|| admin_not_found("Webhook not found"))?;
-
-    let new_name = req.name.as_deref().unwrap_or(&current.name).to_string();
-    let new_url = req.url.as_deref().unwrap_or(&current.url).to_string();
-    let new_enabled = req.enabled.unwrap_or(current.enabled);
-
-    let new_events = if let Some(ref evts) = req.events {
-        validate_events(evts)?;
-        evts.clone()
-    } else {
-        current.events.clone()
-    };
-
-    // Determine new secret
-    let new_secret_enc = match req.secret.as_deref() {
-        None => current.secret_enc.clone(), // absent = keep
-        Some("") => None,                   // empty string = clear
-        Some(s) => encrypt_optional_secret(Some(s), &state)?,
-    };
-
-    let row = sqlx::query_as::<_, WebhookRow>(&format!(
-        "UPDATE webhook_configs
-         SET name       = $2,
-             url        = $3,
-             secret_enc = $4,
-             enabled    = $5,
-             events     = $6,
-             updated_at = NOW()
-         WHERE id = $1
-         RETURNING {COLS}"
-    ))
-    .bind(webhook_id)
-    .bind(&new_name)
-    .bind(&new_url)
-    .bind(&new_secret_enc)
-    .bind(new_enabled)
-    .bind(&new_events)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(db_error)?
-    .ok_or_else(|| admin_not_found("Webhook not found"))?;
-
-    insert_admin_action(
-        &mut tx,
+    let row = admin_webhooks::update(
+        &state.db_pool,
+        webhook_id,
         actor_id,
-        "webhook.updated",
-        Some("webhook"),
-        Some(webhook_id),
-        json!({"name": new_name}),
+        |current| -> Result<WebhookUpdate, AppError> {
+            let new_name = req.name.as_deref().unwrap_or(&current.name).to_string();
+            let new_url = req.url.as_deref().unwrap_or(&current.url).to_string();
+            let new_enabled = req.enabled.unwrap_or(current.enabled);
+
+            let new_events = if let Some(ref evts) = req.events {
+                validate_events(evts)?;
+                evts.clone()
+            } else {
+                current.events.clone()
+            };
+
+            // Determine new secret
+            let new_secret_enc = match parse_secret_change(req.secret.as_deref()) {
+                SecretChange::Keep => current.secret_enc.clone(), // absent = keep
+                SecretChange::Clear => None,                      // empty string = clear
+                SecretChange::Replace(s) => encrypt_optional_secret(Some(s), &state)?,
+            };
+
+            Ok(WebhookUpdate {
+                name: new_name,
+                url: new_url,
+                secret_enc: new_secret_enc,
+                enabled: new_enabled,
+                events: new_events,
+            })
+        },
     )
     .await
-    .map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
+    .map_err(map_update_error)?;
 
     Ok(Json(WebhookResponse::from(row)))
+}
+
+fn map_update_error(error: UpdateWebhookError<AppError>) -> AppError {
+    match error {
+        UpdateWebhookError::Database(e) => db_error(e),
+        UpdateWebhookError::NotFound => admin_not_found("Webhook not found"),
+        UpdateWebhookError::Rejected(error) => error,
+    }
 }
 
 /// DELETE /api/v1/admin/integrations/webhooks/:id
@@ -308,29 +254,13 @@ pub async fn delete_webhook(
     AdminUser { user_id: actor_id }: AdminUser,
     Path(webhook_id): Path<Uuid>,
 ) -> Result<StatusCode, AppError> {
-    let mut tx = state.db_pool.begin().await.map_err(db_error)?;
-    let result = sqlx::query!("DELETE FROM webhook_configs WHERE id = $1", webhook_id)
-        .execute(&mut *tx)
+    match admin_webhooks::delete(&state.db_pool, webhook_id, actor_id)
         .await
-        .map_err(db_error)?;
-
-    if result.rows_affected() == 0 {
-        return Err(admin_not_found("Webhook not found"));
+        .map_err(db_error)?
+    {
+        DeleteWebhookOutcome::Deleted => Ok(StatusCode::NO_CONTENT),
+        DeleteWebhookOutcome::NotFound => Err(admin_not_found("Webhook not found")),
     }
-
-    insert_admin_action(
-        &mut tx,
-        actor_id,
-        "webhook.deleted",
-        Some("webhook"),
-        Some(webhook_id),
-        json!({}),
-    )
-    .await
-    .map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
-
-    Ok(StatusCode::NO_CONTENT)
 }
 
 /// POST /api/v1/admin/integrations/webhooks/:id/test
@@ -355,14 +285,10 @@ pub async fn test_webhook(
     Path(webhook_id): Path<Uuid>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     // Fetch webhook
-    let webhook = sqlx::query_as::<_, WebhookRow>(&format!(
-        "SELECT {COLS} FROM webhook_configs WHERE id = $1"
-    ))
-    .bind(webhook_id)
-    .fetch_optional(&state.db_pool)
-    .await
-    .map_err(db_error)?
-    .ok_or_else(|| admin_not_found("Webhook not found"))?;
+    let webhook = admin_webhooks::get(&state.db_pool, webhook_id)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| admin_not_found("Webhook not found"))?;
 
     // Build payload
     let now_secs = std::time::SystemTime::now()
@@ -416,6 +342,20 @@ pub async fn test_webhook(
 // Helpers
 // ---------------------------------------------------------------------------
 
+enum SecretChange<'a> {
+    Keep,
+    Clear,
+    Replace(&'a str),
+}
+
+fn parse_secret_change(secret: Option<&str>) -> SecretChange<'_> {
+    match secret {
+        None => SecretChange::Keep,
+        Some("") => SecretChange::Clear,
+        Some(secret) => SecretChange::Replace(secret),
+    }
+}
+
 #[allow(clippy::result_large_err)]
 fn validate_events(events: &[String]) -> Result<(), AppError> {
     if events.is_empty() {
@@ -447,4 +387,76 @@ fn encrypt_optional_secret(
 fn db_error(e: sqlx::Error) -> AppError {
     tracing::error!("Database error: {:?}", e);
     admin_internal_error("Database error")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{TimeZone, Utc};
+
+    fn sample_row(secret_enc: Option<&str>, created_by: Option<Uuid>) -> WebhookRow {
+        let timestamp = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+        WebhookRow {
+            id: Uuid::from_u128(1),
+            name: "Audit hook".to_string(),
+            url: "https://example.test/hook".to_string(),
+            secret_enc: secret_enc.map(str::to_string),
+            enabled: true,
+            events: vec!["file.uploaded".to_string()],
+            created_by,
+            created_at: timestamp,
+            updated_at: timestamp,
+        }
+    }
+
+    #[test]
+    fn response_masks_stored_secret_and_maps_identifiers() {
+        let creator = Uuid::from_u128(2);
+        let response = WebhookResponse::from(sample_row(Some("encrypted"), Some(creator)));
+
+        assert_eq!(response.id, Uuid::from_u128(1).to_string());
+        assert_eq!(response.secret.as_deref(), Some("***"));
+        assert_eq!(response.created_by, Some(creator.to_string()));
+        assert_eq!(response.events, vec!["file.uploaded".to_string()]);
+    }
+
+    #[test]
+    fn response_leaves_unset_secret_and_creator_null() {
+        let response = WebhookResponse::from(sample_row(None, None));
+
+        assert_eq!(response.secret, None);
+        assert_eq!(response.created_by, None);
+    }
+
+    #[test]
+    fn validate_events_accepts_supported_events() {
+        let events: Vec<String> = VALID_EVENTS.iter().map(|event| event.to_string()).collect();
+        assert!(validate_events(&events).is_ok());
+    }
+
+    #[test]
+    fn validate_events_rejects_empty_and_unknown_events() {
+        match validate_events(&[]) {
+            Err(AppError::BadRequest(message)) => {
+                assert_eq!(message, "events array must not be empty")
+            }
+            other => panic!("expected bad request, got {other:?}"),
+        }
+        match validate_events(&["file.uploaded".to_string(), "unknown.event".to_string()]) {
+            Err(AppError::BadRequest(message)) => {
+                assert_eq!(message, "Unknown event type: unknown.event")
+            }
+            other => panic!("expected bad request, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_secret_change_preserves_patch_semantics() {
+        assert!(matches!(parse_secret_change(None), SecretChange::Keep));
+        assert!(matches!(parse_secret_change(Some("")), SecretChange::Clear));
+        match parse_secret_change(Some("secret")) {
+            SecretChange::Replace(secret) => assert_eq!(secret, "secret"),
+            _ => panic!("expected replace"),
+        }
+    }
 }
