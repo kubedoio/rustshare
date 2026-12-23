@@ -7,11 +7,11 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use rustshare_core::domain::{
     CalendarEvent, CalendarImportJob, CalendarOauthState, CalendarSource, CalendarSyncState, File,
-    FileVersion, Folder, MailAccount, MailAccountId, MailAttachment, MailImportJob,
-    MailImportJobId, MailLink, MailLinkId, MailMessage, MailMessageId, MailMessagePart,
-    MailSmtpSettings, MailSortOrder, OidcLoginState, ReplicationJob, ReplicationJobStatus,
-    ReplicationState, ReplicationTarget, Share, SharePermissions, User, UserId, UserSession, Vault,
-    VaultDevice, VaultFile, VaultWritePolicy,
+    FileId, FileVersion, Folder, FolderId, MailAccount, MailAccountId, MailAttachment,
+    MailImportJob, MailImportJobId, MailLink, MailLinkId, MailMessage, MailMessageId,
+    MailMessagePart, MailSmtpSettings, MailSortOrder, OidcLoginState, ReplicationJob,
+    ReplicationJobStatus, ReplicationState, ReplicationTarget, Share, SharePermissions, User,
+    UserId, UserSession, Vault, VaultDevice, VaultFile, VaultWritePolicy,
 };
 use rustshare_core::services::VaultSyncError;
 use rustshare_core::validation::escape_ilike;
@@ -41,6 +41,80 @@ pub struct MetadataStore {
 pub struct MemoryReconcileFile {
     pub file: File,
     pub owner_available: bool,
+}
+
+/// SQLx row projection for the `files` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct FileRow {
+    id: FileId,
+    name: String,
+    path: String,
+    content_hash: String,
+    size: i64,
+    mime_type: String,
+    parent_folder_id: Option<FolderId>,
+    owner_id: UserId,
+    current_version: i32,
+    created_at: DateTime<Utc>,
+    modified_at: DateTime<Utc>,
+    starred_at: Option<DateTime<Utc>>,
+    deleted_at: Option<DateTime<Utc>>,
+    tenant_id: Uuid,
+}
+
+impl FileRow {
+    fn into_domain(self) -> File {
+        File {
+            id: self.id,
+            name: self.name,
+            path: self.path,
+            content_hash: self.content_hash,
+            size: self.size,
+            mime_type: self.mime_type,
+            parent_folder_id: self.parent_folder_id,
+            owner_id: self.owner_id,
+            current_version: self.current_version,
+            created_at: self.created_at,
+            modified_at: self.modified_at,
+            starred_at: self.starred_at,
+            deleted_at: self.deleted_at,
+            tenant_id: self.tenant_id,
+        }
+    }
+}
+
+/// SQLx row projection for the `folders` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct FolderRow {
+    id: FolderId,
+    name: String,
+    path: String,
+    parent_folder_id: Option<FolderId>,
+    owner_id: UserId,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    starred_at: Option<DateTime<Utc>>,
+    deleted_at: Option<DateTime<Utc>>,
+    tenant_id: Uuid,
+    ancestor_ids: Option<Vec<FolderId>>,
+}
+
+impl FolderRow {
+    fn into_domain(self) -> Folder {
+        Folder {
+            id: self.id,
+            name: self.name,
+            path: self.path,
+            parent_folder_id: self.parent_folder_id,
+            owner_id: self.owner_id,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            starred_at: self.starred_at,
+            deleted_at: self.deleted_at,
+            tenant_id: self.tenant_id,
+            ancestor_ids: self.ancestor_ids,
+        }
+    }
 }
 
 /// Identity of a stored recurring-event override: the `source_id` the mirrored
@@ -2834,14 +2908,14 @@ impl MetadataStore {
     /// Find file by ID (owner-filtered)
     pub async fn find_file_by_id(&self, id: Uuid, owner_id: Uuid) -> Result<Option<File>> {
         let file = sqlx::query_as!(
-            File,
+            FileRow,
             r#"SELECT id, name, path, size, mime_type, content_hash, owner_id, parent_folder_id, current_version, created_at, modified_at, starred_at, deleted_at, tenant_id FROM files WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL"#,
             id,
             owner_id
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(file)
+        Ok(file.map(FileRow::into_domain))
     }
 
     /// Find a live file by ID within its tenant, regardless of owner.
@@ -2850,14 +2924,14 @@ impl MetadataStore {
         id: Uuid,
         tenant_id: Uuid,
     ) -> Result<Option<File>> {
-        sqlx::query_as::<_, File>(
+        let file = sqlx::query_as::<_, FileRow>(
             "SELECT id, name, path, size, mime_type, content_hash, owner_id, parent_folder_id, current_version, created_at, modified_at, starred_at, deleted_at, tenant_id FROM files WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
         )
         .bind(id)
         .bind(tenant_id)
         .fetch_optional(&self.pool)
-        .await
-        .map_err(Into::into)
+        .await?;
+        Ok(file.map(FileRow::into_domain))
     }
 
     /// Find file by ID without owner check.
@@ -2866,13 +2940,13 @@ impl MetadataStore {
     /// endpoints or other cases where the caller has already verified access.
     pub async fn find_file_by_id_unchecked(&self, id: Uuid) -> Result<Option<File>> {
         let file = sqlx::query_as!(
-            File,
+            FileRow,
             r#"SELECT id, name, path, size, mime_type, content_hash, owner_id, parent_folder_id, current_version, created_at, modified_at, starred_at, deleted_at, tenant_id FROM files WHERE id = $1 AND deleted_at IS NULL"#,
             id
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(file)
+        Ok(file.map(FileRow::into_domain))
     }
 
     /// Tenant-scoped name/path keyword search over live files (candidates only;
@@ -2950,7 +3024,7 @@ impl MetadataStore {
     /// Find a file by its canonical path for a specific owner.
     pub async fn find_file_by_path(&self, path: &str, owner_id: Uuid) -> Result<Option<File>> {
         let file = sqlx::query_as!(
-            File,
+            FileRow,
             r#"
             SELECT id, name, path, size, mime_type, content_hash, owner_id, parent_folder_id, current_version, created_at, modified_at, starred_at, deleted_at, tenant_id
             FROM files
@@ -2961,7 +3035,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(file)
+        Ok(file.map(FileRow::into_domain))
     }
 
     /// Update a file in the projection table inside a transaction.
@@ -3096,7 +3170,7 @@ impl MetadataStore {
         tenant_id: Uuid,
     ) -> Result<Vec<File>> {
         let files = sqlx::query_as!(
-            File,
+            FileRow,
             r#"
             SELECT id, name, path, size, mime_type, content_hash, owner_id, parent_folder_id, current_version, created_at, modified_at, starred_at, deleted_at, tenant_id
             FROM files
@@ -3112,7 +3186,7 @@ impl MetadataStore {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(files)
+        Ok(files.into_iter().map(FileRow::into_domain).collect())
     }
 
     /// Page all tenant Files rows, including soft-deleted rows, for Memory
@@ -3206,7 +3280,7 @@ impl MetadataStore {
         tenant_id: Uuid,
     ) -> Result<Vec<File>> {
         let files = sqlx::query_as!(
-            File,
+            FileRow,
             r#"
             SELECT id, name, path, size, mime_type, content_hash, owner_id, parent_folder_id, current_version, created_at, modified_at, starred_at, deleted_at, tenant_id
             FROM files
@@ -3220,7 +3294,7 @@ impl MetadataStore {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(files)
+        Ok(files.into_iter().map(FileRow::into_domain).collect())
     }
 
     /// Find all non-deleted files that belong to any of the given folders.
@@ -3230,7 +3304,7 @@ impl MetadataStore {
         owner_id: Uuid,
         tenant_id: Uuid,
     ) -> Result<Vec<File>> {
-        let files = sqlx::query_as::<_, File>(
+        let files = sqlx::query_as::<_, FileRow>(
             r#"
             SELECT
                 id, name, path, size, mime_type, content_hash,
@@ -3249,7 +3323,7 @@ impl MetadataStore {
         .bind(folder_ids)
         .fetch_all(&self.pool)
         .await?;
-        Ok(files)
+        Ok(files.into_iter().map(FileRow::into_domain).collect())
     }
 
     pub async fn set_file_starred(&self, id: Uuid, owner_id: Uuid, starred: bool) -> Result<bool> {
@@ -4076,7 +4150,7 @@ impl MetadataStore {
     /// Find folder by ID
     pub async fn find_folder_by_id(&self, id: Uuid, owner_id: Uuid) -> Result<Option<Folder>> {
         let folder = sqlx::query_as!(
-            Folder,
+            FolderRow,
             r#"
             SELECT id, name, path, parent_folder_id, owner_id, created_at, updated_at, starred_at, deleted_at, tenant_id,
                    NULL::uuid[] as "ancestor_ids: _"
@@ -4089,7 +4163,7 @@ impl MetadataStore {
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(folder)
+        Ok(folder.map(FolderRow::into_domain))
     }
 
     /// Find a folder by ID without owner filtering.
@@ -4098,7 +4172,7 @@ impl MetadataStore {
     /// resolution or other cases where the caller has already verified access.
     pub async fn find_folder_by_id_unchecked(&self, id: Uuid) -> Result<Option<Folder>> {
         let folder = sqlx::query_as!(
-            Folder,
+            FolderRow,
             r#"
             SELECT id, name, path, parent_folder_id, owner_id, created_at, updated_at, starred_at, deleted_at, tenant_id,
                    NULL::uuid[] as "ancestor_ids: _"
@@ -4110,13 +4184,13 @@ impl MetadataStore {
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(folder)
+        Ok(folder.map(FolderRow::into_domain))
     }
 
     /// Find a folder by its canonical path for a specific owner.
     pub async fn find_folder_by_path(&self, path: &str, owner_id: Uuid) -> Result<Option<Folder>> {
         let folder = sqlx::query_as!(
-            Folder,
+            FolderRow,
             r#"
             SELECT id, name, path, parent_folder_id, owner_id, created_at, updated_at, starred_at, deleted_at, tenant_id,
                    NULL::uuid[] as "ancestor_ids: _"
@@ -4129,7 +4203,7 @@ impl MetadataStore {
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(folder)
+        Ok(folder.map(FolderRow::into_domain))
     }
 
     /// Update a folder in the projection table inside a transaction.
@@ -4255,7 +4329,7 @@ impl MetadataStore {
         tenant_id: Uuid,
     ) -> Result<Vec<Folder>> {
         let folders = sqlx::query_as!(
-            Folder,
+            FolderRow,
             r#"
             SELECT id, name, path, parent_folder_id, owner_id, created_at, updated_at, starred_at, deleted_at, tenant_id,
                    NULL::uuid[] as "ancestor_ids: _"
@@ -4273,7 +4347,7 @@ impl MetadataStore {
         .fetch_all(&self.pool)
         .await?;
 
-        Ok(folders)
+        Ok(folders.into_iter().map(FolderRow::into_domain).collect())
     }
 
     /// List folders by parent folder regardless of owner.
@@ -4286,7 +4360,7 @@ impl MetadataStore {
         tenant_id: Uuid,
     ) -> Result<Vec<Folder>> {
         let folders = sqlx::query_as!(
-            Folder,
+            FolderRow,
             r#"
             SELECT id, name, path, parent_folder_id, owner_id, created_at, updated_at, starred_at, deleted_at, tenant_id,
                    NULL::uuid[] as "ancestor_ids: _"
@@ -4302,7 +4376,7 @@ impl MetadataStore {
         .fetch_all(&self.pool)
         .await?;
 
-        Ok(folders)
+        Ok(folders.into_iter().map(FolderRow::into_domain).collect())
     }
 
     /// List folders with share counts
@@ -5277,7 +5351,7 @@ impl MetadataStore {
         folder_id: Uuid,
         tenant_id: Uuid,
     ) -> Result<Vec<Folder>> {
-        let rows = sqlx::query_as::<_, Folder>(
+        let rows = sqlx::query_as::<_, FolderRow>(
             r#"
             WITH RECURSIVE folder_tree AS (
                 SELECT id, name, path, parent_folder_id, owner_id, created_at,
@@ -5302,7 +5376,7 @@ impl MetadataStore {
         .bind(tenant_id)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows)
+        Ok(rows.into_iter().map(FolderRow::into_domain).collect())
     }
 
     /// Create a new share link for a file
@@ -5797,7 +5871,7 @@ impl MetadataStore {
     /// List all markdown files for a user across their entire library.
     pub async fn list_all_folders(&self, owner_id: Uuid, tenant_id: Uuid) -> Result<Vec<Folder>> {
         let folders = sqlx::query_as!(
-            Folder,
+            FolderRow,
             r#"
             SELECT id, name, path, parent_folder_id, owner_id, created_at, updated_at, starred_at, deleted_at, tenant_id,
                 NULL::uuid[] as "ancestor_ids: _"
@@ -5813,7 +5887,7 @@ impl MetadataStore {
         .fetch_all(&self.pool)
         .await?;
 
-        Ok(folders)
+        Ok(folders.into_iter().map(FolderRow::into_domain).collect())
     }
 
     pub async fn list_all_markdown_files(
@@ -5822,7 +5896,7 @@ impl MetadataStore {
         tenant_id: Uuid,
     ) -> Result<Vec<File>> {
         let files = sqlx::query_as!(
-            File,
+            FileRow,
             r#"
             SELECT id, name, path, size, mime_type, content_hash, owner_id, parent_folder_id, current_version, created_at, modified_at, starred_at, deleted_at, tenant_id
             FROM files
@@ -5838,7 +5912,7 @@ impl MetadataStore {
         .fetch_all(&self.pool)
         .await?;
 
-        Ok(files)
+        Ok(files.into_iter().map(FileRow::into_domain).collect())
     }
 
     /// Find the organization (tenant) a group belongs to, if the group exists.
@@ -9322,6 +9396,91 @@ mod tests {
         assert_eq!(require_sole_enabled_admin(&[admin_id]).unwrap(), admin_id);
         assert!(require_sole_enabled_admin(&[]).is_err());
         assert!(require_sole_enabled_admin(&[admin_id, Uuid::new_v4()]).is_err());
+    }
+
+    #[test]
+    fn file_row_maps_all_fields_to_domain() {
+        let created_at = Utc::now();
+        let modified_at = created_at + chrono::Duration::seconds(1);
+        let starred_at = Some(created_at + chrono::Duration::seconds(2));
+        let deleted_at = Some(created_at + chrono::Duration::seconds(3));
+        let id = Uuid::new_v4();
+        let parent_folder_id = Some(Uuid::new_v4());
+        let owner_id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let row = FileRow {
+            id,
+            name: "document.pdf".to_string(),
+            path: "/Documents/document.pdf".to_string(),
+            content_hash: "abc123".to_string(),
+            size: 1024,
+            mime_type: "application/pdf".to_string(),
+            parent_folder_id,
+            owner_id,
+            current_version: 3,
+            created_at,
+            modified_at,
+            starred_at,
+            deleted_at,
+            tenant_id,
+        };
+
+        let file = row.into_domain();
+
+        assert_eq!(file.id, id);
+        assert_eq!(file.name, "document.pdf");
+        assert_eq!(file.path, "/Documents/document.pdf");
+        assert_eq!(file.content_hash, "abc123");
+        assert_eq!(file.size, 1024);
+        assert_eq!(file.mime_type, "application/pdf");
+        assert_eq!(file.parent_folder_id, parent_folder_id);
+        assert_eq!(file.owner_id, owner_id);
+        assert_eq!(file.current_version, 3);
+        assert_eq!(file.created_at, created_at);
+        assert_eq!(file.modified_at, modified_at);
+        assert_eq!(file.starred_at, starred_at);
+        assert_eq!(file.deleted_at, deleted_at);
+        assert_eq!(file.tenant_id, tenant_id);
+    }
+
+    #[test]
+    fn folder_row_maps_all_fields_to_domain() {
+        let created_at = Utc::now();
+        let updated_at = created_at + chrono::Duration::seconds(1);
+        let starred_at = Some(created_at + chrono::Duration::seconds(2));
+        let deleted_at = Some(created_at + chrono::Duration::seconds(3));
+        let id = Uuid::new_v4();
+        let parent_folder_id = Some(Uuid::new_v4());
+        let owner_id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let ancestor_ids = Some(vec![Uuid::new_v4(), Uuid::new_v4()]);
+        let row = FolderRow {
+            id,
+            name: "Documents".to_string(),
+            path: "/Documents".to_string(),
+            parent_folder_id,
+            owner_id,
+            created_at,
+            updated_at,
+            starred_at,
+            deleted_at,
+            tenant_id,
+            ancestor_ids: ancestor_ids.clone(),
+        };
+
+        let folder = row.into_domain();
+
+        assert_eq!(folder.id, id);
+        assert_eq!(folder.name, "Documents");
+        assert_eq!(folder.path, "/Documents");
+        assert_eq!(folder.parent_folder_id, parent_folder_id);
+        assert_eq!(folder.owner_id, owner_id);
+        assert_eq!(folder.created_at, created_at);
+        assert_eq!(folder.updated_at, updated_at);
+        assert_eq!(folder.starred_at, starred_at);
+        assert_eq!(folder.deleted_at, deleted_at);
+        assert_eq!(folder.tenant_id, tenant_id);
+        assert_eq!(folder.ancestor_ids, ancestor_ids);
     }
 
     #[tokio::test]

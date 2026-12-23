@@ -8,7 +8,7 @@ use super::{FolderId, UserId};
 ///
 /// Folders form a tree structure where each folder can have a parent folder.
 /// The root folder has no parent.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow, utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct Folder {
     #[schema(value_type = Uuid)]
     pub id: FolderId,
