@@ -7,12 +7,74 @@ use crate::services::organization_administrators::{
     lock_tenant_admin_grants, removal_would_leave_no_enabled_admin, revoke_for_scim_lifecycle,
 };
 use crate::user_disable::{set_user_disabled_at, DisableUserTarget};
-use rustshare_core::domain::User;
+use chrono::{DateTime, Utc};
+use rustshare_core::domain::{DashboardConfig, Theme, User, UserId};
 use rustshare_core::services::{GroupRecord, ScimRepository, ScimRepositoryError};
 use sqlx::PgPool;
 use std::future::Future;
 use std::sync::Arc;
 use uuid::Uuid;
+
+fn decode_error(message: impl Into<String>) -> sqlx::Error {
+    sqlx::Error::Decode(Box::new(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        message.into(),
+    )))
+}
+
+/// SQLx row projection for the `users` table in SCIM lookups.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct UserRow {
+    id: UserId,
+    username: String,
+    display_name: String,
+    password_hash: String,
+    email: String,
+    is_admin: bool,
+    storage_quota: i64,
+    theme: String,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    disabled_at: Option<DateTime<Utc>>,
+    name: Option<String>,
+    surname: Option<String>,
+    avatar_path: Option<String>,
+    email_sharing_enabled: bool,
+    trash_retention_days: Option<i32>,
+    tenant_id: Uuid,
+    dashboard_config: sqlx::types::Json<DashboardConfig>,
+}
+
+impl UserRow {
+    fn into_domain(self) -> sqlx::Result<User> {
+        let theme = self
+            .theme
+            .parse::<Theme>()
+            .map_err(|error| decode_error(format!("invalid theme `{}`: {error}", self.theme)))?;
+        let dashboard_config = self.dashboard_config.0;
+
+        Ok(User {
+            id: self.id,
+            username: self.username,
+            display_name: self.display_name,
+            password_hash: self.password_hash,
+            email: self.email,
+            is_admin: self.is_admin,
+            storage_quota: self.storage_quota,
+            theme,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            disabled_at: self.disabled_at,
+            name: self.name,
+            surname: self.surname,
+            avatar_path: self.avatar_path,
+            email_sharing_enabled: self.email_sharing_enabled,
+            trash_retention_days: self.trash_retention_days,
+            tenant_id: self.tenant_id,
+            dashboard_config,
+        })
+    }
+}
 
 fn repository_error(error: sqlx::Error) -> ScimRepositoryError {
     ScimRepositoryError::Database(error.to_string())
@@ -130,7 +192,7 @@ impl ScimRepository for ScimRepositoryImpl {
         external_id: &str,
     ) -> Result<Option<User>, ScimRepositoryError> {
         let row = sqlx::query_as!(
-            User,
+            UserRow,
             r#"
             SELECT id, username, display_name, password_hash, email, is_admin,
                    storage_quota, theme as "theme: _", created_at, updated_at, disabled_at,
@@ -146,7 +208,9 @@ impl ScimRepository for ScimRepositoryImpl {
         .into_repository_result()
         .await?;
 
-        Ok(row)
+        row.map(UserRow::into_domain)
+            .transpose()
+            .map_err(repository_error)
     }
 
     async fn create_user(&self, user: &User, external_id: &str) -> Result<(), ScimRepositoryError> {

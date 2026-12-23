@@ -374,9 +374,8 @@ pub enum IntegrationPublishError {
 
 /// Object-safe seam between services and the integration-event publisher.
 ///
-/// The concrete transaction type is supplied at the call site, e.g.
-/// `Arc<dyn IntegrationEventPublisher<sqlx::Transaction<'static, sqlx::Postgres>>>`.
-/// The storage layer implements this for its outbox store; services call it
+/// The concrete transaction type is supplied by the storage layer at the call
+/// site. The storage layer implements this for its outbox store; services call it
 /// inside their open transaction so a source mutation can never commit
 /// without its durable integration event.
 #[async_trait::async_trait]

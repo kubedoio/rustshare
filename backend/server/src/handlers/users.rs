@@ -835,7 +835,7 @@ pub async fn get_dashboard_config(
     AuthenticatedUser { user_id, .. }: AuthenticatedUser,
 ) -> Result<Response, AppError> {
     match state.metadata_store.find_user_by_id(user_id).await {
-        Ok(Some(user)) => Ok((StatusCode::OK, Json(user.dashboard_config.0)).into_response()),
+        Ok(Some(user)) => Ok((StatusCode::OK, Json(user.dashboard_config)).into_response()),
         Ok(None) => Err(AppError::not_found("User not found")),
         Err(e) => {
             tracing::error!("Failed to get dashboard config: {:?}", e);

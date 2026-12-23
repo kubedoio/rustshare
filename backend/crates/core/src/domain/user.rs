@@ -5,10 +5,7 @@ use uuid::Uuid;
 use super::UserId;
 
 /// User theme preference
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, Default, utoipa::ToSchema,
-)]
-#[sqlx(type_name = "text", rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
     Light,
@@ -70,7 +67,7 @@ impl Default for DashboardConfig {
 ///
 /// Note: The `username` field is used for login and is distinct from `email`.
 /// This allows users to have a stable login identifier separate from their email address.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow, utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct User {
     #[schema(value_type = Uuid)]
     pub id: UserId,
@@ -103,7 +100,7 @@ pub struct User {
     pub tenant_id: Uuid,
     /// User's dashboard configuration
     #[schema(value_type = DashboardConfig)]
-    pub dashboard_config: sqlx::types::Json<DashboardConfig>,
+    pub dashboard_config: DashboardConfig,
 }
 
 impl User {
@@ -135,7 +132,7 @@ impl User {
             email_sharing_enabled: true,
             trash_retention_days: Some(30),
             tenant_id,
-            dashboard_config: sqlx::types::Json(DashboardConfig::default()),
+            dashboard_config: DashboardConfig::default(),
         }
     }
 

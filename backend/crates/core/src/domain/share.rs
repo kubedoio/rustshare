@@ -14,10 +14,7 @@ pub enum ShareTypeError {
 }
 
 /// Permission level for a share link.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, utoipa::ToSchema,
-)]
-#[sqlx(type_name = "TEXT")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub enum SharePermissions {
     /// Read-only access (download files, view folder contents)
     View,
@@ -71,7 +68,7 @@ pub enum ShareType {
 ///
 /// Supports both public shares (anonymous access via token), user shares
 /// (authenticated user-to-user sharing), and group shares (access via group membership).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow, utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct Share {
     #[schema(value_type = Uuid)]
     pub id: ShareId,

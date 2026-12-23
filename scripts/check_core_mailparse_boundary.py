@@ -8,7 +8,21 @@ import tomllib
 from pathlib import Path
 
 
-FORBIDDEN = ("mailparse", "reqwest", "lettre", "image")
+FORBIDDEN = ("mailparse", "reqwest", "lettre", "image", "sqlx")
+
+SQLX_FREE_DOMAINS = (
+    "backend/crates/core/src/domain/thumbnail.rs",
+    "backend/crates/core/src/domain/device_token.rs",
+    "backend/crates/core/src/domain/mail_account.rs",
+    "backend/crates/core/src/domain/mail_link.rs",
+    "backend/crates/core/src/domain/mail_message.rs",
+    "backend/crates/core/src/domain/calendar.rs",
+    "backend/crates/core/src/domain/vault.rs",
+    "backend/crates/core/src/domain/notification.rs",
+    "backend/crates/core/src/domain/share.rs",
+    "backend/crates/core/src/domain/tenant_config.rs",
+    "backend/crates/core/src/domain/user.rs",
+)
 
 
 def import_pattern(name: str) -> re.Pattern[str]:
@@ -69,12 +83,17 @@ def violations(
     manifest: str, sources: dict[str, str], workspace_manifest: str = ""
 ) -> list[str]:
     errors = []
+    sqlx_handled: set[str] = set()
     workspace = tomllib.loads(workspace_manifest).get("workspace", {})
     workspace_dependencies = workspace.get("dependencies", {})
     parsed_manifest = tomllib.loads(manifest)
     for package_name in FORBIDDEN:
         if has_dependency(parsed_manifest, workspace_dependencies, package_name):
             errors.append(f"rustshare-core/Cargo.toml declares {package_name}")
+        if package_name == "sqlx":
+            # SQLx imports are reported below after the more specific checks so
+            # existing policy errors are not duplicated.
+            continue
         pattern = import_pattern(package_name)
         errors.extend(
             f"{name} imports {package_name}"
@@ -94,8 +113,20 @@ def violations(
         ),
         "",
     )
+    folder_service_name = next(
+        (
+            name
+            for name in sources
+            if name.replace("\\", "/").endswith(
+                "backend/crates/core/src/services/folder_service.rs"
+            )
+        ),
+        None,
+    )
     if re.search(r"\bsqlx\s*::\s*Error\b|\bidx_folders_unique_name\b", folder_service):
         errors.append("FolderService contains SQLx-specific duplicate-name handling")
+        if folder_service_name is not None:
+            sqlx_handled.add(folder_service_name)
     share_service = next(
         (
             source
@@ -106,11 +137,23 @@ def violations(
         ),
         "",
     )
+    share_service_name = next(
+        (
+            name
+            for name in sources
+            if name.replace("\\", "/").endswith(
+                "backend/crates/core/src/services/share_service.rs"
+            )
+        ),
+        None,
+    )
     notification_repo = re.search(
         r"\bpub trait ShareNotificationRepo\b[\s\S]*?}", share_service
     )
     if notification_repo and re.search(r"\bsqlx\s*::\s*Error\b", notification_repo.group()):
         errors.append("ShareNotificationRepo exposes a SQLx-specific error")
+        if share_service_name is not None:
+            sqlx_handled.add(share_service_name)
     scim_v2_service = next(
         (
             source
@@ -121,6 +164,16 @@ def violations(
         ),
         "",
     )
+    scim_v2_service_name = next(
+        (
+            name
+            for name in sources
+            if name.replace("\\", "/").endswith(
+                "backend/crates/core/src/services/scim_v2_service.rs"
+            )
+        ),
+        None,
+    )
     for record_name in ("ScimV2GroupRecord", "ScimV2UserRecord"):
         record = re.search(
             rf"#\[derive\(([^]]*)\)\]\s*pub struct {record_name}\b",
@@ -128,6 +181,8 @@ def violations(
         )
         if record and re.search(r"\bsqlx\s*::\s*FromRow\b", record.group(1)):
             errors.append(f"{record_name} derives the SQLx row decoder in Core")
+            if scim_v2_service_name is not None:
+                sqlx_handled.add(scim_v2_service_name)
     thumbnail_service = next(
         (
             source
@@ -138,26 +193,33 @@ def violations(
         ),
         "",
     )
+    thumbnail_service_name = next(
+        (
+            name
+            for name in sources
+            if name.replace("\\", "/").endswith(
+                "backend/crates/core/src/services/thumbnail_service.rs"
+            )
+        ),
+        None,
+    )
     if re.search(r"\bsqlx\s*::|\bPgPool\b", thumbnail_service):
         errors.append("ThumbnailService contains SQLx persistence")
-    sqlx_free_domains = (
-        "backend/crates/core/src/domain/thumbnail.rs",
-        "backend/crates/core/src/domain/device_token.rs",
-        "backend/crates/core/src/domain/mail_account.rs",
-        "backend/crates/core/src/domain/mail_link.rs",
-        "backend/crates/core/src/domain/mail_message.rs",
-        "backend/crates/core/src/domain/calendar.rs",
-    )
+        if thumbnail_service_name is not None:
+            sqlx_handled.add(thumbnail_service_name)
     for name, source in sources.items():
         path = name.replace("\\", "/")
-        if path.endswith(sqlx_free_domains) and import_pattern("sqlx").search(source):
+        if path.endswith(SQLX_FREE_DOMAINS) and import_pattern("sqlx").search(source):
             errors.append(f"{path} depends on SQLx")
+            sqlx_handled.add(name)
     if re.search(
         r"\buse\b[^;]*\bsqlx\b|\bextern\s+crate\s+(?:r#)?sqlx\b|"
         r"\bsqlx\s*::\s*Error\b|\b23505\b",
         scim_v2_service,
     ):
         errors.append("ScimV2 Core contract exposes SQLx errors")
+        if scim_v2_service_name is not None:
+            sqlx_handled.add(scim_v2_service_name)
     scim_service = next(
         (
             source
@@ -174,6 +236,24 @@ def violations(
         scim_service,
     ):
         errors.append("SCIM Core contract exposes SQLx errors")
+        scim_service_name = next(
+            (
+                name
+                for name in sources
+                if name.replace("\\", "/").endswith(
+                    "backend/crates/core/src/services/scim_service.rs"
+                )
+            ),
+            None,
+        )
+        if scim_service_name is not None:
+            sqlx_handled.add(scim_service_name)
+    sqlx_import = import_pattern("sqlx")
+    errors.extend(
+        f"{name} imports sqlx"
+        for name, source in sources.items()
+        if name not in sqlx_handled and sqlx_import.search(source)
+    )
     return errors
 
 
@@ -222,6 +302,17 @@ def self_test() -> None:
         '[workspace.dependencies]\nclock = { package = "chrono", version = "0.4" }\n'
         'parser = { package = "mailparse", version = "0.17" }\n',
     ) == []
+    assert violations(
+        "[dependencies]\ndb = { package = \"sqlx\", version = \"0.8\" }\n",
+        {"src/lib.rs": "use chrono::Utc;"},
+    ) == ["rustshare-core/Cargo.toml declares sqlx"]
+    for source in (
+        "let _ = sqlx::query!(\"SELECT 1\");",
+        "use sqlx::PgPool;",
+    ):
+        assert violations(
+            '[dependencies]\nchrono = "1"\n', {"src/lib.rs": source}
+        ) == ["src/lib.rs imports sqlx"], source
     folder_service = "backend/crates/core/src/services/folder_service.rs"
     assert violations(
         '[dependencies]\nchrono = "1"\n',
@@ -288,6 +379,11 @@ def self_test() -> None:
         "mail_link",
         "mail_message",
         "calendar",
+        "vault",
+        "notification",
+        "share",
+        "tenant_config",
+        "user",
     ):
         path = f"backend/crates/core/src/domain/{domain}.rs"
         assert violations("", {path: "#[derive(Debug, Clone)] pub struct Record;"}) == []

@@ -3,6 +3,56 @@ use rustshare_core::domain::{FileId, FolderId, Share, ShareId, SharePermissions,
 use sqlx::PgPool;
 use uuid::Uuid;
 
+fn permission_from_db_value(value: &str) -> SharePermissions {
+    match value {
+        "Edit" | "edit" => SharePermissions::Edit,
+        "Admin" | "admin" => SharePermissions::Admin,
+        _ => SharePermissions::View,
+    }
+}
+
+/// SQLx row projection for the `shares` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub(crate) struct ShareRow {
+    pub(crate) id: ShareId,
+    pub(crate) file_id: Option<FileId>,
+    pub(crate) folder_id: Option<FolderId>,
+    pub(crate) share_token: Option<String>,
+    pub(crate) permissions: String,
+    pub(crate) password_hash: Option<String>,
+    pub(crate) expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub(crate) upload_only: bool,
+    pub(crate) access_count: i32,
+    pub(crate) recipient_user_id: Option<UserId>,
+    pub(crate) recipient_group_id: Option<Uuid>,
+    pub(crate) created_by: UserId,
+    pub(crate) created_at: chrono::DateTime<chrono::Utc>,
+    pub(crate) revoked_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub(crate) tenant_id: Uuid,
+}
+
+impl ShareRow {
+    pub(crate) fn into_domain(self) -> Share {
+        Share {
+            id: self.id,
+            file_id: self.file_id,
+            folder_id: self.folder_id,
+            share_token: self.share_token,
+            permissions: permission_from_db_value(&self.permissions),
+            password_hash: self.password_hash,
+            expires_at: self.expires_at,
+            upload_only: self.upload_only,
+            access_count: self.access_count,
+            recipient_user_id: self.recipient_user_id,
+            recipient_group_id: self.recipient_group_id,
+            created_by: self.created_by,
+            created_at: self.created_at,
+            revoked_at: self.revoked_at,
+            tenant_id: self.tenant_id,
+        }
+    }
+}
+
 /// Repository for share database operations.
 pub struct ShareRepository {
     /// The database pool (public for use by other repositories).
@@ -32,9 +82,9 @@ impl ShareRepository {
         tenant_id: Uuid,
     ) -> anyhow::Result<Option<Share>> {
         let share = sqlx::query_as!(
-            Share,
+            ShareRow,
             r#"
-            SELECT id, file_id, folder_id, share_token, permissions as "permissions: SharePermissions", password_hash,
+            SELECT id, file_id, folder_id, share_token, permissions, password_hash,
                    expires_at, upload_only, access_count, recipient_user_id, recipient_group_id, created_by,
                    created_at, revoked_at, tenant_id
             FROM shares
@@ -53,7 +103,7 @@ impl ShareRepository {
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(share)
+        Ok(share.map(ShareRow::into_domain))
     }
 
     /// List all shares received by a user (paginated), scoped to a tenant.
@@ -64,7 +114,7 @@ impl ShareRepository {
         limit: i64,
         offset: i64,
     ) -> anyhow::Result<Vec<Share>> {
-        let shares = sqlx::query_as::<_, Share>(
+        let shares = sqlx::query_as::<_, ShareRow>(
             r#"
             SELECT id, file_id, folder_id, share_token, permissions::text AS permissions, password_hash,
                    expires_at, upload_only, access_count, recipient_user_id, recipient_group_id, created_by,
@@ -106,7 +156,7 @@ impl ShareRepository {
         .fetch_all(&self.pool)
         .await?;
 
-        Ok(shares)
+        Ok(shares.into_iter().map(ShareRow::into_domain).collect())
     }
 
     /// List all recipients of a resource (for multi-user shares on same resource), scoped to a tenant.
@@ -117,9 +167,9 @@ impl ShareRepository {
         tenant_id: Uuid,
     ) -> anyhow::Result<Vec<Share>> {
         let shares = sqlx::query_as!(
-            Share,
+            ShareRow,
             r#"
-            SELECT id, file_id, folder_id, share_token, permissions as "permissions: SharePermissions", password_hash,
+            SELECT id, file_id, folder_id, share_token, permissions, password_hash,
                    expires_at, upload_only, access_count, recipient_user_id, recipient_group_id, created_by,
                    created_at, revoked_at, tenant_id
             FROM shares
@@ -137,7 +187,7 @@ impl ShareRepository {
         .fetch_all(&self.pool)
         .await?;
 
-        Ok(shares)
+        Ok(shares.into_iter().map(ShareRow::into_domain).collect())
     }
 
     /// Create a new user share.
@@ -155,7 +205,7 @@ impl ShareRepository {
         let permissions_str = Self::permission_to_db_value(permissions);
 
         let share = sqlx::query_as!(
-            Share,
+            ShareRow,
             r#"
             INSERT INTO shares (
                 id, file_id, folder_id, share_token, permissions,
@@ -163,7 +213,7 @@ impl ShareRepository {
                 recipient_user_id, recipient_group_id, created_by, created_at, revoked_at, tenant_id
             )
             VALUES ($1, $2, $3, NULL, $4, NULL, NULL, FALSE, 0, $5, NULL, $6, $7, NULL, $8)
-            RETURNING id, file_id, folder_id, share_token, permissions as "permissions: SharePermissions", password_hash,
+            RETURNING id, file_id, folder_id, share_token, permissions, password_hash,
                       expires_at, upload_only, access_count, recipient_user_id, recipient_group_id, created_by,
                       created_at, revoked_at, tenant_id
             "#,
@@ -179,7 +229,7 @@ impl ShareRepository {
         .fetch_one(&self.pool)
         .await?;
 
-        Ok(share)
+        Ok(share.into_domain())
     }
 
     /// Update recipient permission on a user share, scoped to a tenant.
@@ -192,12 +242,12 @@ impl ShareRepository {
         let permissions_str = Self::permission_to_db_value(new_permission);
 
         let share = sqlx::query_as!(
-            Share,
+            ShareRow,
             r#"
             UPDATE shares
             SET permissions = $3
             WHERE id = $1 AND tenant_id = $2
-            RETURNING id, file_id, folder_id, share_token, permissions as "permissions: SharePermissions", password_hash,
+            RETURNING id, file_id, folder_id, share_token, permissions, password_hash,
                       expires_at, upload_only, access_count, recipient_user_id, recipient_group_id, created_by,
                       created_at, revoked_at, tenant_id
             "#,
@@ -208,7 +258,7 @@ impl ShareRepository {
         .fetch_one(&self.pool)
         .await?;
 
-        Ok(share)
+        Ok(share.into_domain())
     }
 
     /// Delete (revoke) a share by setting revoked_at timestamp, scoped to a tenant.
@@ -239,9 +289,9 @@ impl ShareRepository {
         tenant_id: Uuid,
     ) -> anyhow::Result<Option<Share>> {
         let share = sqlx::query_as!(
-            Share,
+            ShareRow,
             r#"
-            SELECT id, file_id, folder_id, share_token, permissions as "permissions: SharePermissions", password_hash,
+            SELECT id, file_id, folder_id, share_token, permissions, password_hash,
                    expires_at, upload_only, access_count, recipient_user_id, recipient_group_id, created_by,
                    created_at, revoked_at, tenant_id
             FROM shares
@@ -253,7 +303,7 @@ impl ShareRepository {
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(share)
+        Ok(share.map(ShareRow::into_domain))
     }
 
     /// Get a share by ID (alias for find_share_by_id).

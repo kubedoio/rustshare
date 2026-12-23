@@ -3,8 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Who can see share recipients
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, Default)]
-#[sqlx(type_name = "TEXT")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum RecipientVisibility {
     /// Only admins see full recipient list (privacy-preserving, default)
     #[default]

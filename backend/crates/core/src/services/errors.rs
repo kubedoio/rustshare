@@ -257,9 +257,8 @@ mod tests {
         assert_eq!(err.to_string(), format!("Storage error: {}", msg));
     }
 
-    // Note: Database error tests removed as they require sqlx::Error which cannot
-    // be easily constructed in unit tests. The #[from] attribute ensures proper
-    // automatic conversion from sqlx::Error to FileError::Database.
+    // Note: Database error tests removed because constructing storage-layer
+    // database errors is outside the Core unit-test boundary.
 
     #[test]
     fn test_folder_error_not_found() {
@@ -323,9 +322,8 @@ mod tests {
         );
     }
 
-    // Note: Database error tests removed as they require sqlx::Error which cannot
-    // be easily constructed in unit tests. The #[from] attribute ensures proper
-    // automatic conversion from sqlx::Error to FolderError::Database.
+    // Note: Database error tests removed because constructing storage-layer
+    // database errors is outside the Core unit-test boundary.
 
     #[test]
     fn test_vault_sync_error_vault_not_found() {

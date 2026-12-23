@@ -1,6 +1,68 @@
-use rustshare_core::domain::{Theme, User, UserId};
+use chrono::{DateTime, Utc};
+use rustshare_core::domain::{DashboardConfig, Theme, User, UserId};
 use sqlx::PgPool;
 use uuid::Uuid;
+
+fn decode_error(message: impl Into<String>) -> sqlx::Error {
+    sqlx::Error::Decode(Box::new(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        message.into(),
+    )))
+}
+
+/// SQLx row projection for the `users` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct UserRow {
+    id: UserId,
+    username: String,
+    display_name: String,
+    password_hash: String,
+    email: String,
+    is_admin: bool,
+    storage_quota: i64,
+    theme: String,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    disabled_at: Option<DateTime<Utc>>,
+    name: Option<String>,
+    surname: Option<String>,
+    avatar_path: Option<String>,
+    email_sharing_enabled: bool,
+    trash_retention_days: Option<i32>,
+    tenant_id: Uuid,
+    dashboard_config: sqlx::types::Json<DashboardConfig>,
+}
+
+impl UserRow {
+    fn into_domain(self) -> sqlx::Result<User> {
+        let theme = self
+            .theme
+            .parse::<Theme>()
+            .map_err(|error| decode_error(format!("invalid theme `{}`: {error}", self.theme)))?;
+        let dashboard_config = self.dashboard_config.0;
+
+        Ok(User {
+            id: self.id,
+            username: self.username,
+            display_name: self.display_name,
+            password_hash: self.password_hash,
+            email: self.email,
+            is_admin: self.is_admin,
+            storage_quota: self.storage_quota,
+            theme,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            disabled_at: self.disabled_at,
+            name: self.name,
+            surname: self.surname,
+            avatar_path: self.avatar_path,
+            email_sharing_enabled: self.email_sharing_enabled,
+            trash_retention_days: self.trash_retention_days,
+            tenant_id: self.tenant_id,
+            dashboard_config,
+        })
+    }
+}
 
 /// Repository for user database operations.
 pub struct UserRepository {
@@ -22,8 +84,8 @@ impl UserRepository {
     ) -> anyhow::Result<Option<User>> {
         let email_lower = email.trim().to_lowercase();
 
-        sqlx::query_as!(
-            User,
+        let row = sqlx::query_as!(
+            UserRow,
             r#"
             SELECT id, username, display_name, password_hash, email, is_admin,
                    storage_quota, theme as "theme: _", created_at, updated_at, disabled_at, name, surname,
@@ -36,7 +98,11 @@ impl UserRepository {
         )
         .fetch_optional(&self.pool)
         .await
-        .map_err(|e| e.into())
+        .map_err(anyhow::Error::from)?;
+
+        row.map(UserRow::into_domain)
+            .transpose()
+            .map_err(Into::into)
     }
 
     /// Find a user by ID.
@@ -45,8 +111,8 @@ impl UserRepository {
     /// ID-based lookups. This avoids a circular dependency when resolving the
     /// tenant for an authenticated user.
     pub async fn get_by_id(&self, user_id: UserId) -> anyhow::Result<Option<User>> {
-        sqlx::query_as!(
-            User,
+        let row = sqlx::query_as!(
+            UserRow,
             r#"
             SELECT id, username, display_name, password_hash, email, is_admin,
                    storage_quota, theme as "theme: _", created_at, updated_at, disabled_at, name, surname,
@@ -58,7 +124,11 @@ impl UserRepository {
         )
         .fetch_optional(&self.pool)
         .await
-        .map_err(|e| e.into())
+        .map_err(anyhow::Error::from)?;
+
+        row.map(UserRow::into_domain)
+            .transpose()
+            .map_err(Into::into)
     }
 
     /// Update user's theme preference, scoped to a tenant.
@@ -96,7 +166,7 @@ impl UserRepository {
     /// List users by tenant ID.
     pub async fn list_by_tenant(&self, tenant_id: Uuid) -> anyhow::Result<Vec<User>> {
         let rows = sqlx::query_as!(
-            User,
+            UserRow,
             r#"
             SELECT id, username, display_name, password_hash, email, is_admin,
                    storage_quota, theme as "theme: _", created_at, updated_at, disabled_at, 
@@ -110,7 +180,10 @@ impl UserRepository {
         .fetch_all(&self.pool)
         .await?;
 
-        Ok(rows)
+        rows.into_iter()
+            .map(UserRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()
+            .map_err(Into::into)
     }
 }
 
