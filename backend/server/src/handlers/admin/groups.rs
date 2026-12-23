@@ -6,17 +6,22 @@ use axum::{
     Json,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use std::sync::Arc;
 use uuid::Uuid;
 
 use super::{
     admin_bad_request, admin_conflict, admin_internal_error, admin_not_found,
-    insert_scoped_admin_action, request_correlation_id, resolve_creation_tenant,
+    request_correlation_id, resolve_creation_tenant,
 };
 use crate::{
     handlers::{AdminUser, AppError},
-    services::{note_service, organization_groups},
+    services::{
+        note_service,
+        organization_groups::{
+            self, AdminGroupCreateError, AdminGroupDeleteOutcome, AdminGroupDetailRow,
+            AdminGroupMemberRow, AdminGroupUpdateError,
+        },
+    },
     AppState,
 };
 
@@ -71,38 +76,39 @@ pub struct GroupMemberResponse {
     pub added_at: chrono::DateTime<chrono::Utc>,
 }
 
-// ---------------------------------------------------------------------------
-// Internal row types
-// ---------------------------------------------------------------------------
-
-#[derive(sqlx::FromRow)]
-struct GroupRow {
-    id: Uuid,
-    name: String,
-    description: Option<String>,
-    created_by: Option<Uuid>,
-    created_at: chrono::DateTime<chrono::Utc>,
-    updated_at: chrono::DateTime<chrono::Utc>,
-    member_count: i64,
+fn group_response(row: AdminGroupDetailRow, member_count: i64) -> GroupResponse {
+    GroupResponse {
+        id: row.id.to_string(),
+        name: row.name,
+        description: row.description,
+        created_by: row.created_by.map(|u| u.to_string()),
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        member_count,
+    }
 }
 
-#[derive(sqlx::FromRow)]
-struct GroupDetailRow {
-    id: Uuid,
-    tenant_id: Uuid,
-    name: String,
-    description: Option<String>,
-    created_by: Option<Uuid>,
-    created_at: chrono::DateTime<chrono::Utc>,
-    updated_at: chrono::DateTime<chrono::Utc>,
-}
-
-#[derive(sqlx::FromRow)]
-struct MemberRow {
-    user_id: Uuid,
-    username: String,
-    email: String,
-    added_at: chrono::DateTime<chrono::Utc>,
+fn group_detail_response(
+    row: AdminGroupDetailRow,
+    members: Vec<AdminGroupMemberRow>,
+) -> GroupDetailResponse {
+    GroupDetailResponse {
+        id: row.id.to_string(),
+        name: row.name,
+        description: row.description,
+        created_by: row.created_by.map(|u| u.to_string()),
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        members: members
+            .into_iter()
+            .map(|m| GroupMemberResponse {
+                user_id: m.user_id.to_string(),
+                username: m.username,
+                email: m.email,
+                added_at: m.added_at,
+            })
+            .collect(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -123,25 +129,9 @@ pub async fn list_groups(
     State(state): State<AppState>,
     AdminUser { .. }: AdminUser,
 ) -> Result<Json<Vec<GroupResponse>>, AppError> {
-    let rows = sqlx::query_as::<_, GroupRow>(
-        r#"
-        SELECT
-            g.id,
-            g.name,
-            g.description,
-            g.created_by,
-            g.created_at,
-            g.updated_at,
-            COUNT(m.id) AS member_count
-        FROM user_groups g
-        LEFT JOIN group_members m ON m.group_id = g.id
-        GROUP BY g.id
-        ORDER BY g.created_at DESC
-        "#,
-    )
-    .fetch_all(&state.db_pool)
-    .await
-    .map_err(db_error)?;
+    let rows = organization_groups::list_admin_groups(&state.db_pool)
+        .await
+        .map_err(db_error)?;
 
     let groups = rows
         .into_iter()
@@ -179,62 +169,23 @@ pub async fn create_group(
         return Err(admin_bad_request("Group name must not be empty"));
     }
 
-    let new_id = Uuid::new_v4();
     // AR-01 (ADR-0040 D4, ADR-0043 D-D2 I1): the organization is resolved
     // explicitly and bound on the INSERT; the nil column default is never the
     // effective source of a new row.
     let tenant_id = resolve_creation_tenant(&state)?;
 
-    let mut tx = state.db_pool.begin().await.map_err(db_error)?;
-    let row = sqlx::query_as::<_, GroupDetailRow>(
-        r#"
-        INSERT INTO user_groups (id, name, description, created_by, tenant_id)
-        VALUES ($1, $2, $3, $4, $5)
-        RETURNING id, tenant_id, name, description, created_by, created_at, updated_at
-        "#,
-    )
-    .bind(new_id)
-    .bind(&req.name)
-    .bind(&req.description)
-    .bind(actor_id)
-    .bind(tenant_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| {
-        if let sqlx::Error::Database(ref db_err) = e {
-            if db_err.constraint() == Some("user_groups_name_key") {
-                return admin_conflict("A group with that name already exists");
-            }
-        }
-        db_error(e)
-    })?;
-
-    insert_scoped_admin_action(
-        &mut tx,
+    let row = organization_groups::create_admin_group(
+        &state.db_pool,
         tenant_id,
         actor_id,
-        "group.created",
-        Some("group"),
-        Some(new_id),
-        json!({"name": req.name}),
+        &req.name,
+        req.description.as_deref(),
         request_correlation_id(&headers),
     )
     .await
-    .map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
+    .map_err(create_group_error)?;
 
-    Ok((
-        StatusCode::CREATED,
-        Json(GroupResponse {
-            id: row.id.to_string(),
-            name: row.name,
-            description: row.description,
-            created_by: row.created_by.map(|u| u.to_string()),
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-            member_count: 0,
-        }),
-    ))
+    Ok((StatusCode::CREATED, Json(group_response(row, 0))))
 }
 
 /// GET /api/v1/admin/groups/:id
@@ -252,47 +203,12 @@ pub async fn get_group(
     AdminUser { .. }: AdminUser,
     Path(group_id): Path<Uuid>,
 ) -> Result<Json<GroupDetailResponse>, AppError> {
-    let row = sqlx::query_as::<_, GroupDetailRow>(
-        "SELECT id, tenant_id, name, description, created_by, created_at, updated_at
-         FROM user_groups WHERE id = $1",
-    )
-    .bind(group_id)
-    .fetch_optional(&state.db_pool)
-    .await
-    .map_err(db_error)?
-    .ok_or_else(|| admin_not_found("Group not found"))?;
+    let (row, members) = organization_groups::get_admin_group_detail(&state.db_pool, group_id)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| admin_not_found("Group not found"))?;
 
-    let members = sqlx::query_as::<_, MemberRow>(
-        r#"
-        SELECT u.id AS user_id, u.username, u.email, m.added_at
-        FROM group_members m
-        JOIN users u ON u.id = m.user_id
-        WHERE m.group_id = $1
-        ORDER BY m.added_at ASC
-        "#,
-    )
-    .bind(group_id)
-    .fetch_all(&state.db_pool)
-    .await
-    .map_err(db_error)?;
-
-    Ok(Json(GroupDetailResponse {
-        id: row.id.to_string(),
-        name: row.name,
-        description: row.description,
-        created_by: row.created_by.map(|u| u.to_string()),
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-        members: members
-            .into_iter()
-            .map(|m| GroupMemberResponse {
-                user_id: m.user_id.to_string(),
-                username: m.username,
-                email: m.email,
-                added_at: m.added_at,
-            })
-            .collect(),
-    }))
+    Ok(Json(group_detail_response(row, members)))
 }
 
 /// PATCH /api/v1/admin/groups/:id
@@ -312,82 +228,18 @@ pub async fn update_group(
     Path(group_id): Path<Uuid>,
     Json(req): Json<UpdateGroupRequest>,
 ) -> Result<Json<GroupResponse>, AppError> {
-    let mut tx = state.db_pool.begin().await.map_err(db_error)?;
-    // Fetch current group
-    let current = sqlx::query_as::<_, GroupDetailRow>(
-        "SELECT id, tenant_id, name, description, created_by, created_at, updated_at
-         FROM user_groups WHERE id = $1",
-    )
-    .bind(group_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(db_error)?
-    .ok_or_else(|| admin_not_found("Group not found"))?;
-
-    let new_name = req.name.as_deref().unwrap_or(&current.name).to_string();
-    if new_name.trim().is_empty() {
-        return Err(admin_bad_request("Group name must not be empty"));
-    }
-    // description: None means "keep current"; Some(None) not possible with this type,
-    // so we use Option<String>: None = keep, Some(v) = set (including clearing to empty).
-    let new_description = match &req.description {
-        Some(v) => Some(v.clone()),
-        None => current.description.clone(),
-    };
-
-    let updated = sqlx::query_as::<_, GroupDetailRow>(
-        r#"
-        UPDATE user_groups
-        SET name = $2, description = $3, updated_at = NOW()
-        WHERE id = $1
-        RETURNING id, tenant_id, name, description, created_by, created_at, updated_at
-        "#,
-    )
-    .bind(group_id)
-    .bind(&new_name)
-    .bind(&new_description)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|e| {
-        if let sqlx::Error::Database(ref db_err) = e {
-            if db_err.constraint() == Some("user_groups_name_key") {
-                return admin_conflict("A group with that name already exists");
-            }
-        }
-        db_error(e)
-    })?
-    .ok_or_else(|| admin_not_found("Group not found"))?;
-
-    insert_scoped_admin_action(
-        &mut tx,
-        current.tenant_id,
+    let (updated, member_count) = organization_groups::update_admin_group(
+        &state.db_pool,
+        group_id,
         actor_id,
-        "group.updated",
-        Some("group"),
-        Some(group_id),
-        json!({"name": updated.name}),
+        req.name,
+        req.description,
         request_correlation_id(&headers),
     )
     .await
-    .map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
+    .map_err(update_group_error)?;
 
-    let member_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM group_members WHERE group_id = $1")
-            .bind(group_id)
-            .fetch_one(&state.db_pool)
-            .await
-            .map_err(db_error)?;
-
-    Ok(Json(GroupResponse {
-        id: updated.id.to_string(),
-        name: updated.name,
-        description: updated.description,
-        created_by: updated.created_by.map(|u| u.to_string()),
-        created_at: updated.created_at,
-        updated_at: updated.updated_at,
-        member_count,
-    }))
+    Ok(Json(group_response(updated, member_count)))
 }
 
 /// DELETE /api/v1/admin/groups/:id
@@ -406,50 +258,27 @@ pub async fn delete_group(
     headers: HeaderMap,
     Path(group_id): Path<Uuid>,
 ) -> Result<StatusCode, AppError> {
-    let mut tx = state.db_pool.begin().await.map_err(db_error)?;
-    // Lock the row so the audit event and deletion describe the same group.
-    let row = sqlx::query_as::<_, GroupDetailRow>(
-        "SELECT id, tenant_id, name, description, created_by, created_at, updated_at
-         FROM user_groups WHERE id = $1 FOR UPDATE",
-    )
-    .bind(group_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(db_error)?
-    .ok_or_else(|| admin_not_found("Group not found"))?;
-
-    // AR-04: capture the refresh targets while the group row lock is held, so
-    // a concurrent share creation cannot commit a grant the capture misses.
-    // The shares themselves cascade away on the delete below.
-    let targets = note_service::capture_group_share_targets(&mut tx, group_id)
-        .await
-        .map_err(db_error)?;
-
-    // CASCADE on group_members handles membership rows
-    sqlx::query!("DELETE FROM user_groups WHERE id = $1", group_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
-
-    insert_scoped_admin_action(
-        &mut tx,
-        row.tenant_id,
+    match organization_groups::delete_admin_group(
+        &state.db_pool,
+        group_id,
         actor_id,
-        "group.deleted",
-        Some("group"),
-        Some(group_id),
-        json!({"name": row.name}),
         request_correlation_id(&headers),
     )
     .await
-    .map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
-
-    // Best-effort refresh of the captured targets, now that the deletion has
-    // committed and the group principal is gone from the rebuilt projection.
-    note_service::dispatch_share_target_acl_refresh(Arc::clone(&state.note_service), targets);
-
-    Ok(StatusCode::NO_CONTENT)
+    .map_err(db_error)?
+    {
+        AdminGroupDeleteOutcome::Deleted(targets) => {
+            // Best-effort refresh of the captured targets, now that the deletion
+            // has committed and the group principal is gone from the rebuilt
+            // projection.
+            note_service::dispatch_share_target_acl_refresh(
+                Arc::clone(&state.note_service),
+                targets,
+            );
+            Ok(StatusCode::NO_CONTENT)
+        }
+        AdminGroupDeleteOutcome::NotFound => Err(admin_not_found("Group not found")),
+    }
 }
 
 /// POST /api/v1/admin/groups/:id/members
@@ -559,7 +388,111 @@ pub async fn remove_member(
 // Helpers
 // ---------------------------------------------------------------------------
 
+fn create_group_error(error: AdminGroupCreateError) -> AppError {
+    match error {
+        AdminGroupCreateError::Database(error) => db_error(error),
+        AdminGroupCreateError::NameConflict => {
+            admin_conflict("A group with that name already exists")
+        }
+    }
+}
+
+fn update_group_error(error: AdminGroupUpdateError) -> AppError {
+    match error {
+        AdminGroupUpdateError::Database(error) => db_error(error),
+        AdminGroupUpdateError::NotFound => admin_not_found("Group not found"),
+        AdminGroupUpdateError::EmptyName => admin_bad_request("Group name must not be empty"),
+        AdminGroupUpdateError::NameConflict => {
+            admin_conflict("A group with that name already exists")
+        }
+    }
+}
+
 fn db_error(e: sqlx::Error) -> AppError {
     tracing::error!("Database error: {:?}", e);
     admin_internal_error("Database error")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{TimeZone, Utc};
+
+    fn sample_group_row() -> AdminGroupDetailRow {
+        let timestamp = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+        AdminGroupDetailRow {
+            id: Uuid::from_u128(1),
+            tenant_id: Uuid::from_u128(9),
+            name: "Group".to_string(),
+            description: Some("Description".to_string()),
+            created_by: Some(Uuid::from_u128(2)),
+            created_at: timestamp,
+            updated_at: timestamp,
+        }
+    }
+
+    #[test]
+    fn group_response_maps_identifiers_and_member_count() {
+        let response = group_response(sample_group_row(), 3);
+
+        assert_eq!(response.id, Uuid::from_u128(1).to_string());
+        assert_eq!(response.name, "Group");
+        assert_eq!(response.description.as_deref(), Some("Description"));
+        assert_eq!(response.created_by, Some(Uuid::from_u128(2).to_string()));
+        assert_eq!(response.member_count, 3);
+    }
+
+    #[test]
+    fn group_detail_response_maps_members() {
+        let timestamp = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+        let members = vec![AdminGroupMemberRow {
+            user_id: Uuid::from_u128(3),
+            username: "member".to_string(),
+            email: "member@example.test".to_string(),
+            added_at: timestamp,
+        }];
+
+        let response = group_detail_response(sample_group_row(), members);
+
+        assert_eq!(response.id, Uuid::from_u128(1).to_string());
+        assert_eq!(response.members.len(), 1);
+        assert_eq!(response.members[0].user_id, Uuid::from_u128(3).to_string());
+        assert_eq!(response.members[0].username, "member");
+        assert_eq!(response.members[0].email, "member@example.test");
+        assert_eq!(response.members[0].added_at, timestamp);
+    }
+
+    #[test]
+    fn group_errors_map_to_expected_api_errors() {
+        match create_group_error(AdminGroupCreateError::NameConflict) {
+            AppError::Conflict(message) => {
+                assert_eq!(message, "A group with that name already exists")
+            }
+            other => panic!("unexpected error mapping: {other:?}"),
+        }
+        match update_group_error(AdminGroupUpdateError::NotFound) {
+            AppError::NotFound(message) => assert_eq!(message, "Group not found"),
+            other => panic!("unexpected error mapping: {other:?}"),
+        }
+        match update_group_error(AdminGroupUpdateError::EmptyName) {
+            AppError::BadRequest(message) => {
+                assert_eq!(message, "Group name must not be empty")
+            }
+            other => panic!("unexpected error mapping: {other:?}"),
+        }
+        match update_group_error(AdminGroupUpdateError::NameConflict) {
+            AppError::Conflict(message) => {
+                assert_eq!(message, "A group with that name already exists")
+            }
+            other => panic!("unexpected error mapping: {other:?}"),
+        }
+        match create_group_error(AdminGroupCreateError::Database(sqlx::Error::RowNotFound)) {
+            AppError::Internal(_) => {}
+            other => panic!("unexpected error mapping: {other:?}"),
+        }
+        match update_group_error(AdminGroupUpdateError::Database(sqlx::Error::RowNotFound)) {
+            AppError::Internal(_) => {}
+            other => panic!("unexpected error mapping: {other:?}"),
+        }
+    }
 }

@@ -24,26 +24,7 @@
     "query_as:ab3dbbfa804cdef1eefa45dd1cb8da7f453b6ccf03c8014df584bc5bb7be6884",
     "query_scalar:02533f1ff2fc7281db4cb093ae8cf2d09a761f62a06f7fca782b7627f2148905"
   ],
-  "backend/server/src/handlers/admin/groups.rs": [
-    "Executor.execute:443b48ec2a3aef9de7d313b7988273637e3ee33612a27f9eeb3ebab3b38bb9af",
-    "Executor.fetch_all:a8f0fc558bfc27e505b5f6573f53d248ce6c494efe748ed9b1f3f3b51cebe093",
-    "Executor.fetch_all:a8f0fc558bfc27e505b5f6573f53d248ce6c494efe748ed9b1f3f3b51cebe093",
-    "Executor.fetch_one:078961ba422cc8bdfdb000a68a447ba1d69b84ec2c805a7614ae8ad295251aab",
-    "Executor.fetch_one:821bde5c037524ede64b9c4a2cb289e2caa301848153bcb1593a3cd1f2a7f908",
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "Executor.fetch_optional:4cc930d8a4c2ab7f6e59a859c67bb55c2fcc204de182b27b668d16bbae110052",
-    "Executor.fetch_optional:4cc930d8a4c2ab7f6e59a859c67bb55c2fcc204de182b27b668d16bbae110052",
-    "Executor.fetch_optional:4cc930d8a4c2ab7f6e59a859c67bb55c2fcc204de182b27b668d16bbae110052",
-    "query:2fbb0b1686fdab12eb23a91ba196675aa1f9145b16395ee0a0530e0933089336",
-    "query_as:3a8b1b3468bcbd6d5490354b6b61f859c753f59f410aa450314dd0c5985cdddb",
-    "query_as:791f431338c3a1a4715158495394441908382f6a80c9c359124d16baa975aae3",
-    "query_as:b428798f87257a6188110b4ee63c4e49243d3412a5f4f35040af1d791e708679",
-    "query_as:d2f56f3a8d29d5d7c23ed8b4fbcc5688d8c6dcf41acf802c58065184e909ea23",
-    "query_as:d74239449b55ee7a93fe15e2dc4fe2fa9c1ccb627e917779282bc77902992bbf",
-    "query_as:d97fbc249e825d651c286801bce4b9f7a51c723d65a694cca40143b771d83e25",
-    "query_as:d97fbc249e825d651c286801bce4b9f7a51c723d65a694cca40143b771d83e25",
-    "query_scalar:c8e49de8b32d66bd6c18c9dcb754c8dc0a5682b799d50d50398809f7d0a2862b"
-  ],
+  "backend/server/src/handlers/admin/groups.rs": [],
   "backend/server/src/handlers/admin/mod.rs": [
     "Executor.execute:f2ee7d3055cda71b06cc46d321321db3919d90a318293cfd0ff2980fa9d23453",
     "query:39ec619369f0d4a067ede2a04323ae70a1a7f6cafb64bf4c204a34810f653366"
