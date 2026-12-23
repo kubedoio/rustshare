@@ -1,6 +1,5 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
 use uuid::Uuid;
 
 use super::{MailMessageId, UserId};
@@ -65,7 +64,7 @@ impl From<LinkTargetType> for String {
 }
 
 /// Join row representing a link between a Mail message and another RustShare object.
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MailLink {
     pub id: MailLinkId,
     pub tenant_id: Uuid,

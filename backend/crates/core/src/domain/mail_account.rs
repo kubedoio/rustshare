@@ -1,6 +1,5 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -77,7 +76,7 @@ impl std::str::FromStr for MailImportJobStatus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct MailAccount {
     #[schema(value_type = Uuid)]
     pub id: MailAccountId,
@@ -132,7 +131,7 @@ impl MailAccount {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct MailImportJob {
     #[schema(value_type = Uuid)]
     pub id: MailImportJobId,
@@ -250,7 +249,7 @@ impl MailImportJob {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct MailSmtpSettings {
     #[schema(value_type = Uuid)]
     pub id: Uuid,

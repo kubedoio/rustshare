@@ -4,14 +4,15 @@
 //! Other queries continue to use `sqlx::query!()` where type safety is enforced inline.
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use rustshare_core::domain::{
     CalendarEvent, CalendarImportJob, CalendarOauthState, CalendarSource, CalendarSyncState, File,
     FileId, FileVersion, Folder, FolderId, MailAccount, MailAccountId, MailAttachment,
-    MailImportJob, MailImportJobId, MailLink, MailLinkId, MailMessage, MailMessageId,
-    MailMessagePart, MailSmtpSettings, MailSortOrder, OidcLoginState, ReplicationJob,
-    ReplicationJobStatus, ReplicationState, ReplicationTarget, Share, SharePermissions, User,
-    UserId, UserSession, Vault, VaultDevice, VaultFile, VaultWritePolicy,
+    MailAttachmentId, MailImportJob, MailImportJobId, MailLink, MailLinkId, MailMessage,
+    MailMessageId, MailMessagePart, MailMessagePartId, MailSmtpSettings, MailSortOrder,
+    OidcLoginState, ReplicationJob, ReplicationJobStatus, ReplicationState, ReplicationTarget,
+    Share, SharePermissions, User, UserId, UserSession, Vault, VaultDevice, VaultFile,
+    VaultWritePolicy,
 };
 use rustshare_core::services::VaultSyncError;
 use rustshare_core::validation::escape_ilike;
@@ -113,6 +114,327 @@ impl FolderRow {
             deleted_at: self.deleted_at,
             tenant_id: self.tenant_id,
             ancestor_ids: self.ancestor_ids,
+        }
+    }
+}
+
+/// SQLx row projection for the `mail_accounts` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct MailAccountRow {
+    id: MailAccountId,
+    tenant_id: Uuid,
+    owner_id: UserId,
+    name: String,
+    host: String,
+    port: i32,
+    username: String,
+    password_enc: String,
+    tls_mode: String,
+    is_enabled: bool,
+    last_error: Option<String>,
+    last_connected_at: Option<DateTime<Utc>>,
+    deleted_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+impl MailAccountRow {
+    fn into_domain(self) -> MailAccount {
+        MailAccount {
+            id: self.id,
+            tenant_id: self.tenant_id,
+            owner_id: self.owner_id,
+            name: self.name,
+            host: self.host,
+            port: self.port,
+            username: self.username,
+            password_enc: self.password_enc,
+            tls_mode: self.tls_mode,
+            is_enabled: self.is_enabled,
+            last_error: self.last_error,
+            last_connected_at: self.last_connected_at,
+            deleted_at: self.deleted_at,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
+/// SQLx row projection for the `mail_import_jobs` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct MailImportJobRow {
+    id: MailImportJobId,
+    tenant_id: Uuid,
+    owner_id: UserId,
+    account_id: MailAccountId,
+    source_mode: String,
+    folder_name: String,
+    selected_uids: Option<Vec<i64>>,
+    source_uidvalidity: Option<i64>,
+    archive_since: Option<NaiveDate>,
+    archive_before: Option<NaiveDate>,
+    last_uid_validity: Option<i64>,
+    last_imported_uid: Option<i64>,
+    retention_days: Option<i32>,
+    retry_count: i32,
+    max_retries: i32,
+    status: String,
+    total_messages: i32,
+    processed_messages: i32,
+    failed_messages: i32,
+    last_error: Option<String>,
+    started_at: Option<DateTime<Utc>>,
+    completed_at: Option<DateTime<Utc>>,
+    deleted_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+impl MailImportJobRow {
+    fn into_domain(self) -> MailImportJob {
+        MailImportJob {
+            id: self.id,
+            tenant_id: self.tenant_id,
+            owner_id: self.owner_id,
+            account_id: self.account_id,
+            source_mode: self.source_mode,
+            folder_name: self.folder_name,
+            selected_uids: self.selected_uids,
+            source_uidvalidity: self.source_uidvalidity,
+            archive_since: self.archive_since,
+            archive_before: self.archive_before,
+            last_uid_validity: self.last_uid_validity,
+            last_imported_uid: self.last_imported_uid,
+            retention_days: self.retention_days,
+            retry_count: self.retry_count,
+            max_retries: self.max_retries,
+            status: self.status,
+            total_messages: self.total_messages,
+            processed_messages: self.processed_messages,
+            failed_messages: self.failed_messages,
+            last_error: self.last_error,
+            started_at: self.started_at,
+            completed_at: self.completed_at,
+            deleted_at: self.deleted_at,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
+/// SQLx row projection for the `mail_smtp_settings` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct MailSmtpSettingsRow {
+    id: Uuid,
+    tenant_id: Uuid,
+    owner_id: UserId,
+    mail_account_id: MailAccountId,
+    host: String,
+    port: i32,
+    username: String,
+    password_enc: String,
+    tls_mode: String,
+    from_address: String,
+    from_name: Option<String>,
+    reply_to: Option<String>,
+    sent_folder: Option<String>,
+    is_enabled: bool,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+impl MailSmtpSettingsRow {
+    fn into_domain(self) -> MailSmtpSettings {
+        MailSmtpSettings {
+            id: self.id,
+            tenant_id: self.tenant_id,
+            owner_id: self.owner_id,
+            mail_account_id: self.mail_account_id,
+            host: self.host,
+            port: self.port,
+            username: self.username,
+            password_enc: self.password_enc,
+            tls_mode: self.tls_mode,
+            from_address: self.from_address,
+            from_name: self.from_name,
+            reply_to: self.reply_to,
+            sent_folder: self.sent_folder,
+            is_enabled: self.is_enabled,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
+/// SQLx row projection for the `mail_links` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct MailLinkRow {
+    id: MailLinkId,
+    tenant_id: Uuid,
+    message_id: MailMessageId,
+    target_type: String,
+    target_id: Uuid,
+    created_by: UserId,
+    created_at: DateTime<Utc>,
+    deleted_at: Option<DateTime<Utc>>,
+}
+
+impl MailLinkRow {
+    fn into_domain(self) -> MailLink {
+        MailLink {
+            id: self.id,
+            tenant_id: self.tenant_id,
+            message_id: self.message_id,
+            target_type: self.target_type,
+            target_id: self.target_id,
+            created_by: self.created_by,
+            created_at: self.created_at,
+            deleted_at: self.deleted_at,
+        }
+    }
+}
+
+/// SQLx row projection for the `mail_messages` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct MailMessageRow {
+    id: MailMessageId,
+    tenant_id: Uuid,
+    owner_id: UserId,
+    account_id: Option<MailAccountId>,
+    source_mode: String,
+    source_folder: Option<String>,
+    source_uid: Option<i64>,
+    source_uidvalidity: Option<i64>,
+    message_id: Option<String>,
+    in_reply_to: Option<String>,
+    #[sqlx(rename = "reference_ids")]
+    references: Option<Vec<String>>,
+    subject: Option<String>,
+    from_address: Option<String>,
+    from_name: Option<String>,
+    to_addresses: serde_json::Value,
+    cc_addresses: serde_json::Value,
+    bcc_addresses: serde_json::Value,
+    sent_at: Option<DateTime<Utc>>,
+    imported_at: DateTime<Utc>,
+    imported_by: UserId,
+    visibility: String,
+    folder_id: Option<FolderId>,
+    object_key: Option<String>,
+    blob_key: Option<String>,
+    blob_sha256: Option<String>,
+    size_bytes: Option<i64>,
+    has_attachments: bool,
+    archive_job_id: Option<MailImportJobId>,
+    deleted_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+impl MailMessageRow {
+    fn into_domain(self) -> MailMessage {
+        MailMessage {
+            id: self.id,
+            tenant_id: self.tenant_id,
+            owner_id: self.owner_id,
+            account_id: self.account_id,
+            source_mode: self.source_mode,
+            source_folder: self.source_folder,
+            source_uid: self.source_uid,
+            source_uidvalidity: self.source_uidvalidity,
+            message_id: self.message_id,
+            in_reply_to: self.in_reply_to,
+            references: self.references,
+            subject: self.subject,
+            from_address: self.from_address,
+            from_name: self.from_name,
+            to_addresses: self.to_addresses,
+            cc_addresses: self.cc_addresses,
+            bcc_addresses: self.bcc_addresses,
+            sent_at: self.sent_at,
+            imported_at: self.imported_at,
+            imported_by: self.imported_by,
+            visibility: self.visibility,
+            folder_id: self.folder_id,
+            object_key: self.object_key,
+            blob_key: self.blob_key,
+            blob_sha256: self.blob_sha256,
+            size_bytes: self.size_bytes,
+            has_attachments: self.has_attachments,
+            archive_job_id: self.archive_job_id,
+            deleted_at: self.deleted_at,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
+/// SQLx row projection for the `mail_message_parts` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct MailMessagePartRow {
+    id: MailMessagePartId,
+    tenant_id: Uuid,
+    message_id: MailMessageId,
+    part_index: i32,
+    content_type: String,
+    charset: Option<String>,
+    blob_key: Option<String>,
+    blob_sha256: Option<String>,
+    size_bytes: Option<i64>,
+    is_body: bool,
+    created_at: DateTime<Utc>,
+}
+
+impl MailMessagePartRow {
+    fn into_domain(self) -> MailMessagePart {
+        MailMessagePart {
+            id: self.id,
+            tenant_id: self.tenant_id,
+            message_id: self.message_id,
+            part_index: self.part_index,
+            content_type: self.content_type,
+            charset: self.charset,
+            blob_key: self.blob_key,
+            blob_sha256: self.blob_sha256,
+            size_bytes: self.size_bytes,
+            is_body: self.is_body,
+            created_at: self.created_at,
+        }
+    }
+}
+
+/// SQLx row projection for the `mail_attachments` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct MailAttachmentRow {
+    id: MailAttachmentId,
+    tenant_id: Uuid,
+    message_id: MailMessageId,
+    file_id: Option<Uuid>,
+    filename: String,
+    mime_type: Option<String>,
+    size_bytes: Option<i64>,
+    part_index: Option<i32>,
+    content_disposition: Option<String>,
+    content_id: Option<String>,
+    blob_key: Option<String>,
+    created_at: DateTime<Utc>,
+}
+
+impl MailAttachmentRow {
+    fn into_domain(self) -> MailAttachment {
+        MailAttachment {
+            id: self.id,
+            tenant_id: self.tenant_id,
+            message_id: self.message_id,
+            file_id: self.file_id,
+            filename: self.filename,
+            mime_type: self.mime_type,
+            size_bytes: self.size_bytes,
+            part_index: self.part_index,
+            content_disposition: self.content_disposition,
+            content_id: self.content_id,
+            blob_key: self.blob_key,
+            created_at: self.created_at,
         }
     }
 }
@@ -587,7 +909,7 @@ impl MetadataStore {
         owner_id: Uuid,
     ) -> Result<Vec<MailMessagePart>> {
         let rows = sqlx::query_as!(
-            MailMessagePart,
+            MailMessagePartRow,
             r#"
             SELECT
                 p.id, p.tenant_id, p.message_id, p.part_index, p.content_type, p.charset,
@@ -610,7 +932,10 @@ impl MetadataStore {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows)
+        Ok(rows
+            .into_iter()
+            .map(MailMessagePartRow::into_domain)
+            .collect())
     }
 
     /// Find a single mail message part by ID, scoped to the owning user and tenant.
@@ -622,7 +947,7 @@ impl MetadataStore {
         owner_id: Uuid,
     ) -> Result<Option<MailMessagePart>> {
         let row = sqlx::query_as!(
-            MailMessagePart,
+            MailMessagePartRow,
             r#"
             SELECT
                 p.id, p.tenant_id, p.message_id, p.part_index, p.content_type, p.charset,
@@ -646,7 +971,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row)
+        Ok(row.map(MailMessagePartRow::into_domain))
     }
 
     /// List all attachments for a mail message, scoped to the owning user and tenant.
@@ -656,7 +981,7 @@ impl MetadataStore {
         tenant_id: Uuid,
         owner_id: Uuid,
     ) -> Result<Vec<MailAttachment>> {
-        let rows = sqlx::query_as::<_, MailAttachment>(
+        let rows = sqlx::query_as::<_, MailAttachmentRow>(
             r#"
             SELECT
                 a.id, a.tenant_id, a.message_id, a.file_id, a.filename, a.mime_type,
@@ -672,7 +997,10 @@ impl MetadataStore {
         .bind(owner_id)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows)
+        Ok(rows
+            .into_iter()
+            .map(MailAttachmentRow::into_domain)
+            .collect())
     }
 
     /// Find a single mail attachment by ID, scoped to the owning user and tenant.
@@ -683,7 +1011,7 @@ impl MetadataStore {
         tenant_id: Uuid,
         owner_id: Uuid,
     ) -> Result<Option<MailAttachment>> {
-        let row = sqlx::query_as::<_, MailAttachment>(
+        let row = sqlx::query_as::<_, MailAttachmentRow>(
             r#"
             SELECT
                 a.id, a.tenant_id, a.message_id, a.file_id, a.filename, a.mime_type,
@@ -699,7 +1027,7 @@ impl MetadataStore {
         .bind(owner_id)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row)
+        Ok(row.map(MailAttachmentRow::into_domain))
     }
 
     /// Find a mail message by ID.
@@ -709,7 +1037,7 @@ impl MetadataStore {
     /// to a user.
     pub async fn find_mail_message_by_id(&self, id: Uuid) -> Result<Option<MailMessage>> {
         let row = sqlx::query_as!(
-            MailMessage,
+            MailMessageRow,
             r#"
             SELECT
                 id, tenant_id, owner_id, account_id, source_mode, source_folder, source_uid, source_uidvalidity,
@@ -724,7 +1052,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row)
+        Ok(row.map(MailMessageRow::into_domain))
     }
 
     /// Batch lookup: ids of already-imported messages for a page of IMAP UIDs.
@@ -775,7 +1103,7 @@ impl MetadataStore {
         source_uidvalidity: Option<i64>,
     ) -> Result<Option<MailMessage>> {
         let row = sqlx::query_as!(
-            MailMessage,
+            MailMessageRow,
             r#"
             SELECT
                 id, tenant_id, owner_id, account_id, source_mode, source_folder, source_uid, source_uidvalidity,
@@ -801,7 +1129,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row)
+        Ok(row.map(MailMessageRow::into_domain))
     }
 
     /// Returns true if another running import job (not `exclude_job_id`) covers
@@ -917,7 +1245,7 @@ impl MetadataStore {
         tenant_id: Uuid,
     ) -> Result<Vec<MailLink>> {
         let rows = sqlx::query_as!(
-            MailLink,
+            MailLinkRow,
             r#"
             SELECT
                 id, tenant_id, message_id, target_type, target_id, created_by, created_at, deleted_at
@@ -930,7 +1258,7 @@ impl MetadataStore {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows)
+        Ok(rows.into_iter().map(MailLinkRow::into_domain).collect())
     }
 
     pub async fn list_mail_messages(
@@ -939,7 +1267,7 @@ impl MetadataStore {
         owner_id: Uuid,
     ) -> Result<Vec<MailMessage>> {
         let rows = sqlx::query_as!(
-            MailMessage,
+            MailMessageRow,
             r#"
             SELECT
                 id, tenant_id, owner_id, account_id, source_mode, source_folder, source_uid, source_uidvalidity,
@@ -956,7 +1284,7 @@ impl MetadataStore {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows)
+        Ok(rows.into_iter().map(MailMessageRow::into_domain).collect())
     }
 
     pub async fn list_mail_messages_page(
@@ -997,7 +1325,7 @@ impl MetadataStore {
             LIMIT $6
             "#,
         );
-        let rows = sqlx::query_as::<_, MailMessage>(&sql)
+        let rows = sqlx::query_as::<_, MailMessageRow>(&sql)
             .bind(tenant_id)
             .bind(owner_id)
             .bind(search)
@@ -1006,7 +1334,7 @@ impl MetadataStore {
             .bind(limit)
             .fetch_all(&self.pool)
             .await?;
-        Ok(rows)
+        Ok(rows.into_iter().map(MailMessageRow::into_domain).collect())
     }
 
     pub async fn list_mail_drafts(
@@ -1016,7 +1344,7 @@ impl MetadataStore {
         account_id: Uuid,
         limit: i64,
     ) -> Result<Vec<MailMessage>> {
-        let rows = sqlx::query_as::<_, MailMessage>(
+        let rows = sqlx::query_as::<_, MailMessageRow>(
             r#"
             SELECT
                 id, tenant_id, owner_id, account_id, source_mode, source_folder, source_uid, source_uidvalidity,
@@ -1037,7 +1365,7 @@ impl MetadataStore {
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows)
+        Ok(rows.into_iter().map(MailMessageRow::into_domain).collect())
     }
 
     /// Find a Mail link by ID, scoped to tenant.
@@ -1047,7 +1375,7 @@ impl MetadataStore {
         tenant_id: Uuid,
     ) -> Result<Option<MailLink>> {
         let row = sqlx::query_as!(
-            MailLink,
+            MailLinkRow,
             r#"
             SELECT
                 id, tenant_id, message_id, target_type, target_id, created_by, created_at, deleted_at
@@ -1059,7 +1387,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row)
+        Ok(row.map(MailLinkRow::into_domain))
     }
 
     /// Find an active Mail link for a given message and target, scoped to tenant.
@@ -1072,7 +1400,7 @@ impl MetadataStore {
     ) -> Result<Option<MailLink>> {
         let target_type = target_type.into();
         let row = sqlx::query_as!(
-            MailLink,
+            MailLinkRow,
             r#"
             SELECT
                 id, tenant_id, message_id, target_type, target_id, created_by, created_at, deleted_at
@@ -1087,7 +1415,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row)
+        Ok(row.map(MailLinkRow::into_domain))
     }
 
     /// Create a new mail account inside an existing transaction.
@@ -1141,7 +1469,7 @@ impl MetadataStore {
         owner_id: UserId,
     ) -> Result<Option<MailAccount>> {
         let row = sqlx::query_as!(
-            MailAccount,
+            MailAccountRow,
             r#"
             SELECT
                 id, tenant_id, owner_id, name, host, port, username, password_enc,
@@ -1155,7 +1483,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row)
+        Ok(row.map(MailAccountRow::into_domain))
     }
 
     /// List active mail accounts for a user, ordered by creation time (newest first).
@@ -1165,7 +1493,7 @@ impl MetadataStore {
         owner_id: UserId,
     ) -> Result<Vec<MailAccount>> {
         let rows = sqlx::query_as!(
-            MailAccount,
+            MailAccountRow,
             r#"
             SELECT
                 id, tenant_id, owner_id, name, host, port, username, password_enc,
@@ -1180,7 +1508,7 @@ impl MetadataStore {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows)
+        Ok(rows.into_iter().map(MailAccountRow::into_domain).collect())
     }
 
     /// Update a mail account's connection details, enabled state, and
@@ -1354,7 +1682,7 @@ impl MetadataStore {
         owner_id: UserId,
     ) -> Result<Option<MailSmtpSettings>> {
         let row = sqlx::query_as!(
-            MailSmtpSettings,
+            MailSmtpSettingsRow,
             r#"
             SELECT
                 id, tenant_id, owner_id, mail_account_id, host, port, username, password_enc,
@@ -1368,7 +1696,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row)
+        Ok(row.map(MailSmtpSettingsRow::into_domain))
     }
 
     /// Delete/disable SMTP settings.
@@ -1456,7 +1784,7 @@ impl MetadataStore {
         owner_id: UserId,
     ) -> Result<Option<MailImportJob>> {
         let row = sqlx::query_as!(
-            MailImportJob,
+            MailImportJobRow,
             r#"
             SELECT
                 id, tenant_id, owner_id, account_id, source_mode, folder_name,
@@ -1474,7 +1802,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row)
+        Ok(row.map(MailImportJobRow::into_domain))
     }
 
     /// Return the current status string of a mail import job, if it exists.
@@ -1506,7 +1834,7 @@ impl MetadataStore {
     ) -> Result<Vec<MailImportJob>> {
         if let Some(account_id) = account_id {
             let rows = sqlx::query_as!(
-                MailImportJob,
+                MailImportJobRow,
                 r#"
                 SELECT
                     id, tenant_id, owner_id, account_id, source_mode, folder_name,
@@ -1528,10 +1856,13 @@ impl MetadataStore {
             )
             .fetch_all(&self.pool)
             .await?;
-            Ok(rows)
+            Ok(rows
+                .into_iter()
+                .map(MailImportJobRow::into_domain)
+                .collect())
         } else {
             let rows = sqlx::query_as!(
-                MailImportJob,
+                MailImportJobRow,
                 r#"
                 SELECT
                     id, tenant_id, owner_id, account_id, source_mode, folder_name,
@@ -1552,7 +1883,10 @@ impl MetadataStore {
             )
             .fetch_all(&self.pool)
             .await?;
-            Ok(rows)
+            Ok(rows
+                .into_iter()
+                .map(MailImportJobRow::into_domain)
+                .collect())
         }
     }
 
@@ -1564,7 +1898,7 @@ impl MetadataStore {
         account_id: MailAccountId,
     ) -> Result<Vec<MailImportJob>> {
         let rows = sqlx::query_as!(
-            MailImportJob,
+            MailImportJobRow,
             r#"
             SELECT
                 id, tenant_id, owner_id, account_id, source_mode, folder_name,
@@ -1586,7 +1920,10 @@ impl MetadataStore {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows)
+        Ok(rows
+            .into_iter()
+            .map(MailImportJobRow::into_domain)
+            .collect())
     }
 
     /// Atomically claim the oldest pending mail import job for processing.
@@ -1596,7 +1933,7 @@ impl MetadataStore {
     /// The SELECT, UPDATE, and RETURN are performed in a single CTE statement
     /// so the row transitions to `running` before the lock is released.
     pub async fn claim_next_pending_mail_import_job(&self) -> Result<Option<MailImportJob>> {
-        let job = sqlx::query_as::<_, MailImportJob>(
+        let job = sqlx::query_as::<_, MailImportJobRow>(
             r#"
             WITH target AS (
                 SELECT j.id
@@ -1651,7 +1988,7 @@ impl MetadataStore {
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(job)
+        Ok(job.map(MailImportJobRow::into_domain))
     }
 
     /// Update the progress counters for a mail import job.
@@ -9481,6 +9818,369 @@ mod tests {
         assert_eq!(folder.deleted_at, deleted_at);
         assert_eq!(folder.tenant_id, tenant_id);
         assert_eq!(folder.ancestor_ids, ancestor_ids);
+    }
+
+    #[test]
+    fn mail_account_row_maps_all_fields_to_domain() {
+        let now = Utc::now();
+        let id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let owner_id = Uuid::new_v4();
+        let row = MailAccountRow {
+            id,
+            tenant_id,
+            owner_id,
+            name: "Work".to_string(),
+            host: "imap.example.test".to_string(),
+            port: 993,
+            username: "alice".to_string(),
+            password_enc: "encrypted-password".to_string(),
+            tls_mode: "tls".to_string(),
+            is_enabled: true,
+            last_error: Some("temporary failure".to_string()),
+            last_connected_at: Some(now + chrono::Duration::seconds(1)),
+            deleted_at: Some(now + chrono::Duration::seconds(2)),
+            created_at: now,
+            updated_at: now + chrono::Duration::seconds(3),
+        };
+
+        let account = row.into_domain();
+
+        assert_eq!(account.id, id);
+        assert_eq!(account.tenant_id, tenant_id);
+        assert_eq!(account.owner_id, owner_id);
+        assert_eq!(account.name, "Work");
+        assert_eq!(account.host, "imap.example.test");
+        assert_eq!(account.port, 993);
+        assert_eq!(account.username, "alice");
+        assert_eq!(account.password_enc, "encrypted-password");
+        assert_eq!(account.tls_mode, "tls");
+        assert!(account.is_enabled);
+        assert_eq!(account.last_error.as_deref(), Some("temporary failure"));
+        assert_eq!(
+            account.last_connected_at,
+            Some(now + chrono::Duration::seconds(1))
+        );
+        assert_eq!(account.deleted_at, Some(now + chrono::Duration::seconds(2)));
+        assert_eq!(account.created_at, now);
+        assert_eq!(account.updated_at, now + chrono::Duration::seconds(3));
+    }
+
+    #[test]
+    fn mail_import_job_row_maps_all_fields_to_domain() {
+        let now = Utc::now();
+        let id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let owner_id = Uuid::new_v4();
+        let account_id = Uuid::new_v4();
+        let archive_since = NaiveDate::from_ymd_opt(2026, 1, 2).unwrap();
+        let archive_before = NaiveDate::from_ymd_opt(2026, 2, 3).unwrap();
+        let row = MailImportJobRow {
+            id,
+            tenant_id,
+            owner_id,
+            account_id,
+            source_mode: "imap_archive".to_string(),
+            folder_name: "INBOX".to_string(),
+            selected_uids: Some(vec![11, 22, 33]),
+            source_uidvalidity: Some(44),
+            archive_since: Some(archive_since),
+            archive_before: Some(archive_before),
+            last_uid_validity: Some(55),
+            last_imported_uid: Some(66),
+            retention_days: Some(30),
+            retry_count: 2,
+            max_retries: 5,
+            status: "running".to_string(),
+            total_messages: 7,
+            processed_messages: 3,
+            failed_messages: 1,
+            last_error: Some("socket timeout".to_string()),
+            started_at: Some(now + chrono::Duration::seconds(1)),
+            completed_at: Some(now + chrono::Duration::seconds(2)),
+            deleted_at: Some(now + chrono::Duration::seconds(3)),
+            created_at: now,
+            updated_at: now + chrono::Duration::seconds(4),
+        };
+
+        let job = row.into_domain();
+
+        assert_eq!(job.id, id);
+        assert_eq!(job.tenant_id, tenant_id);
+        assert_eq!(job.owner_id, owner_id);
+        assert_eq!(job.account_id, account_id);
+        assert_eq!(job.source_mode, "imap_archive");
+        assert_eq!(job.folder_name, "INBOX");
+        assert_eq!(job.selected_uids, Some(vec![11, 22, 33]));
+        assert_eq!(job.source_uidvalidity, Some(44));
+        assert_eq!(job.archive_since, Some(archive_since));
+        assert_eq!(job.archive_before, Some(archive_before));
+        assert_eq!(job.last_uid_validity, Some(55));
+        assert_eq!(job.last_imported_uid, Some(66));
+        assert_eq!(job.retention_days, Some(30));
+        assert_eq!(job.retry_count, 2);
+        assert_eq!(job.max_retries, 5);
+        assert_eq!(job.status, "running");
+        assert_eq!(job.total_messages, 7);
+        assert_eq!(job.processed_messages, 3);
+        assert_eq!(job.failed_messages, 1);
+        assert_eq!(job.last_error.as_deref(), Some("socket timeout"));
+        assert_eq!(job.started_at, Some(now + chrono::Duration::seconds(1)));
+        assert_eq!(job.completed_at, Some(now + chrono::Duration::seconds(2)));
+        assert_eq!(job.deleted_at, Some(now + chrono::Duration::seconds(3)));
+        assert_eq!(job.created_at, now);
+        assert_eq!(job.updated_at, now + chrono::Duration::seconds(4));
+    }
+
+    #[test]
+    fn mail_smtp_settings_row_maps_all_fields_to_domain() {
+        let now = Utc::now();
+        let id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let owner_id = Uuid::new_v4();
+        let mail_account_id = Uuid::new_v4();
+        let row = MailSmtpSettingsRow {
+            id,
+            tenant_id,
+            owner_id,
+            mail_account_id,
+            host: "smtp.example.test".to_string(),
+            port: 587,
+            username: "sender".to_string(),
+            password_enc: "encrypted-smtp".to_string(),
+            tls_mode: "starttls".to_string(),
+            from_address: "alice@example.test".to_string(),
+            from_name: Some("Alice".to_string()),
+            reply_to: Some("reply@example.test".to_string()),
+            sent_folder: Some("Sent".to_string()),
+            is_enabled: false,
+            created_at: now,
+            updated_at: now + chrono::Duration::seconds(1),
+        };
+
+        let settings = row.into_domain();
+
+        assert_eq!(settings.id, id);
+        assert_eq!(settings.tenant_id, tenant_id);
+        assert_eq!(settings.owner_id, owner_id);
+        assert_eq!(settings.mail_account_id, mail_account_id);
+        assert_eq!(settings.host, "smtp.example.test");
+        assert_eq!(settings.port, 587);
+        assert_eq!(settings.username, "sender");
+        assert_eq!(settings.password_enc, "encrypted-smtp");
+        assert_eq!(settings.tls_mode, "starttls");
+        assert_eq!(settings.from_address, "alice@example.test");
+        assert_eq!(settings.from_name.as_deref(), Some("Alice"));
+        assert_eq!(settings.reply_to.as_deref(), Some("reply@example.test"));
+        assert_eq!(settings.sent_folder.as_deref(), Some("Sent"));
+        assert!(!settings.is_enabled);
+        assert_eq!(settings.created_at, now);
+        assert_eq!(settings.updated_at, now + chrono::Duration::seconds(1));
+    }
+
+    #[test]
+    fn mail_link_row_maps_all_fields_to_domain() {
+        let now = Utc::now();
+        let id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let message_id = Uuid::new_v4();
+        let target_id = Uuid::new_v4();
+        let created_by = Uuid::new_v4();
+        let row = MailLinkRow {
+            id,
+            tenant_id,
+            message_id,
+            target_type: "note".to_string(),
+            target_id,
+            created_by,
+            created_at: now,
+            deleted_at: Some(now + chrono::Duration::seconds(1)),
+        };
+
+        let link = row.into_domain();
+
+        assert_eq!(link.id, id);
+        assert_eq!(link.tenant_id, tenant_id);
+        assert_eq!(link.message_id, message_id);
+        assert_eq!(link.target_type, "note");
+        assert_eq!(link.target_id, target_id);
+        assert_eq!(link.created_by, created_by);
+        assert_eq!(link.created_at, now);
+        assert_eq!(link.deleted_at, Some(now + chrono::Duration::seconds(1)));
+    }
+
+    #[test]
+    fn mail_message_row_maps_all_fields_and_reference_alias_to_domain() {
+        let now = Utc::now();
+        let id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let owner_id = Uuid::new_v4();
+        let account_id = Uuid::new_v4();
+        let imported_by = Uuid::new_v4();
+        let folder_id = Uuid::new_v4();
+        let archive_job_id = Uuid::new_v4();
+        let references = Some(vec![
+            "<first@example.test>".to_string(),
+            "<second@example.test>".to_string(),
+        ]);
+        let row = MailMessageRow {
+            id,
+            tenant_id,
+            owner_id,
+            account_id: Some(account_id),
+            source_mode: "imap_selected".to_string(),
+            source_folder: Some("INBOX".to_string()),
+            source_uid: Some(101),
+            source_uidvalidity: Some(202),
+            message_id: Some("<message@example.test>".to_string()),
+            in_reply_to: Some("<parent@example.test>".to_string()),
+            references: references.clone(),
+            subject: Some("Quarterly report".to_string()),
+            from_address: Some("bob@example.test".to_string()),
+            from_name: Some("Bob".to_string()),
+            to_addresses: serde_json::json!(["alice@example.test"]),
+            cc_addresses: serde_json::json!(["carol@example.test"]),
+            bcc_addresses: serde_json::json!(["dave@example.test"]),
+            sent_at: Some(now + chrono::Duration::seconds(1)),
+            imported_at: now + chrono::Duration::seconds(2),
+            imported_by,
+            visibility: "private".to_string(),
+            folder_id: Some(folder_id),
+            object_key: Some("mail/object".to_string()),
+            blob_key: Some("mail/blob".to_string()),
+            blob_sha256: Some("sha256-value".to_string()),
+            size_bytes: Some(4096),
+            has_attachments: true,
+            archive_job_id: Some(archive_job_id),
+            deleted_at: Some(now + chrono::Duration::seconds(3)),
+            created_at: now,
+            updated_at: now + chrono::Duration::seconds(4),
+        };
+
+        let message = row.into_domain();
+
+        assert_eq!(message.id, id);
+        assert_eq!(message.tenant_id, tenant_id);
+        assert_eq!(message.owner_id, owner_id);
+        assert_eq!(message.account_id, Some(account_id));
+        assert_eq!(message.source_mode, "imap_selected");
+        assert_eq!(message.source_folder.as_deref(), Some("INBOX"));
+        assert_eq!(message.source_uid, Some(101));
+        assert_eq!(message.source_uidvalidity, Some(202));
+        assert_eq!(
+            message.message_id.as_deref(),
+            Some("<message@example.test>")
+        );
+        assert_eq!(
+            message.in_reply_to.as_deref(),
+            Some("<parent@example.test>")
+        );
+        assert_eq!(message.references, references);
+        assert_eq!(message.subject.as_deref(), Some("Quarterly report"));
+        assert_eq!(message.from_address.as_deref(), Some("bob@example.test"));
+        assert_eq!(message.from_name.as_deref(), Some("Bob"));
+        assert_eq!(
+            message.to_addresses,
+            serde_json::json!(["alice@example.test"])
+        );
+        assert_eq!(
+            message.cc_addresses,
+            serde_json::json!(["carol@example.test"])
+        );
+        assert_eq!(
+            message.bcc_addresses,
+            serde_json::json!(["dave@example.test"])
+        );
+        assert_eq!(message.sent_at, Some(now + chrono::Duration::seconds(1)));
+        assert_eq!(message.imported_at, now + chrono::Duration::seconds(2));
+        assert_eq!(message.imported_by, imported_by);
+        assert_eq!(message.visibility, "private");
+        assert_eq!(message.folder_id, Some(folder_id));
+        assert_eq!(message.object_key.as_deref(), Some("mail/object"));
+        assert_eq!(message.blob_key.as_deref(), Some("mail/blob"));
+        assert_eq!(message.blob_sha256.as_deref(), Some("sha256-value"));
+        assert_eq!(message.size_bytes, Some(4096));
+        assert!(message.has_attachments);
+        assert_eq!(message.archive_job_id, Some(archive_job_id));
+        assert_eq!(message.deleted_at, Some(now + chrono::Duration::seconds(3)));
+        assert_eq!(message.created_at, now);
+        assert_eq!(message.updated_at, now + chrono::Duration::seconds(4));
+    }
+
+    #[test]
+    fn mail_message_part_row_maps_all_fields_to_domain() {
+        let now = Utc::now();
+        let id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let message_id = Uuid::new_v4();
+        let row = MailMessagePartRow {
+            id,
+            tenant_id,
+            message_id,
+            part_index: 2,
+            content_type: "text/html".to_string(),
+            charset: Some("utf-8".to_string()),
+            blob_key: Some("mail/part".to_string()),
+            blob_sha256: Some("part-sha256".to_string()),
+            size_bytes: Some(512),
+            is_body: true,
+            created_at: now,
+        };
+
+        let part = row.into_domain();
+
+        assert_eq!(part.id, id);
+        assert_eq!(part.tenant_id, tenant_id);
+        assert_eq!(part.message_id, message_id);
+        assert_eq!(part.part_index, 2);
+        assert_eq!(part.content_type, "text/html");
+        assert_eq!(part.charset.as_deref(), Some("utf-8"));
+        assert_eq!(part.blob_key.as_deref(), Some("mail/part"));
+        assert_eq!(part.blob_sha256.as_deref(), Some("part-sha256"));
+        assert_eq!(part.size_bytes, Some(512));
+        assert!(part.is_body);
+        assert_eq!(part.created_at, now);
+    }
+
+    #[test]
+    fn mail_attachment_row_maps_all_fields_to_domain() {
+        let now = Utc::now();
+        let id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let message_id = Uuid::new_v4();
+        let file_id = Some(Uuid::new_v4());
+        let row = MailAttachmentRow {
+            id,
+            tenant_id,
+            message_id,
+            file_id,
+            filename: "report.pdf".to_string(),
+            mime_type: Some("application/pdf".to_string()),
+            size_bytes: Some(2048),
+            part_index: Some(3),
+            content_disposition: Some("attachment".to_string()),
+            content_id: Some("cid-1".to_string()),
+            blob_key: Some("mail/attachment".to_string()),
+            created_at: now,
+        };
+
+        let attachment = row.into_domain();
+
+        assert_eq!(attachment.id, id);
+        assert_eq!(attachment.tenant_id, tenant_id);
+        assert_eq!(attachment.message_id, message_id);
+        assert_eq!(attachment.file_id, file_id);
+        assert_eq!(attachment.filename, "report.pdf");
+        assert_eq!(attachment.mime_type.as_deref(), Some("application/pdf"));
+        assert_eq!(attachment.size_bytes, Some(2048));
+        assert_eq!(attachment.part_index, Some(3));
+        assert_eq!(
+            attachment.content_disposition.as_deref(),
+            Some("attachment")
+        );
+        assert_eq!(attachment.content_id.as_deref(), Some("cid-1"));
+        assert_eq!(attachment.blob_key.as_deref(), Some("mail/attachment"));
+        assert_eq!(attachment.created_at, now);
     }
 
     #[tokio::test]
