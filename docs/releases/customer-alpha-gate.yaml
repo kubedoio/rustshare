@@ -114,7 +114,7 @@ known_limitations:
   - web-first Alpha; mobile and desktop are out of scope
   - no HA, multi-region, or zero-downtime upgrade claim
   - external penetration testing is not represented by this evidence file
-  - Obsidian/vault sync remains excluded until issue 236 is resolved or explicitly accepted out of scope
+  - Obsidian/vault sync remains excluded from the controlled Customer Alpha claim until separately qualified or explicitly accepted out of scope
 
 release_blockers:
   - real customer TLS/WSS, OIDC, backup/restore, upgrade, monitoring, alert-routing, support-bundle, and adversarial evidence is absent

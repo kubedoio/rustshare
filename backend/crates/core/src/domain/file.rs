@@ -8,7 +8,7 @@ use super::{FileId, FolderId, UserId};
 ///
 /// Files use content-addressed storage where the actual file content is stored
 /// in object storage using the content hash as the key.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow, utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct File {
     #[schema(value_type = Uuid)]
     pub id: FileId,

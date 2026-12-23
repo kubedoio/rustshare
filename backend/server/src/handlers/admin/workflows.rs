@@ -3,16 +3,13 @@ use axum::{
     Json,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
     handlers::{AdminUser, AppError},
-    services::workflow_queries::{WorkflowQueries, WorkflowRow},
+    services::workflow_queries::{WorkflowError, WorkflowQueries, WorkflowRow, WorkflowUpdate},
     AppState,
 };
-
-use super::insert_admin_action;
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct WorkflowResponse {
@@ -73,17 +70,9 @@ pub async fn get_workflow(
     AdminUser { .. }: AdminUser,
     Path(id): Path<Uuid>,
 ) -> Result<Json<WorkflowResponse>, AppError> {
-    let row = sqlx::query_as::<_, WorkflowRow>(
-        "SELECT id, key, name, trigger_type, status, subject, body, terms_enabled, terms_text,
-                created_at, updated_at, updated_by
-         FROM workflows
-         WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_optional(&state.db_pool)
-    .await
-    .map_err(|e| AppError::internal(e.to_string()))?
-    .ok_or_else(|| AppError::not_found("Workflow not found"))?;
+    let row = WorkflowQueries::get(&state.db_pool, id)
+        .await
+        .map_err(workflow_error)?;
 
     Ok(Json(WorkflowResponse::from(row)))
 }
@@ -103,49 +92,20 @@ pub async fn update_workflow(
     Path(id): Path<Uuid>,
     Json(req): Json<UpdateWorkflowRequest>,
 ) -> Result<Json<WorkflowResponse>, AppError> {
-    let mut tx = state
-        .db_pool
-        .begin()
-        .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
-    let row = sqlx::query_as::<_, WorkflowRow>(
-        "UPDATE workflows
-         SET subject = COALESCE($2, subject),
-             body = COALESCE($3, body),
-             terms_enabled = COALESCE($4, terms_enabled),
-             terms_text = COALESCE($5, terms_text),
-             status = COALESCE($6, status),
-             updated_by = $7,
-             updated_at = NOW()
-         WHERE id = $1
-         RETURNING id, key, name, trigger_type, status, subject, body, terms_enabled, terms_text,
-                   created_at, updated_at, updated_by",
-    )
-    .bind(id)
-    .bind(req.subject)
-    .bind(req.body)
-    .bind(req.terms_enabled)
-    .bind(req.terms_text)
-    .bind(req.status)
-    .bind(actor_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|e| AppError::internal(e.to_string()))?
-    .ok_or_else(|| AppError::not_found("Workflow not found"))?;
-
-    insert_admin_action(
-        &mut tx,
+    let row = WorkflowQueries::update(
+        &state.db_pool,
+        id,
         actor_id,
-        "workflow.updated",
-        Some("workflow"),
-        Some(id),
-        json!({}),
+        WorkflowUpdate {
+            subject: req.subject,
+            body: req.body,
+            terms_enabled: req.terms_enabled,
+            terms_text: req.terms_text,
+            status: req.status,
+        },
     )
     .await
-    .map_err(|e| AppError::internal(e.to_string()))?;
-    tx.commit()
-        .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
+    .map_err(workflow_error)?;
 
     Ok(Json(WorkflowResponse::from(row)))
 }
@@ -164,75 +124,9 @@ pub async fn enable_workflow(
     AdminUser { user_id: actor_id }: AdminUser,
     Path(id): Path<Uuid>,
 ) -> Result<Json<WorkflowResponse>, AppError> {
-    let wf = sqlx::query_as::<_, WorkflowRow>(
-        "SELECT id, key, name, trigger_type, status, subject, body, terms_enabled, terms_text,
-                created_at, updated_at, updated_by
-         FROM workflows
-         WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_optional(&state.db_pool)
-    .await
-    .map_err(|e| AppError::internal(e.to_string()))?
-    .ok_or_else(|| AppError::not_found("Workflow not found"))?;
-
-    if wf.key != "invite_email" {
-        return Err(AppError::bad_request(
-            "Only invite_email workflow can be enabled currently",
-        ));
-    }
-
-    let smtp_ok: bool = sqlx::query_scalar(
-        "SELECT EXISTS(
-            SELECT 1 FROM smtp_config
-            WHERE id = '00000000-0000-0000-0000-000000000002'
-              AND enabled = true
-              AND host IS NOT NULL
-              AND port IS NOT NULL
-              AND from_address IS NOT NULL
-        )",
-    )
-    .fetch_one(&state.db_pool)
-    .await
-    .map_err(|e| AppError::internal(e.to_string()))?;
-
-    if !smtp_ok {
-        return Err(AppError::bad_request(
-            "SMTP must be configured and enabled before this workflow can be activated",
-        ));
-    }
-
-    let mut tx = state
-        .db_pool
-        .begin()
+    let row = WorkflowQueries::enable(&state.db_pool, id, actor_id)
         .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
-    let row = sqlx::query_as::<_, WorkflowRow>(
-        "UPDATE workflows
-         SET status = 'active', updated_by = $2, updated_at = NOW()
-         WHERE id = $1
-         RETURNING id, key, name, trigger_type, status, subject, body, terms_enabled, terms_text,
-                   created_at, updated_at, updated_by",
-    )
-    .bind(id)
-    .bind(actor_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| AppError::internal(e.to_string()))?;
-
-    insert_admin_action(
-        &mut tx,
-        actor_id,
-        "workflow.enabled",
-        Some("workflow"),
-        Some(id),
-        json!({}),
-    )
-    .await
-    .map_err(|e| AppError::internal(e.to_string()))?;
-    tx.commit()
-        .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
+        .map_err(workflow_error)?;
 
     Ok(Json(WorkflowResponse::from(row)))
 }
@@ -251,40 +145,24 @@ pub async fn disable_workflow(
     AdminUser { user_id: actor_id }: AdminUser,
     Path(id): Path<Uuid>,
 ) -> Result<Json<WorkflowResponse>, AppError> {
-    let mut tx = state
-        .db_pool
-        .begin()
+    let row = WorkflowQueries::disable(&state.db_pool, id, actor_id)
         .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
-    let row = sqlx::query_as::<_, WorkflowRow>(
-        "UPDATE workflows
-         SET status = 'draft', updated_by = $2, updated_at = NOW()
-         WHERE id = $1
-         RETURNING id, key, name, trigger_type, status, subject, body, terms_enabled, terms_text,
-                   created_at, updated_at, updated_by",
-    )
-    .bind(id)
-    .bind(actor_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|e| AppError::internal(e.to_string()))?
-    .ok_or_else(|| AppError::not_found("Workflow not found"))?;
-
-    insert_admin_action(
-        &mut tx,
-        actor_id,
-        "workflow.disabled",
-        Some("workflow"),
-        Some(id),
-        json!({}),
-    )
-    .await
-    .map_err(|e| AppError::internal(e.to_string()))?;
-    tx.commit()
-        .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
+        .map_err(workflow_error)?;
 
     Ok(Json(WorkflowResponse::from(row)))
+}
+
+fn workflow_error(error: WorkflowError) -> AppError {
+    match error {
+        WorkflowError::Database(error) => AppError::internal(error.to_string()),
+        WorkflowError::NotFound => AppError::not_found("Workflow not found"),
+        WorkflowError::EnableRequiresInviteEmail => {
+            AppError::bad_request("Only invite_email workflow can be enabled currently")
+        }
+        WorkflowError::SmtpNotConfigured => AppError::bad_request(
+            "SMTP must be configured and enabled before this workflow can be activated",
+        ),
+    }
 }
 
 impl From<WorkflowRow> for WorkflowResponse {
@@ -302,6 +180,77 @@ impl From<WorkflowRow> for WorkflowResponse {
             created_at: row.created_at,
             updated_at: row.updated_at,
             updated_by: row.updated_by.map(|u| u.to_string()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_workflow_row() -> WorkflowRow {
+        let timestamp = chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+        WorkflowRow {
+            id: Uuid::new_v4(),
+            key: "invite_email".to_string(),
+            name: "Invite email".to_string(),
+            trigger_type: "manual".to_string(),
+            status: "draft".to_string(),
+            subject: Some("Subject".to_string()),
+            body: Some("Body".to_string()),
+            terms_enabled: true,
+            terms_text: Some("Terms".to_string()),
+            created_at: timestamp,
+            updated_at: timestamp,
+            updated_by: Some(Uuid::new_v4()),
+        }
+    }
+
+    #[test]
+    fn workflow_response_conversion_preserves_fields() {
+        let row = sample_workflow_row();
+        let id = row.id;
+        let updated_by = row.updated_by.unwrap();
+        let created_at = row.created_at;
+
+        let response = WorkflowResponse::from(row);
+
+        assert_eq!(response.id, id.to_string());
+        assert_eq!(response.key, "invite_email");
+        assert_eq!(response.name, "Invite email");
+        assert_eq!(response.trigger_type, "manual");
+        assert_eq!(response.status, "draft");
+        assert_eq!(response.subject.as_deref(), Some("Subject"));
+        assert_eq!(response.body.as_deref(), Some("Body"));
+        assert!(response.terms_enabled);
+        assert_eq!(response.terms_text.as_deref(), Some("Terms"));
+        assert_eq!(response.created_at, created_at);
+        assert_eq!(response.updated_by, Some(updated_by.to_string()));
+    }
+
+    #[test]
+    fn workflow_errors_map_to_expected_api_errors() {
+        match workflow_error(WorkflowError::NotFound) {
+            AppError::NotFound(message) => assert_eq!(message, "Workflow not found"),
+            other => panic!("unexpected error mapping: {other:?}"),
+        }
+        match workflow_error(WorkflowError::EnableRequiresInviteEmail) {
+            AppError::BadRequest(message) => assert_eq!(
+                message,
+                "Only invite_email workflow can be enabled currently"
+            ),
+            other => panic!("unexpected error mapping: {other:?}"),
+        }
+        match workflow_error(WorkflowError::SmtpNotConfigured) {
+            AppError::BadRequest(message) => assert_eq!(
+                message,
+                "SMTP must be configured and enabled before this workflow can be activated"
+            ),
+            other => panic!("unexpected error mapping: {other:?}"),
+        }
+        match workflow_error(WorkflowError::Database(sqlx::Error::RowNotFound)) {
+            AppError::Internal(_) => {}
+            other => panic!("unexpected error mapping: {other:?}"),
         }
     }
 }
