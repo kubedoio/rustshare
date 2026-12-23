@@ -56,7 +56,7 @@ production mobile/desktop clients or enterprise security certification.
 - clean degraded behavior when Ask is not configured.
 
 Advanced retrieval quality, additional Connector sources and some rebuild/audit
-coverage remain roadmap work; issue #119 tracks those remaining gaps.
+coverage remain roadmap work.
 
 ### Chat / Buzz
 
@@ -134,7 +134,7 @@ Until those gates pass, the correct decision remains **NO-GO**.
 - Per-device Buzz key administration and safe membership migration remain
   deferred under #424. The unsafe legacy `rotation_of` activation path is now
   fail-closed; replacement needs Buzz-authoritative membership read-back.
-- Reply/thread composer UI remains deferred under #243.
+- Reply/thread composer UI remains deferred.
 - Connector/Agent expansion, Object Spaces, HA/Kubernetes and broad architecture
   refactors (#286/#287) do not block the controlled Alpha.
 - Mobile/desktop are not part of the production claim.
