@@ -45,9 +45,7 @@
     "query_scalar:c8e49de8b32d66bd6c18c9dcb754c8dc0a5682b799d50d50398809f7d0a2862b"
   ],
   "backend/server/src/handlers/admin/mod.rs": [
-    "Executor.execute:aa638b028484a4666d899e058d1c60857321c4ddd2b329a803ae822cd0d8fd50",
     "Executor.execute:f2ee7d3055cda71b06cc46d321321db3919d90a318293cfd0ff2980fa9d23453",
-    "query:39ec619369f0d4a067ede2a04323ae70a1a7f6cafb64bf4c204a34810f653366",
     "query:39ec619369f0d4a067ede2a04323ae70a1a7f6cafb64bf4c204a34810f653366"
   ],
   "backend/server/src/handlers/admin/organization_administrators.rs": [],
@@ -82,20 +80,7 @@
     "query_scalar:f9f3cfc70f75b516b28908014935c52ae3c5044a8db7210e340dc474cba12c7d",
     "query_scalar:f9f3cfc70f75b516b28908014935c52ae3c5044a8db7210e340dc474cba12c7d"
   ],
-  "backend/server/src/handlers/admin/webhooks.rs": [
-    "Executor.execute:443b48ec2a3aef9de7d313b7988273637e3ee33612a27f9eeb3ebab3b38bb9af",
-    "Executor.fetch_all:a8f0fc558bfc27e505b5f6573f53d248ce6c494efe748ed9b1f3f3b51cebe093",
-    "Executor.fetch_one:078961ba422cc8bdfdb000a68a447ba1d69b84ec2c805a7614ae8ad295251aab",
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "Executor.fetch_optional:4cc930d8a4c2ab7f6e59a859c67bb55c2fcc204de182b27b668d16bbae110052",
-    "Executor.fetch_optional:4cc930d8a4c2ab7f6e59a859c67bb55c2fcc204de182b27b668d16bbae110052",
-    "query:7e1e4da7475b5135d195f93252764aea0bd419f4f4345bd6809edc1f5c94c9aa",
-    "query_as:0b8e1d0984d6577e5b7bb26d898799d4b0d3bc125b9fa0f67906f97cee65f637",
-    "query_as:1a1b0e92da843373bfd1ded2c0f256ba8608c9c1708ad37312d0389ed6df16ac",
-    "query_as:1a1b0e92da843373bfd1ded2c0f256ba8608c9c1708ad37312d0389ed6df16ac",
-    "query_as:1f57fe3475abff6cc6eee7b4d0a94bc413bca4213f1bd865063857b595f7ba89",
-    "query_as:4311914ec23180a6132fc094e91573a4e7d7bc53d2c21a486964b9b20830c6dc"
-  ],
+  "backend/server/src/handlers/admin/webhooks.rs": [],
   "backend/server/src/handlers/admin/workflows.rs": [
     "Executor.fetch_one:078961ba422cc8bdfdb000a68a447ba1d69b84ec2c805a7614ae8ad295251aab",
     "Executor.fetch_one:821bde5c037524ede64b9c4a2cb289e2caa301848153bcb1593a3cd1f2a7f908",

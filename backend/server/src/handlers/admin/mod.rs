@@ -10,10 +10,11 @@ pub mod users;
 pub mod webhooks;
 pub mod workflows;
 
+pub use crate::services::admin_actions::insert_admin_action;
 pub use crate::services::organization_administrators::insert_scoped_admin_action;
 
 use axum::http::HeaderMap;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 /// Resolve the organization a new principal is created in (AR-01; ADR-0040 D4,
@@ -59,34 +60,6 @@ pub async fn log_admin_action(
     if let Err(e) = result {
         tracing::error!(actor_id = %actor_id, action_type, ?target_id, "Failed to log admin action: {e}");
     }
-}
-
-/// Insert an admin action in the same transaction as its corresponding mutation.
-pub async fn insert_admin_action(
-    tx: &mut Transaction<'_, Postgres>,
-    actor_id: Uuid,
-    action_type: &str,
-    target_type: Option<&str>,
-    target_id: Option<Uuid>,
-    detail: serde_json::Value,
-) -> Result<(), sqlx::Error> {
-    let detail = audit::project_audit_detail("admin_action", action_type, &detail);
-    sqlx::query(
-        r#"
-        INSERT INTO admin_actions
-            (actor_id, actor_principal_id, tenant_id, action_type, target_type, target_id, detail)
-        VALUES ($1, $1, (SELECT tenant_id FROM users WHERE id = $1), $2, $3, $4, $5)
-        "#,
-    )
-    .bind(actor_id)
-    .bind(action_type)
-    .bind(target_type)
-    .bind(target_id)
-    .bind(detail)
-    .execute(&mut **tx)
-    .await?;
-
-    Ok(())
 }
 
 pub fn request_correlation_id(headers: &HeaderMap) -> Option<&str> {

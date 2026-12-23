@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use super::UserId;
 
 /// Per-user Application visibility preference.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow, utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ApplicationUserPreference {
     #[schema(value_type = Uuid)]
     pub user_id: UserId,
