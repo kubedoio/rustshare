@@ -1,6 +1,5 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -176,7 +175,7 @@ impl std::str::FromStr for CalendarImportJobStatus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct CalendarSource {
     #[schema(value_type = Uuid)]
     pub id: Uuid,
@@ -202,7 +201,7 @@ pub struct CalendarSource {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct CalendarEvent {
     #[schema(value_type = Uuid)]
     pub id: Uuid,
@@ -232,7 +231,7 @@ pub struct CalendarEvent {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct CalendarSyncState {
     #[schema(value_type = Uuid)]
     pub source_id: Uuid,
@@ -248,7 +247,7 @@ pub struct CalendarSyncState {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct CalendarOauthState {
     pub state: String,
     pub tenant_id: Uuid,
@@ -259,7 +258,7 @@ pub struct CalendarOauthState {
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct CalendarImportJob {
     #[schema(value_type = Uuid)]
     pub id: Uuid,
