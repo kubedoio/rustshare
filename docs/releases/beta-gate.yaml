@@ -149,8 +149,8 @@ gates:
 known_limitations:
   - single-host Docker Compose only; no HA, multi-region, or zero-downtime upgrades
   - web-only beta; mobile and desktop clients are out of scope
-  - Obsidian/vault sync remains excluded until issue 236 is resolved or explicitly accepted out of scope
-  - chat reply/thread composer UI deferred (issue 243)
+  - Obsidian/vault sync remains excluded until separately qualified or explicitly accepted out of scope
+  - chat reply/thread composer UI deferred
   - full account-managed chat device administration deferred (issue 215)
   - the Calendar Application is new in this beta (issue 315); its feature set is limited to the approved specification, and ICS import/recurrence depth depends on the signed-off scope
   - external penetration testing is scheduled for the GA track and is not part of this beta; the internal security review and adversarial campaign are
