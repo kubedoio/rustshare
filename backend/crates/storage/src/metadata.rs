@@ -10490,7 +10490,7 @@ mod tests {
             timezone: "UTC".to_string(),
             rrule: Some("FREQ=DAILY".to_string()),
             status: "confirmed".to_string(),
-            read_only: true,
+            read_only: false,
             raw: raw.clone(),
             deleted_at,
             created_at,
@@ -10516,7 +10516,7 @@ mod tests {
         assert_eq!(event.timezone, "UTC");
         assert_eq!(event.rrule.as_deref(), Some("FREQ=DAILY"));
         assert_eq!(event.status, "confirmed");
-        assert!(event.read_only);
+        assert!(!event.read_only);
         assert_eq!(event.raw, raw);
         assert_eq!(event.deleted_at, deleted_at);
         assert_eq!(event.created_at, created_at);
