@@ -1,6 +1,5 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -94,7 +93,7 @@ impl MailSortOrder {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct MailMessage {
     #[schema(value_type = Uuid)]
     pub id: MailMessageId,
@@ -109,7 +108,6 @@ pub struct MailMessage {
     pub source_uidvalidity: Option<i64>,
     pub message_id: Option<String>,
     pub in_reply_to: Option<String>,
-    #[sqlx(rename = "reference_ids")]
     pub references: Option<Vec<String>>,
     pub subject: Option<String>,
     pub from_address: Option<String>,
@@ -180,7 +178,7 @@ impl MailMessage {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct MailMessagePart {
     #[schema(value_type = Uuid)]
     pub id: MailMessagePartId,
@@ -197,7 +195,7 @@ pub struct MailMessagePart {
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct MailAttachment {
     #[schema(value_type = Uuid)]
     pub id: MailAttachmentId,
