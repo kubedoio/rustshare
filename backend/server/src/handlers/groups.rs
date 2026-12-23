@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use crate::{
     handlers::{AppError, AuthenticatedUser},
+    services::organization_groups::{self, GroupShareListOutcome, UserGroupDetailOutcome},
     AppState,
 };
 
@@ -85,27 +86,6 @@ pub struct GroupShareResponse {
 }
 
 // ============================================================================
-// Internal row types
-// ============================================================================
-
-#[derive(sqlx::FromRow)]
-struct GroupRow {
-    id: Uuid,
-    name: String,
-    description: Option<String>,
-    created_at: chrono::DateTime<chrono::Utc>,
-    member_count: i64,
-}
-
-#[derive(sqlx::FromRow)]
-struct MemberRow {
-    user_id: Uuid,
-    username: String,
-    email: String,
-    added_at: chrono::DateTime<chrono::Utc>,
-}
-
-// ============================================================================
 // Handlers
 // ============================================================================
 
@@ -126,31 +106,13 @@ pub async fn list_my_groups(
     auth: AuthenticatedUser,
     Query(query): Query<crate::handlers::PaginationQuery>,
 ) -> Result<Json<Vec<UserGroupResponse>>, AppError> {
-    let rows = sqlx::query_as::<_, GroupRow>(
-        r#"
-        SELECT
-            g.id,
-            g.name,
-            g.description,
-            g.created_at,
-            COUNT(u2.id) AS member_count
-        FROM user_groups g
-        JOIN group_members m ON m.group_id = g.id
-        LEFT JOIN group_members m2 ON m2.group_id = g.id
-        LEFT JOIN users u2 ON u2.id = m2.user_id AND u2.tenant_id = g.tenant_id
-        WHERE m.user_id = $1
-          AND g.tenant_id = $2
-          AND g.archived_at IS NULL
-        GROUP BY g.id
-        ORDER BY g.name ASC
-        LIMIT $3 OFFSET $4
-        "#,
+    let rows = organization_groups::list_my_groups(
+        &state.db_pool,
+        auth.tenant_id,
+        auth.user_id,
+        query.limit(),
+        query.offset(),
     )
-    .bind(auth.user_id)
-    .bind(auth.tenant_id)
-    .bind(query.limit())
-    .bind(query.offset())
-    .fetch_all(&state.db_pool)
     .await?;
 
     let groups = rows
@@ -187,63 +149,29 @@ pub async fn get_my_group(
     auth: AuthenticatedUser,
     Path(group_id): Path<Uuid>,
 ) -> Result<Json<UserGroupDetailResponse>, AppError> {
-    // Get group details, scoped to the requester's organization. A group from
-    // another organization must be indistinguishable from a missing one
-    // (fail-closed), so both return 404 here.
-    let group = sqlx::query_as::<_, (Uuid, String, Option<String>, chrono::DateTime<chrono::Utc>)>(
-        "SELECT id, name, description, created_at FROM user_groups WHERE id = $1 AND tenant_id = $2 AND archived_at IS NULL",
-    )
-    .bind(group_id)
-    .bind(auth.tenant_id)
-    .fetch_optional(&state.db_pool)
-    .await?
-    .ok_or_else(|| AppError::not_found("Group not found"))?;
-
-    // Verify the user is a member of this (same-organization) group.
-    let is_member = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM group_members WHERE group_id = $1 AND user_id = $2)",
-    )
-    .bind(group_id)
-    .bind(auth.user_id)
-    .fetch_one(&state.db_pool)
-    .await?;
-
-    if !is_member {
-        return Err(AppError::forbidden("You are not a member of this group"));
+    match organization_groups::get_my_group(&state.db_pool, auth.tenant_id, auth.user_id, group_id)
+        .await?
+    {
+        UserGroupDetailOutcome::NotFound => Err(AppError::not_found("Group not found")),
+        UserGroupDetailOutcome::NotMember => {
+            Err(AppError::forbidden("You are not a member of this group"))
+        }
+        UserGroupDetailOutcome::Found { group, members } => Ok(Json(UserGroupDetailResponse {
+            id: group.id.to_string(),
+            name: group.name,
+            description: group.description,
+            created_at: group.created_at,
+            members: members
+                .into_iter()
+                .map(|m| GroupMemberResponse {
+                    user_id: m.user_id.to_string(),
+                    username: m.username,
+                    email: m.email,
+                    added_at: m.added_at,
+                })
+                .collect(),
+        })),
     }
-
-    // Get members, scoped to the requester's organization: a legacy
-    // mismatched membership row must not leak a foreign user into the roster.
-    let members = sqlx::query_as::<_, MemberRow>(
-        r#"
-        SELECT u.id AS user_id, u.username, u.email, m.added_at
-        FROM group_members m
-        JOIN users u ON u.id = m.user_id
-        WHERE m.group_id = $1
-          AND u.tenant_id = $2
-        ORDER BY m.added_at ASC
-        "#,
-    )
-    .bind(group_id)
-    .bind(auth.tenant_id)
-    .fetch_all(&state.db_pool)
-    .await?;
-
-    Ok(Json(UserGroupDetailResponse {
-        id: group.0.to_string(),
-        name: group.1,
-        description: group.2,
-        created_at: group.3,
-        members: members
-            .into_iter()
-            .map(|m| GroupMemberResponse {
-                user_id: m.user_id.to_string(),
-                username: m.username,
-                email: m.email,
-                added_at: m.added_at,
-            })
-            .collect(),
-    }))
 }
 
 /// POST /api/v1/files/:id/share/group
@@ -328,11 +256,11 @@ pub async fn create_file_group_share(
     };
 
     // Get group name for response
-    let group_name = sqlx::query_scalar::<_, String>("SELECT name FROM user_groups WHERE id = $1")
-        .bind(req.group_id)
-        .fetch_one(&state.db_pool)
+    let group_name = organization_groups::group_name(&state.db_pool, auth.tenant_id, req.group_id)
         .await
-        .unwrap_or_else(|_| "Unknown".to_string());
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "Unknown".to_string());
 
     // Best-effort ACL refresh so the shared file becomes searchable by group members.
     let note_service = Arc::clone(&state.note_service);
@@ -439,11 +367,11 @@ pub async fn create_folder_group_share(
     };
 
     // Get group name for response
-    let group_name = sqlx::query_scalar::<_, String>("SELECT name FROM user_groups WHERE id = $1")
-        .bind(req.group_id)
-        .fetch_one(&state.db_pool)
+    let group_name = organization_groups::group_name(&state.db_pool, auth.tenant_id, req.group_id)
         .await
-        .unwrap_or_else(|_| "Unknown".to_string());
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "Unknown".to_string());
 
     // Best-effort ACL refresh so notes inside the shared folder become searchable
     // by group members.
@@ -578,11 +506,11 @@ pub async fn update_group_share_permission(
 
     // Get group name
     let group_name = if let Some(group_id) = share.recipient_group_id {
-        sqlx::query_scalar::<_, String>("SELECT name FROM user_groups WHERE id = $1")
-            .bind(group_id)
-            .fetch_one(&state.db_pool)
+        organization_groups::group_name(&state.db_pool, auth.tenant_id, group_id)
             .await
-            .unwrap_or_else(|_| "Unknown".to_string())
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "Unknown".to_string())
     } else {
         "Unknown".to_string()
     };
@@ -645,66 +573,33 @@ pub async fn list_file_group_shares(
     auth: AuthenticatedUser,
     Path(file_id): Path<Uuid>,
 ) -> Result<Json<Vec<GroupShareResponse>>, AppError> {
-    // Check if user has permission to view shares (must be owner or admin)
-    let has_permission = sqlx::query_scalar::<_, bool>(
-        r#"
-        SELECT EXISTS(
-            SELECT 1 FROM files WHERE id = $1 AND owner_id = $2
-            UNION
-            SELECT 1 FROM shares
-            WHERE file_id = $1
-              AND recipient_user_id = $2
-              AND permissions = 'Admin'
-              AND revoked_at IS NULL
-            UNION
-            SELECT 1 FROM shares s
-            JOIN group_members ugm ON ugm.group_id = s.recipient_group_id
-            WHERE s.file_id = $1
-              AND ugm.user_id = $2
-              AND s.permissions = 'Admin'
-              AND s.revoked_at IS NULL
-        )
-        "#,
+    let rows = match organization_groups::list_file_group_shares(
+        &state.db_pool,
+        auth.tenant_id,
+        auth.user_id,
+        file_id,
     )
-    .bind(file_id)
-    .bind(auth.user_id)
-    .fetch_one(&state.db_pool)
-    .await?;
-
-    if !has_permission {
-        return Err(AppError::forbidden(
-            "You do not have permission to view shares for this file",
-        ));
-    }
-
-    let rows = sqlx::query_as::<_, (Uuid, Uuid, String, String, chrono::DateTime<chrono::Utc>)>(
-        r#"
-        SELECT s.id, g.id as group_id, g.name, s.permissions, s.created_at
-        FROM shares s
-        JOIN user_groups g ON g.id = s.recipient_group_id
-        WHERE s.file_id = $1
-          AND s.recipient_group_id IS NOT NULL
-          AND s.revoked_at IS NULL
-        ORDER BY s.created_at ASC
-        "#,
-    )
-    .bind(file_id)
-    .fetch_all(&state.db_pool)
-    .await?;
+    .await?
+    {
+        GroupShareListOutcome::Forbidden => {
+            return Err(AppError::forbidden(
+                "You do not have permission to view shares for this file",
+            ));
+        }
+        GroupShareListOutcome::Shares(rows) => rows,
+    };
 
     let shares = rows
         .into_iter()
-        .map(
-            |(share_id, group_id, group_name, permission, created_at)| GroupShareResponse {
-                share_id: share_id.to_string(),
-                resource_id: file_id.to_string(),
-                resource_type: "file".to_string(),
-                group_id: group_id.to_string(),
-                group_name,
-                permission,
-                created_at: created_at.to_rfc3339(),
-            },
-        )
+        .map(|row| GroupShareResponse {
+            share_id: row.share_id.to_string(),
+            resource_id: file_id.to_string(),
+            resource_type: "file".to_string(),
+            group_id: row.group_id.to_string(),
+            group_name: row.group_name,
+            permission: row.permission,
+            created_at: row.created_at.to_rfc3339(),
+        })
         .collect();
 
     Ok(Json(shares))
@@ -729,66 +624,33 @@ pub async fn list_folder_group_shares(
     auth: AuthenticatedUser,
     Path(folder_id): Path<Uuid>,
 ) -> Result<Json<Vec<GroupShareResponse>>, AppError> {
-    // Check if user has permission to view shares (must be owner or admin)
-    let has_permission = sqlx::query_scalar::<_, bool>(
-        r#"
-        SELECT EXISTS(
-            SELECT 1 FROM folders WHERE id = $1 AND owner_id = $2
-            UNION
-            SELECT 1 FROM shares
-            WHERE folder_id = $1
-              AND recipient_user_id = $2
-              AND permissions = 'Admin'
-              AND revoked_at IS NULL
-            UNION
-            SELECT 1 FROM shares s
-            JOIN group_members ugm ON ugm.group_id = s.recipient_group_id
-            WHERE s.folder_id = $1
-              AND ugm.user_id = $2
-              AND s.permissions = 'Admin'
-              AND s.revoked_at IS NULL
-        )
-        "#,
+    let rows = match organization_groups::list_folder_group_shares(
+        &state.db_pool,
+        auth.tenant_id,
+        auth.user_id,
+        folder_id,
     )
-    .bind(folder_id)
-    .bind(auth.user_id)
-    .fetch_one(&state.db_pool)
-    .await?;
-
-    if !has_permission {
-        return Err(AppError::forbidden(
-            "You do not have permission to view shares for this folder",
-        ));
-    }
-
-    let rows = sqlx::query_as::<_, (Uuid, Uuid, String, String, chrono::DateTime<chrono::Utc>)>(
-        r#"
-        SELECT s.id, g.id as group_id, g.name, s.permissions, s.created_at
-        FROM shares s
-        JOIN user_groups g ON g.id = s.recipient_group_id
-        WHERE s.folder_id = $1
-          AND s.recipient_group_id IS NOT NULL
-          AND s.revoked_at IS NULL
-        ORDER BY s.created_at ASC
-        "#,
-    )
-    .bind(folder_id)
-    .fetch_all(&state.db_pool)
-    .await?;
+    .await?
+    {
+        GroupShareListOutcome::Forbidden => {
+            return Err(AppError::forbidden(
+                "You do not have permission to view shares for this folder",
+            ));
+        }
+        GroupShareListOutcome::Shares(rows) => rows,
+    };
 
     let shares = rows
         .into_iter()
-        .map(
-            |(share_id, group_id, group_name, permission, created_at)| GroupShareResponse {
-                share_id: share_id.to_string(),
-                resource_id: folder_id.to_string(),
-                resource_type: "folder".to_string(),
-                group_id: group_id.to_string(),
-                group_name,
-                permission,
-                created_at: created_at.to_rfc3339(),
-            },
-        )
+        .map(|row| GroupShareResponse {
+            share_id: row.share_id.to_string(),
+            resource_id: folder_id.to_string(),
+            resource_type: "folder".to_string(),
+            group_id: row.group_id.to_string(),
+            group_name: row.group_name,
+            permission: row.permission,
+            created_at: row.created_at.to_rfc3339(),
+        })
         .collect();
 
     Ok(Json(shares))

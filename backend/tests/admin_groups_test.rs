@@ -1652,3 +1652,267 @@ async fn test_admin_membership_handlers_not_found_paths() {
     cleanup_group(&pool, group_id).await;
     cleanup_users(&pool, &[actor_id]).await;
 }
+
+/// Group-share listing endpoints must only disclose shares from the
+/// requester's organization, and must refuse a caller from another
+/// organization even when a malformed cross-tenant share grants them Admin.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local PostgreSQL database and S3-compatible storage"]
+async fn test_list_group_shares_scoped_to_requester_tenant() {
+    use support::calendar_harness::{
+        assert_local_database, create_auth_token, setup_test_env, SERIAL,
+    };
+
+    let _serial = SERIAL.lock().await;
+    let database_url = std::env::var("DATABASE_URL")
+        .expect("set DATABASE_URL explicitly to a disposable local database");
+    ar03_assert_disposable_database(&database_url);
+    assert_local_database();
+
+    let state = setup_test_env().await;
+    let pool = state.db_pool.clone();
+
+    let home_tenant = Uuid::new_v4();
+    ar03_create_tenant(&pool, home_tenant, "share_home").await;
+    let owner = ar03_create_user_in_tenant(&pool, home_tenant, "share_owner").await;
+
+    let foreign_tenant = Uuid::new_v4();
+    ar03_create_tenant(&pool, foreign_tenant, "share_foreign").await;
+    let foreign_member =
+        ar03_create_user_in_tenant(&pool, foreign_tenant, "share_foreign_member").await;
+
+    let home_group = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO user_groups (id, name, created_by, tenant_id) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(home_group)
+    .bind(format!("share_home_group_{}", home_group.simple()))
+    .bind(owner)
+    .bind(home_tenant)
+    .execute(&pool)
+    .await
+    .expect("create home group");
+
+    let foreign_group = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO user_groups (id, name, created_by, tenant_id) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(foreign_group)
+    .bind(format!("share_foreign_group_{}", foreign_group.simple()))
+    .bind(foreign_member)
+    .bind(foreign_tenant)
+    .execute(&pool)
+    .await
+    .expect("create foreign group");
+    sqlx::query("INSERT INTO group_members (group_id, user_id, added_by) VALUES ($1, $2, $3)")
+        .bind(foreign_group)
+        .bind(foreign_member)
+        .bind(foreign_member)
+        .execute(&pool)
+        .await
+        .expect("add foreign group member");
+
+    let file_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO files (id, name, path, content_hash, size, mime_type, owner_id, tenant_id,
+                            current_version, storage_key)
+         VALUES ($1, $2, $3, 'hash', 0, 'text/plain', $4, $5, 1, $6)",
+    )
+    .bind(file_id)
+    .bind("share-list.txt")
+    .bind(format!("/share_list_{}.txt", file_id.simple()))
+    .bind(owner)
+    .bind(home_tenant)
+    .bind(format!("{home_tenant}/files/{file_id}"))
+    .execute(&pool)
+    .await
+    .expect("create file");
+
+    let folder_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO folders (id, name, path, owner_id, tenant_id) VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(folder_id)
+    .bind("share-list-folder")
+    .bind(format!("/share_list_{}", folder_id.simple()))
+    .bind(owner)
+    .bind(home_tenant)
+    .execute(&pool)
+    .await
+    .expect("create folder");
+
+    let home_file_share = Uuid::new_v4();
+    let foreign_file_share = Uuid::new_v4();
+    let home_folder_share = Uuid::new_v4();
+    let foreign_folder_share = Uuid::new_v4();
+    for (share_id, file_id, folder_id, group_id, permissions, created_by, tenant_id) in [
+        (
+            home_file_share,
+            Some(file_id),
+            None,
+            home_group,
+            "View",
+            owner,
+            home_tenant,
+        ),
+        (
+            foreign_file_share,
+            Some(file_id),
+            None,
+            foreign_group,
+            "Admin",
+            foreign_member,
+            foreign_tenant,
+        ),
+        (
+            home_folder_share,
+            None,
+            Some(folder_id),
+            home_group,
+            "Edit",
+            owner,
+            home_tenant,
+        ),
+        (
+            foreign_folder_share,
+            None,
+            Some(folder_id),
+            foreign_group,
+            "Admin",
+            foreign_member,
+            foreign_tenant,
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO shares (id, file_id, folder_id, recipient_group_id, permissions,
+                                 created_by, tenant_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(share_id)
+        .bind(file_id)
+        .bind(folder_id)
+        .bind(group_id)
+        .bind(permissions)
+        .bind(created_by)
+        .bind(tenant_id)
+        .execute(&pool)
+        .await
+        .expect("seed group share");
+    }
+
+    let owner_token = create_auth_token(&state, owner, home_tenant);
+    let foreign_token = create_auth_token(&state, foreign_member, foreign_tenant);
+    let app = rustshare_server::routes::share_routes().with_state(state);
+
+    let owner_file_response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .method("GET")
+                .uri(format!("/api/v1/files/{file_id}/share/groups"))
+                .header(
+                    axum::http::header::AUTHORIZATION,
+                    format!("Bearer {owner_token}"),
+                )
+                .body(axum::body::Body::empty())
+                .expect("build owner file group-share list request"),
+        )
+        .await
+        .expect("owner file group-share list request");
+    assert_eq!(owner_file_response.status(), axum::http::StatusCode::OK);
+    let body = axum::body::to_bytes(owner_file_response.into_body(), 1_000_000)
+        .await
+        .expect("read owner file group-share list");
+    let file_shares = serde_json::from_slice::<serde_json::Value>(&body)
+        .expect("file group-share list must be JSON")
+        .as_array()
+        .cloned()
+        .expect("file group-share list must be an array");
+    assert_eq!(file_shares.len(), 1);
+    assert_eq!(
+        file_shares[0]
+            .get("share_id")
+            .and_then(serde_json::Value::as_str),
+        Some(home_file_share.to_string().as_str())
+    );
+
+    let owner_folder_response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .method("GET")
+                .uri(format!("/api/v1/folders/{folder_id}/share/groups"))
+                .header(
+                    axum::http::header::AUTHORIZATION,
+                    format!("Bearer {owner_token}"),
+                )
+                .body(axum::body::Body::empty())
+                .expect("build owner folder group-share list request"),
+        )
+        .await
+        .expect("owner folder group-share list request");
+    assert_eq!(owner_folder_response.status(), axum::http::StatusCode::OK);
+    let body = axum::body::to_bytes(owner_folder_response.into_body(), 1_000_000)
+        .await
+        .expect("read owner folder group-share list");
+    let folder_shares = serde_json::from_slice::<serde_json::Value>(&body)
+        .expect("folder group-share list must be JSON")
+        .as_array()
+        .cloned()
+        .expect("folder group-share list must be an array");
+    assert_eq!(folder_shares.len(), 1);
+    assert_eq!(
+        folder_shares[0]
+            .get("share_id")
+            .and_then(serde_json::Value::as_str),
+        Some(home_folder_share.to_string().as_str())
+    );
+
+    for uri in [
+        format!("/api/v1/files/{file_id}/share/groups"),
+        format!("/api/v1/folders/{folder_id}/share/groups"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("GET")
+                    .uri(uri)
+                    .header(
+                        axum::http::header::AUTHORIZATION,
+                        format!("Bearer {foreign_token}"),
+                    )
+                    .body(axum::body::Body::empty())
+                    .expect("build foreign group-share list request"),
+            )
+            .await
+            .expect("foreign group-share list request");
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::FORBIDDEN,
+            "a foreign-organization caller must not list group shares through a malformed grant"
+        );
+    }
+
+    sqlx::query("DELETE FROM shares WHERE file_id = $1 OR folder_id = $1")
+        .bind(file_id)
+        .bind(folder_id)
+        .execute(&pool)
+        .await
+        .ok();
+    sqlx::query("DELETE FROM files WHERE id = $1")
+        .bind(file_id)
+        .execute(&pool)
+        .await
+        .ok();
+    sqlx::query("DELETE FROM folders WHERE id = $1")
+        .bind(folder_id)
+        .execute(&pool)
+        .await
+        .ok();
+    cleanup_group(&pool, home_group).await;
+    cleanup_group(&pool, foreign_group).await;
+    cleanup_users(&pool, &[owner, foreign_member]).await;
+    ar03_delete_tenant(&pool, home_tenant).await;
+    ar03_delete_tenant(&pool, foreign_tenant).await;
+}

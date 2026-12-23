@@ -250,6 +250,282 @@ pub(crate) async fn remove_member(
 }
 
 #[derive(sqlx::FromRow)]
+pub(crate) struct UserGroupSummary {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    pub(crate) description: Option<String>,
+    pub(crate) created_at: chrono::DateTime<chrono::Utc>,
+    pub(crate) member_count: i64,
+}
+
+#[derive(sqlx::FromRow)]
+pub(crate) struct UserGroupMember {
+    pub(crate) user_id: Uuid,
+    pub(crate) username: String,
+    pub(crate) email: String,
+    pub(crate) added_at: chrono::DateTime<chrono::Utc>,
+}
+
+pub(crate) struct UserGroupDetail {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    pub(crate) description: Option<String>,
+    pub(crate) created_at: chrono::DateTime<chrono::Utc>,
+}
+
+pub(crate) enum UserGroupDetailOutcome {
+    Found {
+        group: UserGroupDetail,
+        members: Vec<UserGroupMember>,
+    },
+    NotFound,
+    NotMember,
+}
+
+pub(crate) async fn list_my_groups(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<UserGroupSummary>, sqlx::Error> {
+    sqlx::query_as::<_, UserGroupSummary>(
+        r#"
+        SELECT
+            g.id,
+            g.name,
+            g.description,
+            g.created_at,
+            COUNT(u2.id) AS member_count
+        FROM user_groups g
+        JOIN group_members m ON m.group_id = g.id
+        LEFT JOIN group_members m2 ON m2.group_id = g.id
+        LEFT JOIN users u2 ON u2.id = m2.user_id AND u2.tenant_id = g.tenant_id
+        WHERE m.user_id = $1
+          AND g.tenant_id = $2
+          AND g.archived_at IS NULL
+        GROUP BY g.id
+        ORDER BY g.name ASC
+        LIMIT $3 OFFSET $4
+        "#,
+    )
+    .bind(user_id)
+    .bind(tenant_id)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+}
+
+pub(crate) async fn get_my_group(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    group_id: Uuid,
+) -> Result<UserGroupDetailOutcome, sqlx::Error> {
+    // Get group details, scoped to the requester's organization. A group from
+    // another organization must be indistinguishable from a missing one
+    // (fail-closed), so both return NotFound here.
+    let group = sqlx::query_as::<_, (Uuid, String, Option<String>, chrono::DateTime<chrono::Utc>)>(
+        "SELECT id, name, description, created_at FROM user_groups WHERE id = $1 AND tenant_id = $2 AND archived_at IS NULL",
+    )
+    .bind(group_id)
+    .bind(tenant_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some((id, name, description, created_at)) = group else {
+        return Ok(UserGroupDetailOutcome::NotFound);
+    };
+
+    // Verify the user is a member of this (same-organization) group.
+    let is_member = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM group_members WHERE group_id = $1 AND user_id = $2)",
+    )
+    .bind(group_id)
+    .bind(user_id)
+    .fetch_one(pool)
+    .await?;
+    if !is_member {
+        return Ok(UserGroupDetailOutcome::NotMember);
+    }
+
+    // Get members, scoped to the requester's organization: a legacy
+    // mismatched membership row must not leak a foreign user into the roster.
+    let members = sqlx::query_as::<_, UserGroupMember>(
+        r#"
+        SELECT u.id AS user_id, u.username, u.email, m.added_at
+        FROM group_members m
+        JOIN users u ON u.id = m.user_id
+        WHERE m.group_id = $1
+          AND u.tenant_id = $2
+        ORDER BY m.added_at ASC
+        "#,
+    )
+    .bind(group_id)
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(UserGroupDetailOutcome::Found {
+        group: UserGroupDetail {
+            id,
+            name,
+            description,
+            created_at,
+        },
+        members,
+    })
+}
+
+pub(crate) async fn group_name(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    group_id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, String>("SELECT name FROM user_groups WHERE id = $1 AND tenant_id = $2")
+        .bind(group_id)
+        .bind(tenant_id)
+        .fetch_optional(pool)
+        .await
+}
+
+#[derive(sqlx::FromRow)]
+pub(crate) struct GroupShareSummary {
+    pub(crate) share_id: Uuid,
+    pub(crate) group_id: Uuid,
+    pub(crate) group_name: String,
+    pub(crate) permission: String,
+    pub(crate) created_at: chrono::DateTime<chrono::Utc>,
+}
+
+pub(crate) enum GroupShareListOutcome {
+    Forbidden,
+    Shares(Vec<GroupShareSummary>),
+}
+
+pub(crate) async fn list_file_group_shares(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    file_id: Uuid,
+) -> Result<GroupShareListOutcome, sqlx::Error> {
+    let has_permission = sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT
+            EXISTS(SELECT 1 FROM files WHERE id = $1 AND tenant_id = $3)
+            AND EXISTS(
+                SELECT 1 FROM files WHERE id = $1 AND owner_id = $2
+                UNION
+                SELECT 1 FROM shares
+                WHERE file_id = $1
+                  AND recipient_user_id = $2
+                  AND permissions = 'Admin'
+                  AND revoked_at IS NULL
+                  AND tenant_id = $3
+                UNION
+                SELECT 1 FROM shares s
+                JOIN user_groups g ON g.id = s.recipient_group_id AND g.tenant_id = $3
+                JOIN group_members ugm ON ugm.group_id = s.recipient_group_id
+                WHERE s.file_id = $1
+                  AND ugm.user_id = $2
+                  AND s.permissions = 'Admin'
+                  AND s.revoked_at IS NULL
+                  AND s.tenant_id = $3
+            )
+        "#,
+    )
+    .bind(file_id)
+    .bind(user_id)
+    .bind(tenant_id)
+    .fetch_one(pool)
+    .await?;
+    if !has_permission {
+        return Ok(GroupShareListOutcome::Forbidden);
+    }
+
+    let shares = sqlx::query_as::<_, GroupShareSummary>(
+        r#"
+        SELECT s.id AS share_id, g.id AS group_id, g.name AS group_name,
+               s.permissions AS permission, s.created_at
+        FROM shares s
+        JOIN user_groups g ON g.id = s.recipient_group_id AND g.tenant_id = $2
+        WHERE s.file_id = $1
+          AND s.recipient_group_id IS NOT NULL
+          AND s.revoked_at IS NULL
+          AND s.tenant_id = $2
+        ORDER BY s.created_at ASC
+        "#,
+    )
+    .bind(file_id)
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(GroupShareListOutcome::Shares(shares))
+}
+
+pub(crate) async fn list_folder_group_shares(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    folder_id: Uuid,
+) -> Result<GroupShareListOutcome, sqlx::Error> {
+    let has_permission = sqlx::query_scalar::<_, bool>(
+        r#"
+        SELECT
+            EXISTS(SELECT 1 FROM folders WHERE id = $1 AND tenant_id = $3)
+            AND EXISTS(
+                SELECT 1 FROM folders WHERE id = $1 AND owner_id = $2
+                UNION
+                SELECT 1 FROM shares
+                WHERE folder_id = $1
+                  AND recipient_user_id = $2
+                  AND permissions = 'Admin'
+                  AND revoked_at IS NULL
+                  AND tenant_id = $3
+                UNION
+                SELECT 1 FROM shares s
+                JOIN user_groups g ON g.id = s.recipient_group_id AND g.tenant_id = $3
+                JOIN group_members ugm ON ugm.group_id = s.recipient_group_id
+                WHERE s.folder_id = $1
+                  AND ugm.user_id = $2
+                  AND s.permissions = 'Admin'
+                  AND s.revoked_at IS NULL
+                  AND s.tenant_id = $3
+            )
+        "#,
+    )
+    .bind(folder_id)
+    .bind(user_id)
+    .bind(tenant_id)
+    .fetch_one(pool)
+    .await?;
+    if !has_permission {
+        return Ok(GroupShareListOutcome::Forbidden);
+    }
+
+    let shares = sqlx::query_as::<_, GroupShareSummary>(
+        r#"
+        SELECT s.id AS share_id, g.id AS group_id, g.name AS group_name,
+               s.permissions AS permission, s.created_at
+        FROM shares s
+        JOIN user_groups g ON g.id = s.recipient_group_id AND g.tenant_id = $2
+        WHERE s.folder_id = $1
+          AND s.recipient_group_id IS NOT NULL
+          AND s.revoked_at IS NULL
+          AND s.tenant_id = $2
+        ORDER BY s.created_at ASC
+        "#,
+    )
+    .bind(folder_id)
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(GroupShareListOutcome::Shares(shares))
+}
+
+#[derive(sqlx::FromRow)]
 pub(crate) struct OrganizationGroupSummary {
     pub(crate) id: Uuid,
     pub(crate) name: String,
