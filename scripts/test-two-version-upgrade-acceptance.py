@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -12,9 +13,91 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts/run-two-version-upgrade-acceptance.sh"
+ATTESTATION_VERIFIER = ROOT / "scripts/verify_pilot_attestation.py"
 
 
 class TwoVersionUpgradeContractTest(unittest.TestCase):
+    def verify_current_gh_attestation(
+        self,
+        signer: str,
+        workflow_repository: str = "kubedoio/rustshare",
+        workflow_ref: str = "refs/heads/main",
+    ) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "attestation.json"
+            invocation = "https://github.com/kubedoio/rustshare/actions/runs/123/attempts/1"
+            path.write_text(
+                json.dumps(
+                    [
+                        {
+                            "verificationResult": {
+                                "signature": {
+                                    "certificate": {
+                                        "runInvocationURI": invocation,
+                                        "subjectAlternativeName": (
+                                            "https://github.com/kubedoio/rustshare/"
+                                            f".github/workflows/{signer}@refs/heads/main"
+                                        ),
+                                        "githubWorkflowRepository": workflow_repository,
+                                        "githubWorkflowName": "Release",
+                                        "githubWorkflowRef": workflow_ref,
+                                    }
+                                },
+                                "statement": {
+                                    "predicate": {
+                                        "runDetails": {"metadata": {"invocationId": invocation}}
+                                    },
+                                    "subject": [{"digest": {"sha256": "a" * 64}}],
+                                },
+                            }
+                        }
+                    ]
+                )
+            )
+            return subprocess.run(
+                [
+                    sys.executable,
+                    str(ATTESTATION_VERIFIER),
+                    "--attestation-json",
+                    str(path),
+                    "--repository",
+                    "kubedoio/rustshare",
+                    "--run-id",
+                    "123",
+                    "--run-attempt",
+                    "1",
+                    "--subject-sha256",
+                    "a" * 64,
+                    "--signer-workflow-ref",
+                    "kubedoio/rustshare/.github/workflows/release.yml@refs/heads/main",
+                ],
+                capture_output=True,
+                text=True,
+            )
+
+    def test_accepts_current_github_cli_attestation_certificate_fields(self):
+        result = self.verify_current_gh_attestation("release.yml")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_rejects_current_github_cli_attestation_from_other_workflow(self):
+        result = self.verify_current_gh_attestation("unrelated.yml")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not match producer run", result.stderr)
+
+    def test_rejects_current_github_cli_attestation_from_other_repository(self):
+        result = self.verify_current_gh_attestation(
+            "release.yml", workflow_repository="attacker/rustshare"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not match producer run", result.stderr)
+
+    def test_rejects_current_github_cli_attestation_from_other_ref(self):
+        result = self.verify_current_gh_attestation(
+            "release.yml", workflow_ref="refs/heads/attacker"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not match producer run", result.stderr)
+
     def make_bundle(self, base: Path, label: str, version: str, revision: str, image_digest: str) -> Path:
         root = base / label
         (root / "scripts").mkdir(parents=True)
