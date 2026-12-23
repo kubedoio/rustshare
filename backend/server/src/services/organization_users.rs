@@ -145,7 +145,7 @@ pub(crate) async fn offboard(
         ));
     }
 
-    let mut rows = Vec::with_capacity(user_ids.len());
+    let mut rows = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut active_admins: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM organization_administrators oa JOIN users u ON u.id=oa.user_id AND u.tenant_id=oa.tenant_id WHERE oa.tenant_id=$1 AND oa.revoked_at IS NULL AND u.disabled_at IS NULL",
