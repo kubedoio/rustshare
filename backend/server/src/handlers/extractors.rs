@@ -14,6 +14,7 @@ use rustshare_auth::ShareSessionClaims;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::services::auth_lookup;
 use crate::web_session::{extract_cookie_value, resolve_user_session};
 use crate::AppState;
 
@@ -62,21 +63,20 @@ pub async fn resolve_bearer_token(
             let user_id = Uuid::parse_str(&claims.sub).map_err(|_| AuthError::InvalidToken)?;
 
             // Disabled accounts and JWTs issued before the last disable are rejected.
-            let row: (bool, Uuid, bool, i64) = sqlx::query_as(
-                "SELECT disabled_at IS NOT NULL, tenant_id, credentials_revoked_at IS NOT NULL AND to_timestamp($2) <= credentials_revoked_at, credential_version FROM users WHERE id = $1",
+            let outcome = auth_lookup::resolve_jwt_principal(
+                &state.db_pool,
+                user_id,
+                claims.iat,
+                claims.credential_version,
             )
-            .bind(user_id)
-            .bind(claims.iat)
-            .fetch_optional(&state.db_pool)
             .await
-            .map_err(|_| AuthError::DatabaseError)?
-            .ok_or(AuthError::UserNotFound)?;
+            .map_err(|_| AuthError::DatabaseError)?;
 
-            if row.0 || row.2 || row.3 != claims.credential_version {
-                return Err(AuthError::AccountDisabled);
-            }
-
-            return Ok((user_id, row.1));
+            return match outcome {
+                auth_lookup::JwtPrincipalOutcome::Active { tenant_id } => Ok((user_id, tenant_id)),
+                auth_lookup::JwtPrincipalOutcome::Disabled => Err(AuthError::AccountDisabled),
+                auth_lookup::JwtPrincipalOutcome::NotFound => Err(AuthError::UserNotFound),
+            };
         }
         Err(_) => {
             // JWT validation failed, try device token lookup
@@ -85,44 +85,15 @@ pub async fn resolve_bearer_token(
 
     // Device token lookup
     let token_hash = hash_token(token);
-
-    // Look up device token by hash
-    let row: Option<(Uuid,)> = sqlx::query_as(
-        "SELECT user_id FROM device_tokens WHERE token_hash = $1 AND revoked_at IS NULL",
-    )
-    .bind(&token_hash)
-    .fetch_optional(&state.db_pool)
-    .await
-    .map_err(|_| AuthError::DatabaseError)?;
-
-    let user_id = match row {
-        Some((uid,)) => uid,
-        None => return Err(AuthError::InvalidToken),
-    };
-
-    // Update last_used_at
-    sqlx::query!(
-        "UPDATE device_tokens SET last_used_at = NOW() WHERE token_hash = $1",
-        &token_hash
-    )
-    .execute(&state.db_pool)
-    .await
-    .map_err(|_| AuthError::DatabaseError)?;
-
-    // Check disabled status for device token user and get tenant_id
-    let row: (bool, Uuid) =
-        sqlx::query_as("SELECT disabled_at IS NOT NULL, tenant_id FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_optional(&state.db_pool)
-            .await
-            .map_err(|_| AuthError::DatabaseError)?
-            .ok_or(AuthError::UserNotFound)?;
-
-    if row.0 {
-        return Err(AuthError::AccountDisabled);
+    match auth_lookup::resolve_device_token(&state.db_pool, &token_hash)
+        .await
+        .map_err(|_| AuthError::DatabaseError)?
+    {
+        auth_lookup::DeviceTokenOutcome::Active { user_id, tenant_id } => Ok((user_id, tenant_id)),
+        auth_lookup::DeviceTokenOutcome::InvalidToken => Err(AuthError::InvalidToken),
+        auth_lookup::DeviceTokenOutcome::UserNotFound => Err(AuthError::UserNotFound),
+        auth_lookup::DeviceTokenOutcome::AccountDisabled => Err(AuthError::AccountDisabled),
     }
-
-    Ok((user_id, row.1))
 }
 
 /// Authenticated user extracted from JWT token.
@@ -290,22 +261,21 @@ impl FromRequestParts<AppState> for OrganizationAdmin {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let auth = AuthenticatedUser::from_request_parts(parts, state).await?;
-        let row = sqlx::query_as::<_, (Uuid, Option<chrono::DateTime<chrono::Utc>>)>(
-            "SELECT u.tenant_id, u.disabled_at FROM users u WHERE u.id = $1 AND EXISTS (SELECT 1 FROM organization_administrators oa WHERE oa.tenant_id = u.tenant_id AND oa.user_id = u.id AND oa.revoked_at IS NULL)",
+        let is_active_admin = auth_lookup::has_active_organization_administrator(
+            &state.db_pool,
+            auth.tenant_id,
+            auth.user_id,
         )
-        .bind(auth.user_id)
-        .fetch_optional(&state.db_pool)
         .await
-        .map_err(|_| admin_internal_error("Failed to verify organization administrator status"))?
-        .ok_or_else(|| admin_forbidden_error("Organization administrator access required"))?;
-        if row.1.is_some() || row.0 != auth.tenant_id {
+        .map_err(|_| admin_internal_error("Failed to verify organization administrator status"))?;
+        if !is_active_admin {
             return Err(admin_forbidden_error(
                 "Organization administrator access required",
             ));
         }
         Ok(Self {
             user_id: auth.user_id,
-            tenant_id: row.0,
+            tenant_id: auth.tenant_id,
         })
     }
 }
@@ -319,27 +289,24 @@ impl FromRequestParts<AppState> for AdminUser {
     ) -> Result<Self, Self::Rejection> {
         let auth = AuthenticatedUser::from_request_parts(parts, state).await?;
 
-        let row = sqlx::query!(
-            "SELECT is_admin, disabled_at FROM users WHERE id = $1",
-            auth.user_id
-        )
-        .fetch_optional(&state.db_pool)
-        .await
-        .map_err(|_| admin_internal_error("Failed to verify admin status"))?
-        .ok_or_else(|| admin_unauthorized_error("User not found"))?;
+        let outcome = auth_lookup::resolve_admin_user(&state.db_pool, auth.tenant_id, auth.user_id)
+            .await
+            .map_err(|_| admin_internal_error("Failed to verify admin status"))?;
 
-        let is_admin = row.is_admin;
-        let disabled_at = row.disabled_at;
-
-        if !is_admin {
-            return Err(admin_forbidden_error("Admin access required"));
+        match outcome {
+            auth_lookup::AdminUserOutcome::Authorized => Ok(AdminUser {
+                user_id: auth.user_id,
+            }),
+            auth_lookup::AdminUserOutcome::NotFound => {
+                Err(admin_unauthorized_error("User not found"))
+            }
+            auth_lookup::AdminUserOutcome::NotAdmin => {
+                Err(admin_forbidden_error("Admin access required"))
+            }
+            auth_lookup::AdminUserOutcome::Disabled => {
+                Err(admin_forbidden_error("Account is disabled"))
+            }
         }
-        if disabled_at.is_some() {
-            return Err(admin_forbidden_error("Account is disabled"));
-        }
-        Ok(AdminUser {
-            user_id: auth.user_id,
-        })
     }
 }
 

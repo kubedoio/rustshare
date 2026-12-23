@@ -8,6 +8,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::extractors::bearer_token_from_headers;
+use crate::services::auth_lookup;
 use crate::web_session::extract_cookie_value;
 use crate::AppState;
 
@@ -74,13 +75,37 @@ pub async fn validate_client_token(
     if let Ok(claims) = state.jwt_manager.validate(token) {
         let user_id =
             UserId::from(Uuid::parse_str(&claims.sub).map_err(|_| WsTokenError::InvalidToken)?);
-        let (row_tenant_id, credential_version) = ensure_ws_user_active(
-            state,
+        let auth_outcome = auth_lookup::lookup_ws_user_auth(
+            &state.db_pool,
             user_id,
             Some(claims.iat),
             Some(claims.credential_version),
         )
-        .await?;
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Database error".to_string(),
+            )
+        })?;
+        let (row_tenant_id, credential_version) = match auth_outcome {
+            auth_lookup::WsUserAuthOutcome::Active {
+                tenant_id,
+                credential_version,
+            } => (tenant_id, credential_version),
+            auth_lookup::WsUserAuthOutcome::Disabled => {
+                return Err(WsTokenError::PrincipalRejected(
+                    StatusCode::FORBIDDEN,
+                    "Account disabled".to_string(),
+                ));
+            }
+            auth_lookup::WsUserAuthOutcome::NotFound => {
+                return Err(WsTokenError::PrincipalRejected(
+                    StatusCode::UNAUTHORIZED,
+                    "User not found".to_string(),
+                ));
+            }
+        };
         if claims.tenant_id != row_tenant_id {
             return Err(WsTokenError::PrincipalRejected(
                 StatusCode::UNAUTHORIZED,
@@ -130,47 +155,7 @@ pub async fn share_is_active(
     share_id: ShareId,
     session_expires_at: i64,
 ) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM shares WHERE id=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > NOW()) AND to_timestamp($2) > NOW())")
-        .bind(share_id)
-        .bind(session_expires_at)
-        .fetch_one(&state.db_pool)
-        .await
-}
-
-/// Verify the user still exists and is not disabled, mirroring the HTTP
-/// extractor's checks. A disabled/deleted user with an unexpired JWT or a live
-/// browser session must not keep receiving realtime events or autosaving.
-///
-/// Returns the principal's organization from the `users` row: the row is the
-/// single source of truth for tenant identity (ADR-0040 D3).
-async fn ensure_ws_user_active(
-    state: &AppState,
-    user_id: UserId,
-    token_iat: Option<i64>,
-    token_credential_version: Option<i64>,
-) -> Result<(Uuid, i64), (StatusCode, String)> {
-    let row: Option<(bool, Uuid, bool, i64)> = sqlx::query_as(
-        "SELECT disabled_at IS NOT NULL, tenant_id, $2::bigint IS NOT NULL AND (credential_version <> $3 OR (credentials_revoked_at IS NOT NULL AND to_timestamp($2) <= credentials_revoked_at)), credential_version FROM users WHERE id = $1",
-    )
-            .bind(user_id)
-            .bind(token_iat)
-            .bind(token_credential_version)
-            .fetch_optional(&state.db_pool)
-            .await
-            .map_err(|_| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Database error".to_string(),
-                )
-            })?;
-
-    match row {
-        Some((true, _, _, _)) | Some((false, _, true, _)) => {
-            Err((StatusCode::FORBIDDEN, "Account disabled".to_string()))
-        }
-        Some((false, tenant_id, false, version)) => Ok((tenant_id, version)),
-        None => Err((StatusCode::UNAUTHORIZED, "User not found".to_string())),
-    }
+    auth_lookup::share_is_active(&state.db_pool, share_id, session_expires_at).await
 }
 
 /// Recheck a live user socket against the credential generation captured at
@@ -181,95 +166,29 @@ pub async fn user_credential_is_current(
     tenant_id: Uuid,
     credential_version: i64,
 ) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND tenant_id=$2 AND disabled_at IS NULL AND credential_version=$3)",
-    )
-    .bind(user_id)
-    .bind(tenant_id)
-    .bind(credential_version)
-    .fetch_one(&state.db_pool)
-    .await
+    auth_lookup::user_credential_is_current(&state.db_pool, user_id, tenant_id, credential_version)
+        .await
 }
 
 async fn resolve_ws_user_session(
     state: &AppState,
     session_token: &str,
 ) -> Result<Option<(UserId, Uuid, i64)>, (StatusCode, String)> {
-    let session_hash = rustshare_auth::hash_web_session_token(session_token);
-    let mut tx = state.db_pool.begin().await.map_err(|_| {
+    let principal = auth_lookup::resolve_ws_user_session(&state.db_pool, session_token)
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Database error".to_string(),
+            )
+        })?;
+    Ok(principal.map(|principal| {
         (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Database error".to_string(),
+            principal.user_id,
+            principal.tenant_id,
+            principal.credential_version,
         )
-    })?;
-    let session_owner: Option<(Uuid, Uuid)> =
-        sqlx::query_as("SELECT user_id, tenant_id FROM user_sessions WHERE session_token_hash=$1")
-            .bind(&session_hash)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|_| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Database error".to_string(),
-                )
-            })?;
-    let Some((user_id, session_tenant_id)) = session_owner else {
-        return Ok(None);
-    };
-    let user: Option<(bool, Uuid, i64)> = sqlx::query_as(
-        "SELECT disabled_at IS NULL, tenant_id, credential_version FROM users WHERE id=$1 FOR UPDATE",
-    )
-    .bind(user_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|_| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Database error".to_string(),
-        )
-    })?;
-    let Some((true, tenant_id, credential_version)) = user else {
-        return Ok(None);
-    };
-    if tenant_id != session_tenant_id {
-        return Ok(None);
-    }
-    let session_is_current: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM user_sessions WHERE session_token_hash=$1 AND user_id=$2 AND tenant_id=$3 AND expires_at > clock_timestamp())",
-    )
-    .bind(&session_hash)
-    .bind(user_id)
-    .bind(tenant_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|_| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Database error".to_string(),
-        )
-    })?;
-    if !session_is_current {
-        return Ok(None);
-    }
-    sqlx::query(
-        "UPDATE user_sessions SET last_seen_at=clock_timestamp() WHERE session_token_hash=$1",
-    )
-    .bind(session_hash)
-    .execute(&mut *tx)
-    .await
-    .map_err(|_| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Database error".to_string(),
-        )
-    })?;
-    tx.commit().await.map_err(|_| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Database error".to_string(),
-        )
-    })?;
-    Ok(Some((UserId::from(user_id), tenant_id, credential_version)))
+    }))
 }
 
 /// Resolve a WebSocket client identity from headers + query parameters.
