@@ -127,6 +127,8 @@ pub(crate) async fn get(
     .await
 }
 
+const MAX_OFFBOARD_USERS: usize = 100;
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn offboard(
     pool: &PgPool,
@@ -137,6 +139,12 @@ pub(crate) async fn offboard(
     dry_run: bool,
     correlation_id: Option<&str>,
 ) -> Result<Vec<OffboardUserRow>, sqlx::Error> {
+    if user_ids.len() > MAX_OFFBOARD_USERS {
+        return Err(sqlx::Error::Protocol(
+            "offboard request exceeds maximum allowed users".into(),
+        ));
+    }
+
     let mut rows = Vec::with_capacity(user_ids.len());
     let mut seen = std::collections::HashSet::new();
     let mut active_admins: i64 = sqlx::query_scalar(
