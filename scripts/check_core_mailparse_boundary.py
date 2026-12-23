@@ -146,6 +146,7 @@ def violations(
         "backend/crates/core/src/domain/mail_account.rs",
         "backend/crates/core/src/domain/mail_link.rs",
         "backend/crates/core/src/domain/mail_message.rs",
+        "backend/crates/core/src/domain/calendar.rs",
     )
     for name, source in sources.items():
         path = name.replace("\\", "/")
@@ -280,7 +281,14 @@ def self_test() -> None:
         '[dependencies]\nchrono = "1"\n',
         {thumbnail_service: "pub struct ThumbnailService { db: sqlx::PgPool }"},
     ) == ["ThumbnailService contains SQLx persistence"]
-    for domain in ("thumbnail", "device_token", "mail_account", "mail_link", "mail_message"):
+    for domain in (
+        "thumbnail",
+        "device_token",
+        "mail_account",
+        "mail_link",
+        "mail_message",
+        "calendar",
+    ):
         path = f"backend/crates/core/src/domain/{domain}.rs"
         assert violations("", {path: "#[derive(Debug, Clone)] pub struct Record;"}) == []
         for source in (

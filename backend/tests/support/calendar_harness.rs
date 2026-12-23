@@ -29,6 +29,110 @@ use rustshare_server::state::AppState;
 
 pub use super::mock_provider::{TEST_ACCESS_TOKEN, TEST_REFRESH_TOKEN};
 
+/// SQLx row projection for the `calendar_sources` table.
+#[derive(Debug, sqlx::FromRow)]
+struct CalendarSourceRow {
+    id: Uuid,
+    tenant_id: Uuid,
+    owner_id: rustshare_core::domain::UserId,
+    kind: String,
+    display_name: String,
+    external_account: Option<String>,
+    external_calendar_id: Option<String>,
+    refresh_token_enc: Option<String>,
+    access_token_enc: Option<String>,
+    access_token_expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    scopes: Option<String>,
+    is_enabled: bool,
+    last_synced_at: Option<chrono::DateTime<chrono::Utc>>,
+    last_error: Option<String>,
+    status: String,
+    deleted_at: Option<chrono::DateTime<chrono::Utc>>,
+    created_at: chrono::DateTime<chrono::Utc>,
+    updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl CalendarSourceRow {
+    fn into_domain(self) -> rustshare_core::domain::CalendarSource {
+        rustshare_core::domain::CalendarSource {
+            id: self.id,
+            tenant_id: self.tenant_id,
+            owner_id: self.owner_id,
+            kind: self.kind,
+            display_name: self.display_name,
+            external_account: self.external_account,
+            external_calendar_id: self.external_calendar_id,
+            refresh_token_enc: self.refresh_token_enc,
+            access_token_enc: self.access_token_enc,
+            access_token_expires_at: self.access_token_expires_at,
+            scopes: self.scopes,
+            is_enabled: self.is_enabled,
+            last_synced_at: self.last_synced_at,
+            last_error: self.last_error,
+            status: self.status,
+            deleted_at: self.deleted_at,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
+/// SQLx row projection for the `calendar_events` table.
+#[derive(Debug, sqlx::FromRow)]
+struct CalendarEventRow {
+    id: Uuid,
+    tenant_id: Uuid,
+    owner_id: rustshare_core::domain::UserId,
+    source_id: Uuid,
+    external_uid: Option<String>,
+    external_etag: Option<String>,
+    recurrence_id: Option<String>,
+    title: String,
+    description: Option<String>,
+    location: Option<String>,
+    starts_at: chrono::DateTime<chrono::Utc>,
+    ends_at: chrono::DateTime<chrono::Utc>,
+    all_day: bool,
+    original_date: Option<chrono::NaiveDate>,
+    timezone: String,
+    rrule: Option<String>,
+    status: String,
+    read_only: bool,
+    raw: Option<serde_json::Value>,
+    deleted_at: Option<chrono::DateTime<chrono::Utc>>,
+    created_at: chrono::DateTime<chrono::Utc>,
+    updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl CalendarEventRow {
+    fn into_domain(self) -> rustshare_core::domain::CalendarEvent {
+        rustshare_core::domain::CalendarEvent {
+            id: self.id,
+            tenant_id: self.tenant_id,
+            owner_id: self.owner_id,
+            source_id: self.source_id,
+            external_uid: self.external_uid,
+            external_etag: self.external_etag,
+            recurrence_id: self.recurrence_id,
+            title: self.title,
+            description: self.description,
+            location: self.location,
+            starts_at: self.starts_at,
+            ends_at: self.ends_at,
+            all_day: self.all_day,
+            original_date: self.original_date,
+            timezone: self.timezone,
+            rrule: self.rrule,
+            status: self.status,
+            read_only: self.read_only,
+            raw: self.raw,
+            deleted_at: self.deleted_at,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
 /// Serializes the tests within one test binary (same convention as the
 /// chat-bootstrap suite). Each calendar suite compiles its own instance.
 pub static SERIAL: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
@@ -828,7 +932,7 @@ impl SyncHarness {
 
     pub async fn reload_source(&self, source_id: Uuid) -> rustshare_core::domain::CalendarSource {
         let row = sqlx::query_as!(
-            rustshare_core::domain::CalendarSource,
+            CalendarSourceRow,
             r#"SELECT id, tenant_id, owner_id, kind, display_name, external_account,
                 external_calendar_id, refresh_token_enc, access_token_enc,
                 access_token_expires_at, scopes, is_enabled, last_synced_at,
@@ -839,7 +943,7 @@ impl SyncHarness {
         .fetch_one(&self.pool)
         .await
         .expect("reload source");
-        row
+        row.into_domain()
     }
 
     pub async fn list_source_events(
@@ -847,7 +951,7 @@ impl SyncHarness {
         source_id: Uuid,
     ) -> Vec<rustshare_core::domain::CalendarEvent> {
         sqlx::query_as!(
-            rustshare_core::domain::CalendarEvent,
+            CalendarEventRow,
             r#"SELECT id, tenant_id, owner_id, source_id, external_uid, external_etag,
                 recurrence_id, title, description, location, starts_at, ends_at,
                 all_day, original_date, timezone, rrule, status, read_only, raw,
@@ -859,6 +963,9 @@ impl SyncHarness {
         .fetch_all(&self.pool)
         .await
         .expect("list source events")
+        .into_iter()
+        .map(CalendarEventRow::into_domain)
+        .collect()
     }
 
     pub async fn cleanup(&self) {

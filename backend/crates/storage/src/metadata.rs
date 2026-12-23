@@ -439,6 +439,214 @@ impl MailAttachmentRow {
     }
 }
 
+/// SQLx row projection for the `calendar_sources` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct CalendarSourceRow {
+    id: Uuid,
+    tenant_id: Uuid,
+    owner_id: UserId,
+    kind: String,
+    display_name: String,
+    external_account: Option<String>,
+    external_calendar_id: Option<String>,
+    refresh_token_enc: Option<String>,
+    access_token_enc: Option<String>,
+    access_token_expires_at: Option<DateTime<Utc>>,
+    scopes: Option<String>,
+    is_enabled: bool,
+    last_synced_at: Option<DateTime<Utc>>,
+    last_error: Option<String>,
+    status: String,
+    deleted_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+impl CalendarSourceRow {
+    fn into_domain(self) -> CalendarSource {
+        CalendarSource {
+            id: self.id,
+            tenant_id: self.tenant_id,
+            owner_id: self.owner_id,
+            kind: self.kind,
+            display_name: self.display_name,
+            external_account: self.external_account,
+            external_calendar_id: self.external_calendar_id,
+            refresh_token_enc: self.refresh_token_enc,
+            access_token_enc: self.access_token_enc,
+            access_token_expires_at: self.access_token_expires_at,
+            scopes: self.scopes,
+            is_enabled: self.is_enabled,
+            last_synced_at: self.last_synced_at,
+            last_error: self.last_error,
+            status: self.status,
+            deleted_at: self.deleted_at,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
+/// SQLx row projection for the `calendar_events` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct CalendarEventRow {
+    id: Uuid,
+    tenant_id: Uuid,
+    owner_id: UserId,
+    source_id: Uuid,
+    external_uid: Option<String>,
+    external_etag: Option<String>,
+    recurrence_id: Option<String>,
+    title: String,
+    description: Option<String>,
+    location: Option<String>,
+    starts_at: DateTime<Utc>,
+    ends_at: DateTime<Utc>,
+    all_day: bool,
+    original_date: Option<NaiveDate>,
+    timezone: String,
+    rrule: Option<String>,
+    status: String,
+    read_only: bool,
+    raw: Option<serde_json::Value>,
+    deleted_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+impl CalendarEventRow {
+    fn into_domain(self) -> CalendarEvent {
+        CalendarEvent {
+            id: self.id,
+            tenant_id: self.tenant_id,
+            owner_id: self.owner_id,
+            source_id: self.source_id,
+            external_uid: self.external_uid,
+            external_etag: self.external_etag,
+            recurrence_id: self.recurrence_id,
+            title: self.title,
+            description: self.description,
+            location: self.location,
+            starts_at: self.starts_at,
+            ends_at: self.ends_at,
+            all_day: self.all_day,
+            original_date: self.original_date,
+            timezone: self.timezone,
+            rrule: self.rrule,
+            status: self.status,
+            read_only: self.read_only,
+            raw: self.raw,
+            deleted_at: self.deleted_at,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
+/// SQLx row projection for the `calendar_sync_states` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct CalendarSyncStateRow {
+    source_id: Uuid,
+    next_sync_at: DateTime<Utc>,
+    locked_at: Option<DateTime<Utc>>,
+    locked_by: Option<String>,
+    cursor_kind: Option<String>,
+    cursor_value: Option<String>,
+    cursor_expires_at: Option<DateTime<Utc>>,
+    last_synced_at: Option<DateTime<Utc>>,
+    last_error: Option<String>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+impl CalendarSyncStateRow {
+    fn into_domain(self) -> CalendarSyncState {
+        CalendarSyncState {
+            source_id: self.source_id,
+            next_sync_at: self.next_sync_at,
+            locked_at: self.locked_at,
+            locked_by: self.locked_by,
+            cursor_kind: self.cursor_kind,
+            cursor_value: self.cursor_value,
+            cursor_expires_at: self.cursor_expires_at,
+            last_synced_at: self.last_synced_at,
+            last_error: self.last_error,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
+/// SQLx row projection for the `calendar_oauth_states` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct CalendarOauthStateRow {
+    state: String,
+    tenant_id: Uuid,
+    owner_id: UserId,
+    kind: String,
+    expires_at: DateTime<Utc>,
+    created_at: DateTime<Utc>,
+}
+
+impl CalendarOauthStateRow {
+    fn into_domain(self) -> CalendarOauthState {
+        CalendarOauthState {
+            state: self.state,
+            tenant_id: self.tenant_id,
+            owner_id: self.owner_id,
+            kind: self.kind,
+            expires_at: self.expires_at,
+            created_at: self.created_at,
+        }
+    }
+}
+
+/// SQLx row projection for the `calendar_import_jobs` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct CalendarImportJobRow {
+    id: Uuid,
+    tenant_id: Uuid,
+    owner_id: UserId,
+    source_id: Uuid,
+    claim_token: Option<Uuid>,
+    status: String,
+    filename: String,
+    size_bytes: i64,
+    total_events: i32,
+    processed_events: i32,
+    failed_events: i32,
+    last_error: Option<String>,
+    started_at: Option<DateTime<Utc>>,
+    completed_at: Option<DateTime<Utc>>,
+    deleted_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+impl CalendarImportJobRow {
+    fn into_domain(self) -> CalendarImportJob {
+        CalendarImportJob {
+            id: self.id,
+            tenant_id: self.tenant_id,
+            owner_id: self.owner_id,
+            source_id: self.source_id,
+            claim_token: self.claim_token,
+            status: self.status,
+            filename: self.filename,
+            size_bytes: self.size_bytes,
+            total_events: self.total_events,
+            processed_events: self.processed_events,
+            failed_events: self.failed_events,
+            last_error: self.last_error,
+            started_at: self.started_at,
+            completed_at: self.completed_at,
+            deleted_at: self.deleted_at,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
 /// Identity of a stored recurring-event override: the `source_id` the mirrored
 /// row belongs to, the `external_uid` of the recurring master (or the row's own
 /// id), and the `recurrence_id` of the overridden occurrence. The source is
@@ -7400,7 +7608,7 @@ impl MetadataStore {
         owner_id: UserId,
     ) -> Result<CalendarSource> {
         let row = sqlx::query_as!(
-            CalendarSource,
+            CalendarSourceRow,
             r#"
             INSERT INTO calendar_sources (tenant_id, owner_id, kind, display_name)
             VALUES ($1, $2, 'internal', 'Calendar')
@@ -7419,7 +7627,7 @@ impl MetadataStore {
         .fetch_optional(&self.pool)
         .await?;
         match row {
-            Some(source) => Ok(source),
+            Some(source) => Ok(source.into_domain()),
             None => self.get_internal_calendar_source(tenant_id, owner_id).await,
         }
     }
@@ -7429,7 +7637,7 @@ impl MetadataStore {
         owner_id: UserId,
     ) -> Result<CalendarSource> {
         let row = sqlx::query_as!(
-            CalendarSource,
+            CalendarSourceRow,
             r#"
             SELECT
                 id, tenant_id, owner_id, kind, display_name, external_account,
@@ -7445,7 +7653,7 @@ impl MetadataStore {
         )
         .fetch_one(&self.pool)
         .await?;
-        Ok(row)
+        Ok(row.into_domain())
     }
 
     /// List all active calendar sources for a user, internal source first.
@@ -7455,7 +7663,7 @@ impl MetadataStore {
         owner_id: UserId,
     ) -> Result<Vec<CalendarSource>> {
         let rows = sqlx::query_as!(
-            CalendarSource,
+            CalendarSourceRow,
             r#"
             SELECT
                 id, tenant_id, owner_id, kind, display_name, external_account,
@@ -7471,7 +7679,10 @@ impl MetadataStore {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows)
+        Ok(rows
+            .into_iter()
+            .map(CalendarSourceRow::into_domain)
+            .collect())
     }
 
     /// Find a calendar source by ID, scoped to the owning user.
@@ -7482,7 +7693,7 @@ impl MetadataStore {
         id: Uuid,
     ) -> Result<Option<CalendarSource>> {
         let row = sqlx::query_as!(
-            CalendarSource,
+            CalendarSourceRow,
             r#"
             SELECT
                 id, tenant_id, owner_id, kind, display_name, external_account,
@@ -7498,7 +7709,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row)
+        Ok(row.map(CalendarSourceRow::into_domain))
     }
 
     /// Create an `ical_import` source. Duplicate active rows are the caller's
@@ -7510,7 +7721,7 @@ impl MetadataStore {
         display_name: &str,
     ) -> Result<CalendarSource> {
         let row = sqlx::query_as!(
-            CalendarSource,
+            CalendarSourceRow,
             r#"
             INSERT INTO calendar_sources (tenant_id, owner_id, kind, display_name)
             VALUES ($1, $2, 'ical_import', $3)
@@ -7526,7 +7737,7 @@ impl MetadataStore {
         )
         .fetch_one(&self.pool)
         .await?;
-        Ok(row)
+        Ok(row.into_domain())
     }
 
     /// Update a calendar source's display name and enabled state.
@@ -7651,7 +7862,7 @@ impl MetadataStore {
         id: Uuid,
     ) -> Result<Option<CalendarEvent>> {
         let row = sqlx::query_as!(
-            CalendarEvent,
+            CalendarEventRow,
             r#"
             SELECT
                 id, tenant_id, owner_id, source_id, external_uid, external_etag,
@@ -7667,7 +7878,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row)
+        Ok(row.map(CalendarEventRow::into_domain))
     }
 
     /// Load only events matching imported UIDs in one already-authorized
@@ -7679,7 +7890,7 @@ impl MetadataStore {
         source_id: Uuid,
         external_uids: &[String],
     ) -> Result<Vec<CalendarEvent>> {
-        let events = sqlx::query_as::<_, CalendarEvent>(
+        let events = sqlx::query_as::<_, CalendarEventRow>(
             r#"SELECT id, tenant_id, owner_id, source_id, external_uid, external_etag,
                       recurrence_id, title, description, location, starts_at, ends_at,
                       all_day, original_date, timezone, rrule, status, read_only, raw,
@@ -7695,7 +7906,10 @@ impl MetadataStore {
         .bind(external_uids)
         .fetch_all(&self.pool)
         .await?;
-        Ok(events)
+        Ok(events
+            .into_iter()
+            .map(CalendarEventRow::into_domain)
+            .collect())
     }
 
     /// Whether an active calendar event row exists with this ID **in the
@@ -7807,7 +8021,7 @@ impl MetadataStore {
         include_cancelled: bool,
     ) -> Result<Vec<CalendarEvent>> {
         let rows = sqlx::query_as!(
-            CalendarEvent,
+            CalendarEventRow,
             r#"
             SELECT
                 e.id, e.tenant_id, e.owner_id, e.source_id, e.external_uid,
@@ -7840,7 +8054,10 @@ impl MetadataStore {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows)
+        Ok(rows
+            .into_iter()
+            .map(CalendarEventRow::into_domain)
+            .collect())
     }
 
     /// Every recurring-event override visible to the caller, independently of
@@ -7955,7 +8172,7 @@ impl MetadataStore {
         owner_id: UserId,
     ) -> Result<Vec<CalendarImportJob>> {
         let rows = sqlx::query_as!(
-            CalendarImportJob,
+            CalendarImportJobRow,
             r#"
             SELECT
                 id, tenant_id, owner_id, source_id, status, filename, size_bytes,
@@ -7972,7 +8189,10 @@ impl MetadataStore {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows)
+        Ok(rows
+            .into_iter()
+            .map(CalendarImportJobRow::into_domain)
+            .collect())
     }
 
     /// Find an import job by ID, scoped to the owning user.
@@ -7983,7 +8203,7 @@ impl MetadataStore {
         id: Uuid,
     ) -> Result<Option<CalendarImportJob>> {
         let row = sqlx::query_as!(
-            CalendarImportJob,
+            CalendarImportJobRow,
             r#"
             SELECT
                 id, tenant_id, owner_id, source_id, status, filename, size_bytes,
@@ -7998,7 +8218,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row)
+        Ok(row.map(CalendarImportJobRow::into_domain))
     }
 
     /// Atomically claim the oldest pending calendar import job for
@@ -8008,7 +8228,7 @@ impl MetadataStore {
         &self,
     ) -> Result<Option<CalendarImportJob>> {
         let job = sqlx::query_as!(
-            CalendarImportJob,
+            CalendarImportJobRow,
             r#"
             WITH target AS (
                 SELECT j.id
@@ -8050,7 +8270,7 @@ impl MetadataStore {
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(job)
+        Ok(job.map(CalendarImportJobRow::into_domain))
     }
 
     /// Reset running jobs whose heartbeat (`updated_at`) has gone stale,
@@ -8282,7 +8502,7 @@ impl MetadataStore {
         state: &str,
     ) -> Result<Option<CalendarOauthState>> {
         let row = sqlx::query_as!(
-            CalendarOauthState,
+            CalendarOauthStateRow,
             r#"
             DELETE FROM calendar_oauth_states
             WHERE state = $1 AND expires_at > NOW()
@@ -8292,7 +8512,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row)
+        Ok(row.map(CalendarOauthStateRow::into_domain))
     }
 
     /// Create (or token-refresh on reconnect of) an OAuth-backed external
@@ -8314,7 +8534,7 @@ impl MetadataStore {
         scopes: &str,
     ) -> Result<CalendarSource> {
         let source = sqlx::query_as!(
-            CalendarSource,
+            CalendarSourceRow,
             r#"
             INSERT INTO calendar_sources (
                 tenant_id, owner_id, kind, display_name, external_account,
@@ -8362,7 +8582,7 @@ impl MetadataStore {
         )
         .execute(&self.pool)
         .await?;
-        Ok(source)
+        Ok(source.into_domain())
     }
 
     /// Fetch the sync state row for a source, if any.
@@ -8371,7 +8591,7 @@ impl MetadataStore {
         source_id: Uuid,
     ) -> Result<Option<CalendarSyncState>> {
         let row = sqlx::query_as!(
-            CalendarSyncState,
+            CalendarSyncStateRow,
             r#"
             SELECT
                 source_id, next_sync_at, locked_at, locked_by, cursor_kind,
@@ -8384,7 +8604,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row)
+        Ok(row.map(CalendarSyncStateRow::into_domain))
     }
 
     /// Atomically claim the next due external source, acquiring the sync
@@ -8397,7 +8617,7 @@ impl MetadataStore {
     ) -> Result<Option<CalendarSource>> {
         let stale_secs = stale.as_secs_f64();
         let source = sqlx::query_as!(
-            CalendarSource,
+            CalendarSourceRow,
             r#"
             WITH target AS (
                 SELECT s.id
@@ -8438,7 +8658,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(source)
+        Ok(source.map(CalendarSourceRow::into_domain))
     }
 
     /// Refresh the lease heartbeat for a claimed source. Returns `true` while
@@ -10181,6 +10401,242 @@ mod tests {
         assert_eq!(attachment.content_id.as_deref(), Some("cid-1"));
         assert_eq!(attachment.blob_key.as_deref(), Some("mail/attachment"));
         assert_eq!(attachment.created_at, now);
+    }
+
+    #[test]
+    fn calendar_source_row_maps_all_fields_to_domain() {
+        let created_at = Utc::now();
+        let updated_at = created_at + chrono::Duration::seconds(1);
+        let id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let owner_id = UserId::from(Uuid::new_v4());
+        let access_token_expires_at = Some(created_at + chrono::Duration::seconds(2));
+        let last_synced_at = Some(created_at + chrono::Duration::seconds(3));
+        let deleted_at = Some(created_at + chrono::Duration::seconds(4));
+        let row = CalendarSourceRow {
+            id,
+            tenant_id,
+            owner_id,
+            kind: "google".to_string(),
+            display_name: "Work".to_string(),
+            external_account: Some("user@example.test".to_string()),
+            external_calendar_id: Some("primary".to_string()),
+            refresh_token_enc: Some("refresh".to_string()),
+            access_token_enc: Some("access".to_string()),
+            access_token_expires_at,
+            scopes: Some("calendar.readonly".to_string()),
+            is_enabled: true,
+            last_synced_at,
+            last_error: Some("none".to_string()),
+            status: "healthy".to_string(),
+            deleted_at,
+            created_at,
+            updated_at,
+        };
+
+        let source = row.into_domain();
+
+        assert_eq!(source.id, id);
+        assert_eq!(source.tenant_id, tenant_id);
+        assert_eq!(source.owner_id, owner_id);
+        assert_eq!(source.kind, "google");
+        assert_eq!(source.display_name, "Work");
+        assert_eq!(
+            source.external_account.as_deref(),
+            Some("user@example.test")
+        );
+        assert_eq!(source.external_calendar_id.as_deref(), Some("primary"));
+        assert_eq!(source.refresh_token_enc.as_deref(), Some("refresh"));
+        assert_eq!(source.access_token_enc.as_deref(), Some("access"));
+        assert_eq!(source.access_token_expires_at, access_token_expires_at);
+        assert_eq!(source.scopes.as_deref(), Some("calendar.readonly"));
+        assert!(source.is_enabled);
+        assert_eq!(source.last_synced_at, last_synced_at);
+        assert_eq!(source.last_error.as_deref(), Some("none"));
+        assert_eq!(source.status, "healthy");
+        assert_eq!(source.deleted_at, deleted_at);
+        assert_eq!(source.created_at, created_at);
+        assert_eq!(source.updated_at, updated_at);
+    }
+
+    #[test]
+    fn calendar_event_row_maps_all_fields_to_domain() {
+        let created_at = Utc::now();
+        let updated_at = created_at + chrono::Duration::seconds(1);
+        let starts_at = created_at + chrono::Duration::seconds(2);
+        let ends_at = created_at + chrono::Duration::seconds(3);
+        let original_date = NaiveDate::from_ymd_opt(2026, 12, 23);
+        let deleted_at = Some(created_at + chrono::Duration::seconds(4));
+        let raw = Some(serde_json::json!({"source": "test"}));
+        let id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let owner_id = UserId::from(Uuid::new_v4());
+        let source_id = Uuid::new_v4();
+        let row = CalendarEventRow {
+            id,
+            tenant_id,
+            owner_id,
+            source_id,
+            external_uid: Some("uid-1".to_string()),
+            external_etag: Some("etag-1".to_string()),
+            recurrence_id: Some("20261223T000000Z".to_string()),
+            title: "Standup".to_string(),
+            description: Some("Daily sync".to_string()),
+            location: Some("Room 1".to_string()),
+            starts_at,
+            ends_at,
+            all_day: true,
+            original_date,
+            timezone: "UTC".to_string(),
+            rrule: Some("FREQ=DAILY".to_string()),
+            status: "confirmed".to_string(),
+            read_only: false,
+            raw: raw.clone(),
+            deleted_at,
+            created_at,
+            updated_at,
+        };
+
+        let event = row.into_domain();
+
+        assert_eq!(event.id, id);
+        assert_eq!(event.tenant_id, tenant_id);
+        assert_eq!(event.owner_id, owner_id);
+        assert_eq!(event.source_id, source_id);
+        assert_eq!(event.external_uid.as_deref(), Some("uid-1"));
+        assert_eq!(event.external_etag.as_deref(), Some("etag-1"));
+        assert_eq!(event.recurrence_id.as_deref(), Some("20261223T000000Z"));
+        assert_eq!(event.title, "Standup");
+        assert_eq!(event.description.as_deref(), Some("Daily sync"));
+        assert_eq!(event.location.as_deref(), Some("Room 1"));
+        assert_eq!(event.starts_at, starts_at);
+        assert_eq!(event.ends_at, ends_at);
+        assert!(event.all_day);
+        assert_eq!(event.original_date, original_date);
+        assert_eq!(event.timezone, "UTC");
+        assert_eq!(event.rrule.as_deref(), Some("FREQ=DAILY"));
+        assert_eq!(event.status, "confirmed");
+        assert!(!event.read_only);
+        assert_eq!(event.raw, raw);
+        assert_eq!(event.deleted_at, deleted_at);
+        assert_eq!(event.created_at, created_at);
+        assert_eq!(event.updated_at, updated_at);
+    }
+
+    #[test]
+    fn calendar_sync_state_row_maps_all_fields_to_domain() {
+        let created_at = Utc::now();
+        let updated_at = created_at + chrono::Duration::seconds(1);
+        let next_sync_at = created_at + chrono::Duration::seconds(2);
+        let locked_at = Some(created_at + chrono::Duration::seconds(3));
+        let cursor_expires_at = Some(created_at + chrono::Duration::seconds(4));
+        let last_synced_at = Some(created_at + chrono::Duration::seconds(5));
+        let source_id = Uuid::new_v4();
+        let row = CalendarSyncStateRow {
+            source_id,
+            next_sync_at,
+            locked_at,
+            locked_by: Some("worker-1".to_string()),
+            cursor_kind: Some("delta".to_string()),
+            cursor_value: Some("cursor-1".to_string()),
+            cursor_expires_at,
+            last_synced_at,
+            last_error: Some("none".to_string()),
+            created_at,
+            updated_at,
+        };
+
+        let state = row.into_domain();
+
+        assert_eq!(state.source_id, source_id);
+        assert_eq!(state.next_sync_at, next_sync_at);
+        assert_eq!(state.locked_at, locked_at);
+        assert_eq!(state.locked_by.as_deref(), Some("worker-1"));
+        assert_eq!(state.cursor_kind.as_deref(), Some("delta"));
+        assert_eq!(state.cursor_value.as_deref(), Some("cursor-1"));
+        assert_eq!(state.cursor_expires_at, cursor_expires_at);
+        assert_eq!(state.last_synced_at, last_synced_at);
+        assert_eq!(state.last_error.as_deref(), Some("none"));
+        assert_eq!(state.created_at, created_at);
+        assert_eq!(state.updated_at, updated_at);
+    }
+
+    #[test]
+    fn calendar_oauth_state_row_maps_all_fields_to_domain() {
+        let created_at = Utc::now();
+        let expires_at = created_at + chrono::Duration::seconds(1);
+        let tenant_id = Uuid::new_v4();
+        let owner_id = UserId::from(Uuid::new_v4());
+        let row = CalendarOauthStateRow {
+            state: "oauth-state".to_string(),
+            tenant_id,
+            owner_id,
+            kind: "google".to_string(),
+            expires_at,
+            created_at,
+        };
+
+        let oauth_state = row.into_domain();
+
+        assert_eq!(oauth_state.state, "oauth-state");
+        assert_eq!(oauth_state.tenant_id, tenant_id);
+        assert_eq!(oauth_state.owner_id, owner_id);
+        assert_eq!(oauth_state.kind, "google");
+        assert_eq!(oauth_state.expires_at, expires_at);
+        assert_eq!(oauth_state.created_at, created_at);
+    }
+
+    #[test]
+    fn calendar_import_job_row_maps_all_fields_to_domain() {
+        let created_at = Utc::now();
+        let updated_at = created_at + chrono::Duration::seconds(1);
+        let started_at = Some(created_at + chrono::Duration::seconds(2));
+        let completed_at = Some(created_at + chrono::Duration::seconds(3));
+        let deleted_at = Some(created_at + chrono::Duration::seconds(4));
+        let id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let owner_id = UserId::from(Uuid::new_v4());
+        let source_id = Uuid::new_v4();
+        let claim_token = Some(Uuid::new_v4());
+        let row = CalendarImportJobRow {
+            id,
+            tenant_id,
+            owner_id,
+            source_id,
+            claim_token,
+            status: "running".to_string(),
+            filename: "calendar.ics".to_string(),
+            size_bytes: 4096,
+            total_events: 10,
+            processed_events: 6,
+            failed_events: 1,
+            last_error: Some("one bad event".to_string()),
+            started_at,
+            completed_at,
+            deleted_at,
+            created_at,
+            updated_at,
+        };
+
+        let job = row.into_domain();
+
+        assert_eq!(job.id, id);
+        assert_eq!(job.tenant_id, tenant_id);
+        assert_eq!(job.owner_id, owner_id);
+        assert_eq!(job.source_id, source_id);
+        assert_eq!(job.claim_token, claim_token);
+        assert_eq!(job.status, "running");
+        assert_eq!(job.filename, "calendar.ics");
+        assert_eq!(job.size_bytes, 4096);
+        assert_eq!(job.total_events, 10);
+        assert_eq!(job.processed_events, 6);
+        assert_eq!(job.failed_events, 1);
+        assert_eq!(job.last_error.as_deref(), Some("one bad event"));
+        assert_eq!(job.started_at, started_at);
+        assert_eq!(job.completed_at, completed_at);
+        assert_eq!(job.deleted_at, deleted_at);
+        assert_eq!(job.created_at, created_at);
+        assert_eq!(job.updated_at, updated_at);
     }
 
     #[tokio::test]
