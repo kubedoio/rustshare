@@ -7,24 +7,21 @@ use axum::{
 };
 use rustshare_auth::PasswordHasher;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use uuid::Uuid;
 
-use super::organization_administrators::{
-    lock_tenant_admin_grants, removal_would_leave_no_enabled_admin, revoke_for_lifecycle,
-};
 use super::{
     admin_bad_request, admin_conflict, admin_internal_error, admin_not_found,
-    insert_scoped_admin_action, request_correlation_id, resolve_creation_tenant,
+    request_correlation_id, resolve_creation_tenant,
 };
 use crate::{
     handlers::{AdminUser, AppError},
-    services::admin_user_queries::{AdminUserQueries, AdminUserRow},
-    user_disable::{set_user_disabled_at, DisableUserTarget},
+    services::admin_user_queries::{
+        AdminUserCreateParams, AdminUserDeleteError, AdminUserDeleteOutcome,
+        AdminUserDisableOutcome, AdminUserEnableOutcome, AdminUserQueries, AdminUserRow,
+        AdminUserUpdateOutcome, AdminUserUpdateParams, AdminUserWriteError,
+    },
     AppState,
 };
-
-type UserRow = AdminUserRow;
 
 // ---------------------------------------------------------------------------
 // Request / response types
@@ -191,27 +188,15 @@ pub async fn create_admin_user(
     headers: HeaderMap,
     crate::handlers::ValidatedJson(req): crate::handlers::ValidatedJson<CreateUserRequest>,
 ) -> Result<(StatusCode, Json<AdminUserResponse>), AppError> {
-    // Check username uniqueness
-    let username_count = sqlx::query_scalar!(
-        "SELECT COUNT(*) FROM users WHERE username = $1",
-        &req.username
-    )
-    .fetch_one(&state.db_pool)
-    .await
-    .map_err(db_error)?
-    .unwrap_or(0);
-    if username_count > 0 {
+    let queries = AdminUserQueries::new(state.db_pool.clone());
+    if queries
+        .username_exists(&req.username)
+        .await
+        .map_err(db_error)?
+    {
         return Err(admin_conflict("Username already taken"));
     }
-
-    // Check email uniqueness
-    let email_count =
-        sqlx::query_scalar!("SELECT COUNT(*) FROM users WHERE email = $1", &req.email)
-            .fetch_one(&state.db_pool)
-            .await
-            .map_err(db_error)?
-            .unwrap_or(0);
-    if email_count > 0 {
+    if queries.email_exists(&req.email).await.map_err(db_error)? {
         return Err(admin_conflict("Email already registered"));
     }
 
@@ -236,38 +221,23 @@ pub async fn create_admin_user(
     // effective source of a new row.
     let tenant_id = resolve_creation_tenant(&state)?;
 
-    let cols = "id, username, email, display_name, is_admin, storage_quota, disabled_at, created_at, updated_at";
-    let mut tx = state.db_pool.begin().await.map_err(db_error)?;
-    let row = sqlx::query_as::<_, UserRow>(&format!(
-        "INSERT INTO users (id, username, email, password_hash, display_name, is_admin, storage_quota, tenant_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         RETURNING {cols}"
-    ))
-    .bind(new_id)
-    .bind(&req.username)
-    .bind(&req.email)
-    .bind(&password_hash)
-    .bind(&display_name)
-    .bind(is_admin)
-    .bind(storage_quota)
-    .bind(tenant_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(user_write_error)?;
-
-    insert_scoped_admin_action(
-        &mut tx,
-        tenant_id,
-        actor_id,
-        "user.created",
-        Some("user"),
-        Some(new_id),
-        json!({"username": req.username}),
-        request_correlation_id(&headers),
-    )
-    .await
-    .map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
+    let row = queries
+        .create(
+            AdminUserCreateParams {
+                id: new_id,
+                username: req.username,
+                email: req.email,
+                password_hash,
+                display_name,
+                is_admin,
+                storage_quota,
+                tenant_id,
+            },
+            actor_id,
+            request_correlation_id(&headers),
+        )
+        .await
+        .map_err(user_write_error)?;
 
     // Seed default Application preferences for new user
     let pref_repo =
@@ -328,7 +298,6 @@ pub async fn update_admin_user(
     Path(user_id): Path<Uuid>,
     Json(req): Json<UpdateUserRequest>,
 ) -> Result<Json<AdminUserResponse>, AppError> {
-    let password_changed = req.password.is_some();
     let password_hash = if let Some(ref pw) = req.password {
         if pw.len() < 8 {
             return Err(admin_bad_request("Password must be at least 8 characters"));
@@ -341,132 +310,24 @@ pub async fn update_admin_user(
         None
     };
 
-    let mut tx = state.db_pool.begin().await.map_err(db_error)?;
-    let cols = "id, username, email, display_name, is_admin, storage_quota, disabled_at, created_at, updated_at";
-
-    let current = sqlx::query_as::<_, UserRow>(&format!(
-        "SELECT {cols} FROM users WHERE id = $1 FOR UPDATE"
-    ))
-    .bind(user_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(db_error)?
-    .ok_or_else(|| admin_not_found("User not found"))?;
-    let tenant_id: Uuid = sqlx::query_scalar("SELECT tenant_id FROM users WHERE id = $1")
-        .bind(user_id)
-        .fetch_one(&mut *tx)
+    let row = AdminUserQueries::new(state.db_pool.clone())
+        .update(
+            user_id,
+            actor_id,
+            AdminUserUpdateParams {
+                display_name: req.display_name,
+                email: req.email,
+                storage_quota: req.storage_quota_bytes,
+                is_admin: req.is_admin,
+                password_hash,
+            },
+            request_correlation_id(&headers),
+        )
         .await
-        .map_err(db_error)?;
-
-    let new_display_name = req
-        .display_name
-        .as_deref()
-        .unwrap_or(&current.display_name)
-        .to_string();
-    let new_email = req.email.as_deref().unwrap_or(&current.email).to_string();
-    let new_quota = req.storage_quota_bytes.unwrap_or(current.storage_quota);
-    let new_is_admin = req.is_admin.unwrap_or(current.is_admin);
-
-    let quota_changed = new_quota != current.storage_quota;
-
-    // Build dynamic query
-    let password_clause = if password_changed {
-        ", password_hash = $6"
-    } else {
-        ""
+        .map_err(user_write_error)?;
+    let AdminUserUpdateOutcome::Updated(row) = row else {
+        return Err(admin_not_found("User not found"));
     };
-    let query = format!(
-        "UPDATE users
-         SET display_name = $2, email = $3, storage_quota = $4, is_admin = $5{}, updated_at = NOW()
-         WHERE id = $1
-         RETURNING {cols}",
-        password_clause
-    );
-
-    let mut q = sqlx::query_as::<_, UserRow>(&query)
-        .bind(user_id)
-        .bind(&new_display_name)
-        .bind(&new_email)
-        .bind(new_quota)
-        .bind(new_is_admin);
-
-    if let Some(ref hash) = password_hash {
-        q = q.bind(hash);
-    }
-
-    let row = q
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(user_write_error)?
-        .ok_or_else(|| admin_not_found("User not found"))?;
-
-    if password_changed {
-        // Invalidate all sessions for the user
-        sqlx::query!("DELETE FROM user_sessions WHERE user_id = $1", user_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(db_error)?;
-
-        // Revoke all device tokens for the user
-        sqlx::query!(
-            "UPDATE device_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL",
-            user_id
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
-
-        insert_scoped_admin_action(
-            &mut tx,
-            tenant_id,
-            actor_id,
-            "user.password_changed",
-            Some("user"),
-            Some(user_id),
-            json!({"username": current.username}),
-            request_correlation_id(&headers),
-        )
-        .await
-        .map_err(db_error)?;
-    }
-
-    if quota_changed {
-        insert_scoped_admin_action(
-            &mut tx,
-            tenant_id,
-            actor_id,
-            "user.quota_changed",
-            Some("user"),
-            Some(user_id),
-            json!({
-                "old_quota": current.storage_quota,
-                "new_quota": new_quota,
-            }),
-            request_correlation_id(&headers),
-        )
-        .await
-        .map_err(db_error)?;
-    }
-
-    if new_is_admin != current.is_admin {
-        insert_scoped_admin_action(
-            &mut tx,
-            tenant_id,
-            actor_id,
-            "user.admin_status_changed",
-            Some("user"),
-            Some(user_id),
-            json!({
-                "old_is_admin": current.is_admin,
-                "new_is_admin": new_is_admin,
-            }),
-            request_correlation_id(&headers),
-        )
-        .await
-        .map_err(db_error)?;
-    }
-
-    tx.commit().await.map_err(db_error)?;
 
     Ok(Json(AdminUserResponse::from(row)))
 }
@@ -491,73 +352,19 @@ pub async fn disable_admin_user(
         return Err(admin_bad_request("Cannot disable your own account"));
     }
 
-    let mut tx = state.db_pool.begin().await.map_err(db_error)?;
-    let tenant_id: Uuid = sqlx::query_scalar("SELECT tenant_id FROM users WHERE id = $1")
-        .bind(user_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_error)?
-        .ok_or_else(|| admin_not_found("User not found"))?;
-    lock_tenant_admin_grants(&mut tx, tenant_id)
-        .await
-        .map_err(db_error)?;
-    sqlx::query("SELECT id FROM users WHERE id = $1 AND tenant_id = $2 FOR UPDATE")
-        .bind(user_id)
-        .bind(tenant_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_error)?
-        .ok_or_else(|| admin_not_found("User not found"))?;
-
-    if removal_would_leave_no_enabled_admin(&mut tx, tenant_id, user_id)
+    match AdminUserQueries::new(state.db_pool.clone())
+        .disable(user_id, actor_id, request_correlation_id(&headers))
         .await
         .map_err(db_error)?
     {
-        return Err(admin_conflict(
-            "Grant a replacement enabled administrator before disabling the last one",
-        ));
+        AdminUserDisableOutcome::Disabled => {}
+        AdminUserDisableOutcome::NotFound => return Err(admin_not_found("User not found")),
+        AdminUserDisableOutcome::LastEnabledAdmin => {
+            return Err(admin_conflict(
+                "Grant a replacement enabled administrator before disabling the last one",
+            ));
+        }
     }
-    revoke_for_lifecycle(
-        &mut tx,
-        tenant_id,
-        Some(actor_id),
-        user_id,
-        "operator",
-        request_correlation_id(&headers),
-    )
-    .await
-    .map_err(db_error)?;
-
-    // Shared write (AR-01 disable parity). Session deletion and device-token
-    // revocation for this and every other writer are guaranteed by the
-    // `users_disable_revokes_credentials` trigger, so no explicit cleanup
-    // happens here.
-    let updated = set_user_disabled_at(
-        &mut *tx,
-        DisableUserTarget::Id(user_id),
-        None,
-        Some(chrono::Utc::now()),
-    )
-    .await
-    .map_err(db_error)?;
-    if updated == 0 {
-        return Err(admin_not_found("User not found"));
-    }
-
-    insert_scoped_admin_action(
-        &mut tx,
-        tenant_id,
-        actor_id,
-        "user.disabled",
-        Some("user"),
-        Some(user_id),
-        json!({}),
-        request_correlation_id(&headers),
-    )
-    .await
-    .map_err(db_error)?;
-
-    tx.commit().await.map_err(db_error)?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -578,35 +385,14 @@ pub async fn enable_admin_user(
     headers: HeaderMap,
     Path(user_id): Path<Uuid>,
 ) -> Result<StatusCode, AppError> {
-    let mut tx = state.db_pool.begin().await.map_err(db_error)?;
-    let tenant_id: Uuid =
-        sqlx::query_scalar("SELECT tenant_id FROM users WHERE id = $1 FOR UPDATE")
-            .bind(user_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(db_error)?
-            .ok_or_else(|| admin_not_found("User not found"))?;
-    let updated = set_user_disabled_at(&mut *tx, DisableUserTarget::Id(user_id), None, None)
+    match AdminUserQueries::new(state.db_pool.clone())
+        .enable(user_id, actor_id, request_correlation_id(&headers))
         .await
-        .map_err(db_error)?;
-    if updated == 0 {
-        return Err(admin_not_found("User not found"));
+        .map_err(db_error)?
+    {
+        AdminUserEnableOutcome::Enabled => {}
+        AdminUserEnableOutcome::NotFound => return Err(admin_not_found("User not found")),
     }
-
-    insert_scoped_admin_action(
-        &mut tx,
-        tenant_id,
-        actor_id,
-        "user.enabled",
-        Some("user"),
-        Some(user_id),
-        json!({}),
-        request_correlation_id(&headers),
-    )
-    .await
-    .map_err(db_error)?;
-
-    tx.commit().await.map_err(db_error)?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -632,71 +418,22 @@ pub async fn delete_admin_user(
         return Err(admin_bad_request("Cannot delete your own account"));
     }
 
-    let mut tx = state.db_pool.begin().await.map_err(db_error)?;
-    let tenant_id: Uuid = sqlx::query_scalar("SELECT tenant_id FROM users WHERE id = $1")
-        .bind(user_id)
-        .fetch_optional(&mut *tx)
+    match AdminUserQueries::new(state.db_pool.clone())
+        .delete(user_id, actor_id, request_correlation_id(&headers))
         .await
-        .map_err(db_error)?
-        .ok_or_else(|| admin_not_found("User not found"))?;
-    lock_tenant_admin_grants(&mut tx, tenant_id)
-        .await
-        .map_err(db_error)?;
-    sqlx::query("SELECT id FROM users WHERE id = $1 AND tenant_id = $2 FOR UPDATE")
-        .bind(user_id)
-        .bind(tenant_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_error)?
-        .ok_or_else(|| admin_not_found("User not found"))?;
-    if removal_would_leave_no_enabled_admin(&mut tx, tenant_id, user_id)
-        .await
-        .map_err(db_error)?
+        .map_err(delete_user_error)?
     {
-        return Err(admin_conflict(
-            "Grant a replacement enabled administrator before deleting the last one",
-        ));
+        AdminUserDeleteOutcome::Deleted => {}
+        AdminUserDeleteOutcome::NotFound => return Err(admin_not_found("User not found")),
+        AdminUserDeleteOutcome::LastEnabledAdmin => {
+            return Err(admin_conflict(
+                "Grant a replacement enabled administrator before deleting the last one",
+            ));
+        }
+        AdminUserDeleteOutcome::RetainedDependencies => {
+            return Err(admin_conflict(RETAINED_DEPENDENCIES_CONFLICT));
+        }
     }
-    // Refuse destructive cascades and retained actor references; disablement is
-    // the supported offboarding path until resource retention is explicitly resolved.
-    if AdminUserQueries::has_retained_dependencies(&mut tx, user_id)
-        .await
-        .map_err(db_error)?
-    {
-        return Err(admin_conflict(RETAINED_DEPENDENCIES_CONFLICT));
-    }
-    revoke_for_lifecycle(
-        &mut tx,
-        tenant_id,
-        Some(actor_id),
-        user_id,
-        "operator",
-        request_correlation_id(&headers),
-    )
-    .await
-    .map_err(db_error)?;
-    // Only unreferenced accounts reach physical deletion.
-    let deleted = sqlx::query!("DELETE FROM users WHERE id = $1", user_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(delete_user_error)?;
-    if deleted.rows_affected() == 0 {
-        return Err(admin_not_found("User not found"));
-    }
-
-    insert_scoped_admin_action(
-        &mut tx,
-        tenant_id,
-        actor_id,
-        "user.deleted",
-        Some("user"),
-        Some(user_id),
-        json!({"storage_keys_count": 0}),
-        request_correlation_id(&headers),
-    )
-    .await
-    .map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -708,12 +445,12 @@ pub async fn delete_admin_user(
 const RETAINED_DEPENDENCIES_CONFLICT: &str =
     "Account has retained data or access records, or retention cannot be verified; disable it to revoke access. Hard deletion is not personal-data erasure";
 
-fn user_write_error(error: sqlx::Error) -> AppError {
-    if matches!(&error, sqlx::Error::Database(db) if db.constraint() == Some("users_pending_invite_identifier_conflict"))
-    {
-        admin_conflict("Identifier is reserved by a pending invitation")
-    } else {
-        db_error(error)
+fn user_write_error(error: AdminUserWriteError) -> AppError {
+    match error {
+        AdminUserWriteError::PendingInviteConflict => {
+            admin_conflict("Identifier is reserved by a pending invitation")
+        }
+        AdminUserWriteError::Database(error) => db_error(error),
     }
 }
 
@@ -722,19 +459,12 @@ fn db_error(e: sqlx::Error) -> AppError {
     admin_internal_error("Database error")
 }
 
-fn delete_user_error(error: sqlx::Error) -> AppError {
+fn delete_user_error(error: AdminUserDeleteError) -> AppError {
     match error {
-        sqlx::Error::Database(db) if db.is_foreign_key_violation() => {
-            // Reaching this branch means the retained-dependency guard missed a
-            // reference (a race or a catalog gap), so record which constraint
-            // fired before reporting the documented retention conflict.
-            tracing::warn!(
-                constraint = db.constraint().unwrap_or("unknown"),
-                "Delete-time foreign-key conflict mapped to the retention 409"
-            );
+        AdminUserDeleteError::RetainedDependencies => {
             admin_conflict(RETAINED_DEPENDENCIES_CONFLICT)
         }
-        other => db_error(other),
+        AdminUserDeleteError::Database(error) => db_error(error),
     }
 }
 
@@ -788,7 +518,7 @@ mod tests {
 
     #[test]
     fn delete_user_error_maps_foreign_key_violation_to_conflict() {
-        match delete_user_error(stub_error(true)) {
+        match delete_user_error(AdminUserDeleteError::RetainedDependencies) {
             AppError::Conflict(message) => {
                 assert!(message.contains("retained data or access records"));
             }
@@ -798,7 +528,7 @@ mod tests {
 
     #[test]
     fn delete_user_error_maps_other_errors_to_internal_error() {
-        let status = delete_user_error(stub_error(false))
+        let status = delete_user_error(AdminUserDeleteError::Database(stub_error(false)))
             .into_response()
             .status();
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);

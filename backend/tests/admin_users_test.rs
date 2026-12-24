@@ -461,3 +461,76 @@ async fn test_admin_user_creation_writes_resolved_organization() {
 
     cleanup(&pool, &[user_id, nil_default_user_id, actor_id]).await;
 }
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local PostgreSQL database and S3-compatible storage"]
+async fn test_admin_user_cannot_disable_or_delete_own_account() {
+    use support::calendar_harness::{assert_local_database, setup_test_env, SERIAL};
+
+    let _serial = SERIAL.lock().await;
+    let database_url = std::env::var("DATABASE_URL")
+        .expect("set DATABASE_URL explicitly to a disposable local database");
+    assert_disposable_database(&database_url);
+    assert_local_database();
+
+    let state = setup_test_env().await;
+    let pool = state.db_pool.clone();
+    let actor_id = Uuid::new_v4();
+    let tenant_id = Uuid::new_v4();
+    insert_admin_actor(&pool, actor_id, tenant_id).await;
+    let app = rustshare_server::routes::admin_routes().with_state(state.clone());
+    let token = support::calendar_harness::create_auth_token(&state, actor_id, tenant_id);
+
+    for (method, uri, expected_message) in [
+        (
+            "POST",
+            format!("/api/v1/admin/users/{actor_id}/disable"),
+            "Cannot disable your own account",
+        ),
+        (
+            "DELETE",
+            format!("/api/v1/admin/users/{actor_id}"),
+            "Cannot delete your own account",
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header(axum::http::header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(axum::body::Body::empty())
+                    .expect("build self-protection request"),
+            )
+            .await
+            .expect("self-protection request");
+        assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(response.into_body(), 1_000_000)
+            .await
+            .expect("read self-protection response");
+        assert!(
+            String::from_utf8_lossy(&body).contains(expected_message),
+            "self-protection response must preserve its error message"
+        );
+    }
+
+    let account_unchanged =
+        sqlx::query_scalar::<_, bool>("SELECT disabled_at IS NULL FROM users WHERE id = $1")
+            .bind(actor_id)
+            .fetch_one(&pool)
+            .await
+            .expect("verify actor remains enabled");
+    assert!(account_unchanged);
+    let audit_actions = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM admin_actions
+         WHERE actor_id = $1 AND action_type IN ('user.disabled', 'user.deleted')",
+    )
+    .bind(actor_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count rejected self-lifecycle audit rows");
+    assert_eq!(audit_actions, 0);
+
+    cleanup(&pool, &[actor_id]).await;
+}
