@@ -51,6 +51,8 @@ jobs:
         run: scripts/test-restore-stack-compose.sh
       - name: Verify recovery drill evidence ownership and cleanup failures
         run: scripts/test-chat-recovery-drill-safety.sh
+      - name: Verify off-host backup chat/core mode safety
+        run: python3 -m unittest discover -s scripts -p 'test_elembra_offsite_backup_modes.py'
       - name: Verify Docker project ownership before destructive cleanup
         run: |
           scripts/test-docker-project-safety.sh

@@ -89,9 +89,14 @@ copy. Do not clean backup directories with a broad `find ... -exec rm` command.
 ### 2.4 Encrypted S3 backups for Elembra and Buzz
 
 `scripts/elembra-offsite-backup.sh` creates and verifies a full `--with-chat`
-bundle, includes deployment secrets and the local RustFS override when present,
-encrypts the archive to an age **public recipient**, uploads it under the fixed
-`elembra/` prefix, and uploads a SHA-256 sidecar. AWS CLI v2 requests S3
+bundle by default, includes deployment secrets and the local RustFS override
+when present, encrypts the archive to an age **public recipient**, uploads it
+under the fixed `elembra/` prefix, and uploads a SHA-256 sidecar. The default
+mode fails closed if `.elembra/chat.env` or another required Chat deployment
+file is missing. Core-only deployments (`elembra.sh --core-only`) must set
+`ELEMBRA_BACKUP_WITH_CHAT=false` in `/etc/elembra/offsite-backup.env` before
+enabling `elembra-offsite-backup.timer`; core-only backups omit Buzz state and
+Chat secrets. AWS CLI v2 requests S3
 SHA-256 upload checksums; the S3 service validates the checksum during upload.
 The script has no delete permission. The bucket lifecycle rule expires objects
 after 90 days and removes abandoned multipart uploads after 7 days. See the
