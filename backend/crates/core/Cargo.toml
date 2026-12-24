@@ -14,7 +14,6 @@ serde_json = { workspace = true, features = ["raw_value"] }
 serde_yaml = { package = "yaml_serde", version = "0.10" }
 thiserror = { workspace = true }
 async-trait = "0.1"
-sqlx = { workspace = true }
 anyhow = { workspace = true }
 bytes = { workspace = true }
 sha2 = { workspace = true }

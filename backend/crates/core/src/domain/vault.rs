@@ -8,10 +8,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Adapter types supported for vault sync.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, utoipa::ToSchema,
-)]
-#[sqlx(type_name = "VARCHAR", rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub enum VaultAdapter {
     /// Obsidian vault adapter.
     ObsidianVault,
@@ -37,10 +34,7 @@ impl std::str::FromStr for VaultAdapter {
 }
 
 /// Write policy controlling who may modify a vault's files.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, utoipa::ToSchema,
-)]
-#[sqlx(type_name = "VARCHAR", rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum VaultWritePolicy {
     /// No WebUI writes. This is the default.
@@ -75,7 +69,7 @@ impl std::str::FromStr for VaultWritePolicy {
 }
 
 /// A syncable vault container.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow, utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct Vault {
     pub id: Uuid,
     pub tenant_id: Uuid,
@@ -90,7 +84,7 @@ pub struct Vault {
 }
 
 /// Metadata for a file inside a vault.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow, utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct VaultFile {
     pub id: Uuid,
     pub tenant_id: Uuid,
@@ -110,7 +104,7 @@ pub struct VaultFile {
 }
 
 /// A device authorized to sync a vault.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow, utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct VaultDevice {
     pub id: Uuid,
     pub tenant_id: Uuid,

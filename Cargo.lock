@@ -5134,7 +5134,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
- "sqlx",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

@@ -6,13 +6,13 @@
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, Utc};
 use rustshare_core::domain::{
-    CalendarEvent, CalendarImportJob, CalendarOauthState, CalendarSource, CalendarSyncState, File,
-    FileId, FileVersion, Folder, FolderId, MailAccount, MailAccountId, MailAttachment,
-    MailAttachmentId, MailImportJob, MailImportJobId, MailLink, MailLinkId, MailMessage,
-    MailMessageId, MailMessagePart, MailMessagePartId, MailSmtpSettings, MailSortOrder,
-    OidcLoginState, ReplicationJob, ReplicationJobStatus, ReplicationState, ReplicationTarget,
-    Share, SharePermissions, User, UserId, UserSession, Vault, VaultDevice, VaultFile,
-    VaultWritePolicy,
+    CalendarEvent, CalendarImportJob, CalendarOauthState, CalendarSource, CalendarSyncState,
+    DashboardConfig, File, FileId, FileVersion, Folder, FolderId, MailAccount, MailAccountId,
+    MailAttachment, MailAttachmentId, MailImportJob, MailImportJobId, MailLink, MailLinkId,
+    MailMessage, MailMessageId, MailMessagePart, MailMessagePartId, MailSmtpSettings,
+    MailSortOrder, OidcLoginState, ReplicationJob, ReplicationJobStatus, ReplicationState,
+    ReplicationTarget, Share, SharePermissions, Theme, User, UserId, UserSession, Vault,
+    VaultAdapter, VaultDevice, VaultFile, VaultWritePolicy,
 };
 use rustshare_core::services::VaultSyncError;
 use rustshare_core::validation::escape_ilike;
@@ -439,6 +439,235 @@ impl MailAttachmentRow {
     }
 }
 
+fn decode_error(message: impl Into<String>) -> sqlx::Error {
+    sqlx::Error::Decode(Box::new(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        message.into(),
+    )))
+}
+
+pub(crate) fn permission_from_db_value(value: &str) -> sqlx::Result<SharePermissions> {
+    value
+        .parse::<SharePermissions>()
+        .map_err(|error| decode_error(format!("invalid share permissions `{value}`: {error}")))
+}
+
+/// SQLx row projection for the `users` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct UserRow {
+    id: UserId,
+    username: String,
+    display_name: String,
+    password_hash: String,
+    email: String,
+    is_admin: bool,
+    storage_quota: i64,
+    theme: String,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    disabled_at: Option<DateTime<Utc>>,
+    name: Option<String>,
+    surname: Option<String>,
+    avatar_path: Option<String>,
+    email_sharing_enabled: bool,
+    trash_retention_days: Option<i32>,
+    tenant_id: Uuid,
+    dashboard_config: sqlx::types::Json<DashboardConfig>,
+}
+
+impl UserRow {
+    fn into_domain(self) -> sqlx::Result<User> {
+        let theme = self
+            .theme
+            .parse::<Theme>()
+            .ok()
+            .filter(|theme| theme.to_string() == self.theme)
+            .ok_or_else(|| decode_error(format!("invalid theme `{}`", self.theme)))?;
+        let dashboard_config = self.dashboard_config.0;
+
+        Ok(User {
+            id: self.id,
+            username: self.username,
+            display_name: self.display_name,
+            password_hash: self.password_hash,
+            email: self.email,
+            is_admin: self.is_admin,
+            storage_quota: self.storage_quota,
+            theme,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            disabled_at: self.disabled_at,
+            name: self.name,
+            surname: self.surname,
+            avatar_path: self.avatar_path,
+            email_sharing_enabled: self.email_sharing_enabled,
+            trash_retention_days: self.trash_retention_days,
+            tenant_id: self.tenant_id,
+            dashboard_config,
+        })
+    }
+}
+
+/// SQLx row projection for the `shares` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct ShareRow {
+    id: Uuid,
+    file_id: Option<Uuid>,
+    folder_id: Option<Uuid>,
+    share_token: Option<String>,
+    permissions: String,
+    password_hash: Option<String>,
+    expires_at: Option<DateTime<Utc>>,
+    upload_only: bool,
+    access_count: i32,
+    recipient_user_id: Option<Uuid>,
+    recipient_group_id: Option<Uuid>,
+    created_by: Uuid,
+    created_at: DateTime<Utc>,
+    revoked_at: Option<DateTime<Utc>>,
+    tenant_id: Uuid,
+}
+
+impl ShareRow {
+    fn into_domain(self) -> sqlx::Result<Share> {
+        let permissions = permission_from_db_value(&self.permissions)?;
+        Ok(Share {
+            id: self.id,
+            file_id: self.file_id,
+            folder_id: self.folder_id,
+            share_token: self.share_token,
+            permissions,
+            password_hash: self.password_hash,
+            expires_at: self.expires_at,
+            upload_only: self.upload_only,
+            access_count: self.access_count,
+            recipient_user_id: self.recipient_user_id,
+            recipient_group_id: self.recipient_group_id,
+            created_by: self.created_by,
+            created_at: self.created_at,
+            revoked_at: self.revoked_at,
+            tenant_id: self.tenant_id,
+        })
+    }
+}
+
+/// SQLx row projection for the `vaults` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct VaultRow {
+    id: Uuid,
+    tenant_id: Uuid,
+    owner_user_id: Uuid,
+    name: String,
+    adapter: String,
+    root_path: Option<String>,
+    write_policy: String,
+    server_rev: i64,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+impl VaultRow {
+    fn into_domain(self) -> sqlx::Result<Vault> {
+        let adapter = self
+            .adapter
+            .parse::<VaultAdapter>()
+            .map_err(|error| decode_error(format!("invalid vault adapter: {error}")))?;
+        let write_policy = self
+            .write_policy
+            .parse::<VaultWritePolicy>()
+            .map_err(|error| decode_error(format!("invalid vault write policy: {error}")))?;
+
+        Ok(Vault {
+            id: self.id,
+            tenant_id: self.tenant_id,
+            owner_user_id: self.owner_user_id,
+            name: self.name,
+            adapter,
+            root_path: self.root_path,
+            write_policy,
+            server_rev: self.server_rev,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        })
+    }
+}
+
+/// SQLx row projection for the `vault_files` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct VaultFileRow {
+    id: Uuid,
+    tenant_id: Uuid,
+    vault_id: Uuid,
+    relative_path: String,
+    content_type: Option<String>,
+    sha256: Option<String>,
+    size: Option<i64>,
+    server_rev: i64,
+    mtime_client: Option<i64>,
+    mtime_server: DateTime<Utc>,
+    deleted: bool,
+    deleted_at: Option<DateTime<Utc>>,
+    last_writer_device_id: Option<String>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+impl VaultFileRow {
+    fn into_domain(self) -> VaultFile {
+        VaultFile {
+            id: self.id,
+            tenant_id: self.tenant_id,
+            vault_id: self.vault_id,
+            relative_path: self.relative_path,
+            content_type: self.content_type,
+            sha256: self.sha256,
+            size: self.size,
+            server_rev: self.server_rev,
+            mtime_client: self.mtime_client,
+            mtime_server: self.mtime_server,
+            deleted: self.deleted,
+            deleted_at: self.deleted_at,
+            last_writer_device_id: self.last_writer_device_id,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
+/// SQLx row projection for the `vault_devices` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct VaultDeviceRow {
+    id: Uuid,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    vault_id: Option<Uuid>,
+    device_name: String,
+    client_type: String,
+    client_version: Option<String>,
+    last_sync_rev: Option<i64>,
+    revoked_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+    last_seen_at: DateTime<Utc>,
+}
+
+impl VaultDeviceRow {
+    fn into_domain(self) -> VaultDevice {
+        VaultDevice {
+            id: self.id,
+            tenant_id: self.tenant_id,
+            user_id: self.user_id,
+            vault_id: self.vault_id,
+            device_name: self.device_name,
+            client_type: self.client_type,
+            client_version: self.client_version,
+            last_sync_rev: self.last_sync_rev,
+            revoked_at: self.revoked_at,
+            created_at: self.created_at,
+            last_seen_at: self.last_seen_at,
+        }
+    }
+}
+
 /// SQLx row projection for the `calendar_sources` table.
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct CalendarSourceRow {
@@ -832,14 +1061,6 @@ impl MetadataStore {
             SharePermissions::View => "View",
             SharePermissions::Edit => "Edit",
             SharePermissions::Admin => "Admin",
-        }
-    }
-
-    fn permission_from_db_value(value: &str) -> SharePermissions {
-        match value {
-            "Edit" | "edit" => SharePermissions::Edit,
-            "Admin" | "admin" => SharePermissions::Admin,
-            _ => SharePermissions::View,
         }
     }
 
@@ -2655,7 +2876,7 @@ impl MetadataStore {
             user.email_sharing_enabled,
             user.trash_retention_days,
             user.tenant_id,
-            serde_json::to_value(&*user.dashboard_config).unwrap(),
+            serde_json::to_value(&user.dashboard_config).unwrap(),
         )
         .execute(&self.pool)
         .await?;
@@ -2970,13 +3191,13 @@ impl MetadataStore {
     /// fallback only. Callers must reject ambiguous cross-tenant matches before
     /// authenticating the returned user.
     pub async fn find_user_by_email(&self, email: &str) -> Result<Option<User>> {
-        let user = sqlx::query_as::<_, User>(
+        let user = sqlx::query_as::<_, UserRow>(
             r#"SELECT id, username, email, password_hash, display_name, is_admin, storage_quota, theme, created_at, updated_at, disabled_at, name, surname, avatar_path, email_sharing_enabled, trash_retention_days, tenant_id, dashboard_config FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1"#,
         )
         .bind(email)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(user)
+        Ok(user.map(UserRow::into_domain).transpose()?)
     }
 
     /// Count users matching the given email using case-insensitive semantics.
@@ -2997,7 +3218,7 @@ impl MetadataStore {
         tenant_id: Uuid,
     ) -> Result<Option<User>> {
         let user = sqlx::query_as!(
-            User,
+            UserRow,
             r#"
             SELECT id, username, email, password_hash, display_name, is_admin, storage_quota, theme as "theme: _", created_at, updated_at, disabled_at, name, surname, avatar_path, email_sharing_enabled, trash_retention_days, tenant_id, dashboard_config as "dashboard_config: _"
             FROM users
@@ -3008,31 +3229,31 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(user)
+        Ok(user.map(UserRow::into_domain).transpose()?)
     }
 
     /// Find user by username.
     pub async fn find_user_by_username(&self, username: &str) -> Result<Option<User>> {
         let user = sqlx::query_as!(
-            User,
+            UserRow,
             r#"SELECT id, username, email, password_hash, display_name, is_admin, storage_quota, theme as "theme: _", created_at, updated_at, disabled_at, name, surname, avatar_path, email_sharing_enabled, trash_retention_days, tenant_id, dashboard_config as "dashboard_config: _" FROM users WHERE username = $1"#,
             username
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(user)
+        Ok(user.map(UserRow::into_domain).transpose()?)
     }
 
     /// Find user by ID
     pub async fn find_user_by_id(&self, id: Uuid) -> Result<Option<User>> {
         let user = sqlx::query_as!(
-            User,
+            UserRow,
             r#"SELECT id, username, email, password_hash, display_name, is_admin, storage_quota, theme as "theme: _", created_at, updated_at, disabled_at, name, surname, avatar_path, email_sharing_enabled, trash_retention_days, tenant_id, dashboard_config as "dashboard_config: _" FROM users WHERE id = $1"#,
             id
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(user)
+        Ok(user.map(UserRow::into_domain).transpose()?)
     }
 
     /// Update a user's password hash and bump the updated timestamp.
@@ -5991,9 +6212,9 @@ impl MetadataStore {
     /// Find a share by its token, scoped to a tenant.
     pub async fn get_share_by_token(&self, token: &str, tenant_id: Uuid) -> Result<Option<Share>> {
         let share = sqlx::query_as!(
-            Share,
+            ShareRow,
             r#"
-            SELECT id, file_id, folder_id, share_token, recipient_user_id, recipient_group_id, created_by, permissions as "permissions: SharePermissions", password_hash, expires_at, upload_only, access_count, created_at, revoked_at, tenant_id
+            SELECT id, file_id, folder_id, share_token, recipient_user_id, recipient_group_id, created_by, permissions, password_hash, expires_at, upload_only, access_count, created_at, revoked_at, tenant_id
             FROM shares
             WHERE share_token = $1 AND tenant_id = $2
             "#,
@@ -6002,7 +6223,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(share)
+        Ok(share.map(ShareRow::into_domain).transpose()?)
     }
 
     /// Find a share by its token without tenant scoping.
@@ -6010,7 +6231,7 @@ impl MetadataStore {
     /// Public share tokens are globally unique, so this is safe to use for
     /// public-share endpoints that perform their own tenant verification.
     pub async fn get_share_by_token_unscoped(&self, token: &str) -> Result<Option<Share>> {
-        let share = sqlx::query_as::<_, Share>(
+        let share = sqlx::query_as::<_, ShareRow>(
             r#"
             SELECT id, file_id, folder_id, share_token, recipient_user_id, recipient_group_id, created_by, permissions::text AS permissions, password_hash, expires_at, upload_only, access_count, created_at, revoked_at, tenant_id
             FROM shares
@@ -6020,15 +6241,15 @@ impl MetadataStore {
         .bind(token)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(share)
+        Ok(share.map(ShareRow::into_domain).transpose()?)
     }
 
     /// Find a share by ID
     pub async fn get_share(&self, share_id: Uuid, actor_id: Uuid) -> Result<Option<Share>> {
         let share = sqlx::query_as!(
-            Share,
+            ShareRow,
             r#"
-            SELECT id, file_id, folder_id, share_token, recipient_user_id, recipient_group_id, created_by, permissions as "permissions: SharePermissions", password_hash, expires_at, upload_only, access_count, created_at, revoked_at, tenant_id
+            SELECT id, file_id, folder_id, share_token, recipient_user_id, recipient_group_id, created_by, permissions, password_hash, expires_at, upload_only, access_count, created_at, revoked_at, tenant_id
             FROM shares
             WHERE id = $1 AND (recipient_user_id = $2 OR created_by = $2)
             "#,
@@ -6037,12 +6258,12 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(share)
+        Ok(share.map(ShareRow::into_domain).transpose()?)
     }
 
     /// Find a share by ID without actor filtering.
     pub async fn get_share_unchecked(&self, share_id: Uuid) -> Result<Option<Share>> {
-        let share = sqlx::query_as::<_, Share>(
+        let share = sqlx::query_as::<_, ShareRow>(
             r#"
             SELECT id, file_id, folder_id, share_token, recipient_user_id, recipient_group_id, created_by, permissions::text AS permissions, password_hash, expires_at, upload_only, access_count, created_at, revoked_at, tenant_id
             FROM shares
@@ -6052,15 +6273,15 @@ impl MetadataStore {
         .bind(share_id)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(share)
+        Ok(share.map(ShareRow::into_domain).transpose()?)
     }
 
     /// Get all active (non-revoked) shares for a file
     pub async fn get_file_shares(&self, file_id: Uuid) -> Result<Vec<Share>> {
         let shares = sqlx::query_as!(
-            Share,
+            ShareRow,
             r#"
-            SELECT id, file_id, folder_id, share_token, recipient_user_id, recipient_group_id, created_by, permissions as "permissions: SharePermissions", password_hash, expires_at, upload_only, access_count, created_at, revoked_at, tenant_id
+            SELECT id, file_id, folder_id, share_token, recipient_user_id, recipient_group_id, created_by, permissions, password_hash, expires_at, upload_only, access_count, created_at, revoked_at, tenant_id
             FROM shares
             WHERE file_id = $1 AND revoked_at IS NULL
             ORDER BY created_at DESC
@@ -6069,15 +6290,18 @@ impl MetadataStore {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(shares)
+        Ok(shares
+            .into_iter()
+            .map(ShareRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()?)
     }
 
     /// Get all active (non-revoked) shares for a folder.
     pub async fn get_folder_shares(&self, folder_id: Uuid) -> Result<Vec<Share>> {
         let shares = sqlx::query_as!(
-            Share,
+            ShareRow,
             r#"
-            SELECT id, file_id, folder_id, share_token, recipient_user_id, recipient_group_id, created_by, permissions as "permissions: SharePermissions", password_hash, expires_at, upload_only, access_count, created_at, revoked_at, tenant_id
+            SELECT id, file_id, folder_id, share_token, recipient_user_id, recipient_group_id, created_by, permissions, password_hash, expires_at, upload_only, access_count, created_at, revoked_at, tenant_id
             FROM shares
             WHERE folder_id = $1 AND revoked_at IS NULL
             ORDER BY created_at DESC
@@ -6086,7 +6310,10 @@ impl MetadataStore {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(shares)
+        Ok(shares
+            .into_iter()
+            .map(ShareRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()?)
     }
 
     /// Get all active public shares created by a specific user, with file names.
@@ -6131,7 +6358,7 @@ impl MetadataStore {
 
         let mut shares = Vec::with_capacity(rows.len());
         for row in rows {
-            let permissions = Self::permission_from_db_value(&row.permissions);
+            let permissions = permission_from_db_value(&row.permissions)?;
 
             shares.push(OwnedPublicShare {
                 share: Share {
@@ -6208,7 +6435,7 @@ impl MetadataStore {
 
         let mut shares = Vec::with_capacity(rows.len());
         for row in rows {
-            let permissions = Self::permission_from_db_value(&row.permissions);
+            let permissions = permission_from_db_value(&row.permissions)?;
 
             shares.push(OwnedPublicShare {
                 share: Share {
@@ -6552,8 +6779,8 @@ impl MetadataStore {
         write_policy: &VaultWritePolicy,
         updated_at: DateTime<Utc>,
     ) -> sqlx::Result<Vault> {
-        sqlx::query_as!(
-            Vault,
+        let vault = sqlx::query_as!(
+            VaultRow,
             r#"
             UPDATE vaults
             SET write_policy = $1, updated_at = $2
@@ -6566,7 +6793,8 @@ impl MetadataStore {
             tenant_id,
         )
         .fetch_one(&self.pool)
-        .await
+        .await?;
+        vault.into_domain()
     }
 
     /// Find an existing WebUI device for a user/vault pair.
@@ -6576,8 +6804,8 @@ impl MetadataStore {
         user_id: Uuid,
         vault_id: Uuid,
     ) -> sqlx::Result<Option<VaultDevice>> {
-        sqlx::query_as!(
-            VaultDevice,
+        let device = sqlx::query_as!(
+            VaultDeviceRow,
             r#"
             SELECT id, tenant_id, user_id, vault_id, device_name, client_type, client_version, last_sync_rev, revoked_at, created_at, last_seen_at
             FROM vault_devices
@@ -6588,7 +6816,8 @@ impl MetadataStore {
             vault_id
         )
         .fetch_optional(&self.pool)
-        .await
+        .await?;
+        Ok(device.map(VaultDeviceRow::into_domain))
     }
 
     /// Create a WebUI device row for a vault.
@@ -6619,7 +6848,7 @@ impl MetadataStore {
     /// Get a vault by ID.
     pub async fn get_vault(&self, vault_id: Uuid, tenant_id: Uuid) -> sqlx::Result<Option<Vault>> {
         let vault = sqlx::query_as!(
-            Vault,
+            VaultRow,
             r#"
             SELECT id, tenant_id, owner_user_id, name, adapter as "adapter: _", root_path, write_policy as "write_policy: _", server_rev, created_at, updated_at
             FROM vaults
@@ -6630,13 +6859,13 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(vault)
+        vault.map(VaultRow::into_domain).transpose()
     }
 
     /// List vaults for an owner within a tenant.
     pub async fn list_vaults(&self, tenant_id: Uuid, owner_id: Uuid) -> sqlx::Result<Vec<Vault>> {
         let vaults = sqlx::query_as!(
-            Vault,
+            VaultRow,
             r#"
             SELECT id, tenant_id, owner_user_id, name, adapter as "adapter: _", root_path, write_policy as "write_policy: _", server_rev, created_at, updated_at
             FROM vaults
@@ -6648,7 +6877,10 @@ impl MetadataStore {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(vaults)
+        vaults
+            .into_iter()
+            .map(VaultRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()
     }
 
     /// Atomically increment the server revision of a vault.
@@ -6677,7 +6909,7 @@ impl MetadataStore {
         tenant_id: Uuid,
     ) -> sqlx::Result<Option<VaultFile>> {
         let file = sqlx::query_as!(
-            VaultFile,
+            VaultFileRow,
             r#"
             SELECT id, tenant_id, vault_id, relative_path, content_type, sha256, size, server_rev, mtime_client, mtime_server, deleted, deleted_at, last_writer_device_id, created_at, updated_at
             FROM vault_files
@@ -6689,7 +6921,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(file)
+        Ok(file.map(VaultFileRow::into_domain))
     }
 
     /// Get a file by vault ID and relative path, including tombstones.
@@ -6699,7 +6931,7 @@ impl MetadataStore {
         relative_path: &str,
         tenant_id: Uuid,
     ) -> sqlx::Result<Option<VaultFile>> {
-        let file = sqlx::query_as::<_, VaultFile>(
+        let file = sqlx::query_as::<_, VaultFileRow>(
             r#"
             SELECT id, tenant_id, vault_id, relative_path, content_type, sha256, size, server_rev, mtime_client, mtime_server, deleted, deleted_at, last_writer_device_id, created_at, updated_at
             FROM vault_files
@@ -6713,7 +6945,7 @@ impl MetadataStore {
         .bind(tenant_id)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(file)
+        Ok(file.map(VaultFileRow::into_domain))
     }
 
     /// List all files in a vault.
@@ -6725,7 +6957,7 @@ impl MetadataStore {
     ) -> sqlx::Result<Vec<VaultFile>> {
         let limit = limit.unwrap_or(i64::MAX);
         let files = sqlx::query_as!(
-            VaultFile,
+            VaultFileRow,
             r#"
             SELECT id, tenant_id, vault_id, relative_path, content_type, sha256, size, server_rev, mtime_client, mtime_server, deleted, deleted_at, last_writer_device_id, created_at, updated_at
             FROM vault_files
@@ -6739,7 +6971,7 @@ impl MetadataStore {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(files)
+        Ok(files.into_iter().map(VaultFileRow::into_domain).collect())
     }
 
     /// Insert a new file in a vault.
@@ -7492,7 +7724,7 @@ impl MetadataStore {
         let id = Uuid::parse_str(device_id).map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
 
         let device = sqlx::query_as!(
-            VaultDevice,
+            VaultDeviceRow,
             r#"
             SELECT id, tenant_id, user_id, vault_id, device_name, client_type, client_version, last_sync_rev, revoked_at, created_at, last_seen_at
             FROM vault_devices
@@ -7503,7 +7735,7 @@ impl MetadataStore {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(device)
+        Ok(device.map(VaultDeviceRow::into_domain))
     }
 
     /// Bind a device to a vault.
@@ -7515,7 +7747,7 @@ impl MetadataStore {
     ) -> sqlx::Result<VaultDevice> {
         let id = Uuid::parse_str(device_id).map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
 
-        let device = sqlx::query_as::<_, VaultDevice>(
+        let device = sqlx::query_as::<_, VaultDeviceRow>(
             r#"
             UPDATE vault_devices
             SET vault_id = $3, last_seen_at = NOW()
@@ -7528,7 +7760,7 @@ impl MetadataStore {
         .bind(vault_id)
         .fetch_one(&self.pool)
         .await?;
-        Ok(device)
+        Ok(device.into_domain())
     }
 
     /// Revoke a device.
@@ -10038,6 +10270,337 @@ mod tests {
         assert_eq!(folder.deleted_at, deleted_at);
         assert_eq!(folder.tenant_id, tenant_id);
         assert_eq!(folder.ancestor_ids, ancestor_ids);
+    }
+
+    #[test]
+    fn user_row_maps_all_fields_to_domain() {
+        let created_at = Utc::now();
+        let updated_at = created_at + chrono::Duration::seconds(1);
+        let disabled_at = Some(created_at + chrono::Duration::seconds(2));
+        let id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let dashboard_config = DashboardConfig {
+            enabled_applications: vec!["io.elembra.notes".to_string()],
+            application_order: vec!["io.elembra.notes".to_string()],
+            sections: vec![serde_json::json!({"id": "section-1"})],
+        };
+        let row = UserRow {
+            id,
+            username: "alice".to_string(),
+            display_name: "Alice".to_string(),
+            password_hash: "hash".to_string(),
+            email: "alice@example.com".to_string(),
+            is_admin: true,
+            storage_quota: 2048,
+            theme: "dark".to_string(),
+            created_at,
+            updated_at,
+            disabled_at,
+            name: Some("Alice".to_string()),
+            surname: Some("Example".to_string()),
+            avatar_path: Some("/avatars/alice.png".to_string()),
+            email_sharing_enabled: false,
+            trash_retention_days: Some(14),
+            tenant_id,
+            dashboard_config: sqlx::types::Json(dashboard_config.clone()),
+        };
+
+        let user = row.into_domain().expect("valid user row");
+
+        assert_eq!(user.id, id);
+        assert_eq!(user.username, "alice");
+        assert_eq!(user.display_name, "Alice");
+        assert_eq!(user.password_hash, "hash");
+        assert_eq!(user.email, "alice@example.com");
+        assert!(user.is_admin);
+        assert_eq!(user.storage_quota, 2048);
+        assert_eq!(user.theme, Theme::Dark);
+        assert_eq!(user.created_at, created_at);
+        assert_eq!(user.updated_at, updated_at);
+        assert_eq!(user.disabled_at, disabled_at);
+        assert_eq!(user.name.as_deref(), Some("Alice"));
+        assert_eq!(user.surname.as_deref(), Some("Example"));
+        assert_eq!(user.avatar_path.as_deref(), Some("/avatars/alice.png"));
+        assert!(!user.email_sharing_enabled);
+        assert_eq!(user.trash_retention_days, Some(14));
+        assert_eq!(user.tenant_id, tenant_id);
+        assert_eq!(user.dashboard_config, dashboard_config);
+    }
+
+    #[test]
+    fn user_row_rejects_invalid_theme() {
+        for invalid in ["sepia", "Dark", "DARK", " dark", ""] {
+            let row = UserRow {
+                id: Uuid::new_v4(),
+                username: "alice".to_string(),
+                display_name: "Alice".to_string(),
+                password_hash: "hash".to_string(),
+                email: "alice@example.com".to_string(),
+                is_admin: false,
+                storage_quota: 0,
+                theme: invalid.to_string(),
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+                disabled_at: None,
+                name: None,
+                surname: None,
+                avatar_path: None,
+                email_sharing_enabled: true,
+                trash_retention_days: None,
+                tenant_id: Uuid::new_v4(),
+                dashboard_config: sqlx::types::Json(DashboardConfig::default()),
+            };
+
+            let error = row.into_domain().expect_err("invalid theme should fail");
+            assert!(
+                matches!(error, sqlx::Error::Decode(_)),
+                "{invalid:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn share_row_maps_all_fields_to_domain() {
+        let created_at = Utc::now();
+        let expires_at = Some(created_at + chrono::Duration::seconds(10));
+        let revoked_at = Some(created_at + chrono::Duration::seconds(20));
+        let id = Uuid::new_v4();
+        let file_id = Some(Uuid::new_v4());
+        let folder_id = Some(Uuid::new_v4());
+        let recipient_user_id = Some(Uuid::new_v4());
+        let recipient_group_id = Some(Uuid::new_v4());
+        let created_by = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let row = ShareRow {
+            id,
+            file_id,
+            folder_id,
+            share_token: Some("token".to_string()),
+            permissions: "Edit".to_string(),
+            password_hash: Some("password-hash".to_string()),
+            expires_at,
+            upload_only: true,
+            access_count: 7,
+            recipient_user_id,
+            recipient_group_id,
+            created_by,
+            created_at,
+            revoked_at,
+            tenant_id,
+        };
+
+        let share = row.into_domain().expect("valid share row");
+
+        assert_eq!(share.id, id);
+        assert_eq!(share.file_id, file_id);
+        assert_eq!(share.folder_id, folder_id);
+        assert_eq!(share.share_token.as_deref(), Some("token"));
+        assert_eq!(share.permissions, SharePermissions::Edit);
+        assert_eq!(share.password_hash.as_deref(), Some("password-hash"));
+        assert_eq!(share.expires_at, expires_at);
+        assert!(share.upload_only);
+        assert_eq!(share.access_count, 7);
+        assert_eq!(share.recipient_user_id, recipient_user_id);
+        assert_eq!(share.recipient_group_id, recipient_group_id);
+        assert_eq!(share.created_by, created_by);
+        assert_eq!(share.created_at, created_at);
+        assert_eq!(share.revoked_at, revoked_at);
+        assert_eq!(share.tenant_id, tenant_id);
+    }
+
+    fn test_share_row(permissions: &str) -> ShareRow {
+        ShareRow {
+            id: Uuid::new_v4(),
+            file_id: Some(Uuid::new_v4()),
+            folder_id: None,
+            share_token: Some("token".to_string()),
+            permissions: permissions.to_string(),
+            password_hash: None,
+            expires_at: None,
+            upload_only: false,
+            access_count: 0,
+            recipient_user_id: None,
+            recipient_group_id: None,
+            created_by: Uuid::new_v4(),
+            created_at: Utc::now(),
+            revoked_at: None,
+            tenant_id: Uuid::new_v4(),
+        }
+    }
+
+    #[test]
+    fn share_row_maps_all_canonical_permissions() {
+        for (raw, expected) in [
+            ("View", SharePermissions::View),
+            ("Edit", SharePermissions::Edit),
+            ("Admin", SharePermissions::Admin),
+        ] {
+            let share = test_share_row(raw)
+                .into_domain()
+                .expect("canonical share permission");
+            assert_eq!(share.permissions, expected);
+        }
+    }
+
+    #[test]
+    fn share_row_rejects_invalid_and_non_canonical_permissions() {
+        for raw in ["", "view", "VIEW", "edit", "admin", "Owner"] {
+            let error = test_share_row(raw)
+                .into_domain()
+                .expect_err("non-canonical permission should fail");
+            assert!(matches!(error, sqlx::Error::Decode(_)), "{raw:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn vault_row_maps_all_fields_to_domain() {
+        let created_at = Utc::now();
+        let updated_at = created_at + chrono::Duration::seconds(1);
+        let id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let owner_user_id = Uuid::new_v4();
+        let row = VaultRow {
+            id,
+            tenant_id,
+            owner_user_id,
+            name: "Notes".to_string(),
+            adapter: "obsidian_vault".to_string(),
+            root_path: Some("/vaults/notes".to_string()),
+            write_policy: "web_editing_enabled".to_string(),
+            server_rev: 12,
+            created_at,
+            updated_at,
+        };
+
+        let vault = row.into_domain().expect("valid vault row");
+
+        assert_eq!(vault.id, id);
+        assert_eq!(vault.tenant_id, tenant_id);
+        assert_eq!(vault.owner_user_id, owner_user_id);
+        assert_eq!(vault.name, "Notes");
+        assert_eq!(vault.adapter, VaultAdapter::ObsidianVault);
+        assert_eq!(vault.root_path.as_deref(), Some("/vaults/notes"));
+        assert_eq!(vault.write_policy, VaultWritePolicy::WebEditingEnabled);
+        assert_eq!(vault.server_rev, 12);
+        assert_eq!(vault.created_at, created_at);
+        assert_eq!(vault.updated_at, updated_at);
+    }
+
+    fn test_vault_row(adapter: &str, write_policy: &str) -> VaultRow {
+        let created_at = Utc::now();
+        VaultRow {
+            id: Uuid::new_v4(),
+            tenant_id: Uuid::new_v4(),
+            owner_user_id: Uuid::new_v4(),
+            name: "Notes".to_string(),
+            adapter: adapter.to_string(),
+            root_path: None,
+            write_policy: write_policy.to_string(),
+            server_rev: 1,
+            created_at,
+            updated_at: created_at,
+        }
+    }
+
+    #[test]
+    fn vault_row_rejects_invalid_adapter_and_write_policy() {
+        let error = test_vault_row("unknown", "read_only")
+            .into_domain()
+            .expect_err("invalid vault adapter should fail");
+        assert!(matches!(error, sqlx::Error::Decode(_)));
+
+        for invalid_policy in ["unknown", "READ_ONLY", "ReadOnly", ""] {
+            let error = test_vault_row("obsidian_vault", invalid_policy)
+                .into_domain()
+                .expect_err("invalid vault write policy should fail");
+            assert!(
+                matches!(error, sqlx::Error::Decode(_)),
+                "{invalid_policy:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn vault_file_row_maps_all_fields_to_domain() {
+        let created_at = Utc::now();
+        let updated_at = created_at + chrono::Duration::seconds(1);
+        let deleted_at = Some(created_at + chrono::Duration::seconds(2));
+        let id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let vault_id = Uuid::new_v4();
+        let row = VaultFileRow {
+            id,
+            tenant_id,
+            vault_id,
+            relative_path: "notes/today.md".to_string(),
+            content_type: Some("text/markdown".to_string()),
+            sha256: Some("abc123".to_string()),
+            size: Some(512),
+            server_rev: 5,
+            mtime_client: Some(1234),
+            mtime_server: created_at,
+            deleted: true,
+            deleted_at,
+            last_writer_device_id: Some("device-1".to_string()),
+            created_at,
+            updated_at,
+        };
+
+        let file = row.into_domain();
+
+        assert_eq!(file.id, id);
+        assert_eq!(file.tenant_id, tenant_id);
+        assert_eq!(file.vault_id, vault_id);
+        assert_eq!(file.relative_path, "notes/today.md");
+        assert_eq!(file.content_type.as_deref(), Some("text/markdown"));
+        assert_eq!(file.sha256.as_deref(), Some("abc123"));
+        assert_eq!(file.size, Some(512));
+        assert_eq!(file.server_rev, 5);
+        assert_eq!(file.mtime_client, Some(1234));
+        assert_eq!(file.mtime_server, created_at);
+        assert!(file.deleted);
+        assert_eq!(file.deleted_at, deleted_at);
+        assert_eq!(file.last_writer_device_id.as_deref(), Some("device-1"));
+        assert_eq!(file.created_at, created_at);
+        assert_eq!(file.updated_at, updated_at);
+    }
+
+    #[test]
+    fn vault_device_row_maps_all_fields_to_domain() {
+        let created_at = Utc::now();
+        let last_seen_at = created_at + chrono::Duration::seconds(1);
+        let revoked_at = Some(created_at + chrono::Duration::seconds(2));
+        let id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let user_id = Uuid::new_v4();
+        let vault_id = Some(Uuid::new_v4());
+        let row = VaultDeviceRow {
+            id,
+            tenant_id,
+            user_id,
+            vault_id,
+            device_name: "Laptop".to_string(),
+            client_type: "desktop".to_string(),
+            client_version: Some("1.2.3".to_string()),
+            last_sync_rev: Some(9),
+            revoked_at,
+            created_at,
+            last_seen_at,
+        };
+
+        let device = row.into_domain();
+
+        assert_eq!(device.id, id);
+        assert_eq!(device.tenant_id, tenant_id);
+        assert_eq!(device.user_id, user_id);
+        assert_eq!(device.vault_id, vault_id);
+        assert_eq!(device.device_name, "Laptop");
+        assert_eq!(device.client_type, "desktop");
+        assert_eq!(device.client_version.as_deref(), Some("1.2.3"));
+        assert_eq!(device.last_sync_rev, Some(9));
+        assert_eq!(device.revoked_at, revoked_at);
+        assert_eq!(device.created_at, created_at);
+        assert_eq!(device.last_seen_at, last_seen_at);
     }
 
     #[test]

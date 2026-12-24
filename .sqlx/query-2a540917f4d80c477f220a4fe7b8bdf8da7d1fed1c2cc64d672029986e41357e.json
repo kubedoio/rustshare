@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            UPDATE shares\n            SET permissions = $3\n            WHERE id = $1 AND tenant_id = $2\n            RETURNING id, file_id, folder_id, share_token, permissions as \"permissions: SharePermissions\", password_hash,\n                      expires_at, upload_only, access_count, recipient_user_id, recipient_group_id, created_by,\n                      created_at, revoked_at, tenant_id\n            ",
+  "query": "\n            SELECT id, file_id, folder_id, share_token, recipient_user_id, recipient_group_id, created_by, permissions, password_hash, expires_at, upload_only, access_count, created_at, revoked_at, tenant_id\n            FROM shares\n            WHERE folder_id = $1 AND revoked_at IS NULL\n            ORDER BY created_at DESC\n            ",
   "describe": {
     "columns": [
       {
@@ -25,43 +25,43 @@
       },
       {
         "ordinal": 4,
-        "name": "permissions: SharePermissions",
-        "type_info": "Varchar"
-      },
-      {
-        "ordinal": 5,
-        "name": "password_hash",
-        "type_info": "Varchar"
-      },
-      {
-        "ordinal": 6,
-        "name": "expires_at",
-        "type_info": "Timestamptz"
-      },
-      {
-        "ordinal": 7,
-        "name": "upload_only",
-        "type_info": "Bool"
-      },
-      {
-        "ordinal": 8,
-        "name": "access_count",
-        "type_info": "Int4"
-      },
-      {
-        "ordinal": 9,
         "name": "recipient_user_id",
         "type_info": "Uuid"
       },
       {
-        "ordinal": 10,
+        "ordinal": 5,
         "name": "recipient_group_id",
         "type_info": "Uuid"
       },
       {
-        "ordinal": 11,
+        "ordinal": 6,
         "name": "created_by",
         "type_info": "Uuid"
+      },
+      {
+        "ordinal": 7,
+        "name": "permissions",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 8,
+        "name": "password_hash",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 9,
+        "name": "expires_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 10,
+        "name": "upload_only",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 11,
+        "name": "access_count",
+        "type_info": "Int4"
       },
       {
         "ordinal": 12,
@@ -81,9 +81,7 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid",
-        "Varchar"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -91,18 +89,18 @@
       true,
       true,
       true,
-      false,
       true,
       true,
       false,
       false,
       true,
       true,
+      false,
       false,
       false,
       true,
       false
     ]
   },
-  "hash": "a13f5c135f25853ea836aa5e98e7efaa2c1fd50dd0167b1878ed3a66606fdc9a"
+  "hash": "2a540917f4d80c477f220a4fe7b8bdf8da7d1fed1c2cc64d672029986e41357e"
 }

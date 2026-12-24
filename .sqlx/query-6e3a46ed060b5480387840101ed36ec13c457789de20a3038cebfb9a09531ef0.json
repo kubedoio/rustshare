@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT id, file_id, folder_id, share_token, recipient_user_id, recipient_group_id, created_by, permissions as \"permissions: SharePermissions\", password_hash, expires_at, upload_only, access_count, created_at, revoked_at, tenant_id\n            FROM shares\n            WHERE id = $1 AND (recipient_user_id = $2 OR created_by = $2)\n            ",
+  "query": "\n            UPDATE shares\n            SET permissions = $3\n            WHERE id = $1 AND tenant_id = $2\n            RETURNING id, file_id, folder_id, share_token, permissions, password_hash,\n                      expires_at, upload_only, access_count, recipient_user_id, recipient_group_id, created_by,\n                      created_at, revoked_at, tenant_id\n            ",
   "describe": {
     "columns": [
       {
@@ -25,43 +25,43 @@
       },
       {
         "ordinal": 4,
-        "name": "recipient_user_id",
-        "type_info": "Uuid"
-      },
-      {
-        "ordinal": 5,
-        "name": "recipient_group_id",
-        "type_info": "Uuid"
-      },
-      {
-        "ordinal": 6,
-        "name": "created_by",
-        "type_info": "Uuid"
-      },
-      {
-        "ordinal": 7,
-        "name": "permissions: SharePermissions",
+        "name": "permissions",
         "type_info": "Varchar"
       },
       {
-        "ordinal": 8,
+        "ordinal": 5,
         "name": "password_hash",
         "type_info": "Varchar"
       },
       {
-        "ordinal": 9,
+        "ordinal": 6,
         "name": "expires_at",
         "type_info": "Timestamptz"
       },
       {
-        "ordinal": 10,
+        "ordinal": 7,
         "name": "upload_only",
         "type_info": "Bool"
       },
       {
-        "ordinal": 11,
+        "ordinal": 8,
         "name": "access_count",
         "type_info": "Int4"
+      },
+      {
+        "ordinal": 9,
+        "name": "recipient_user_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 10,
+        "name": "recipient_group_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 11,
+        "name": "created_by",
+        "type_info": "Uuid"
       },
       {
         "ordinal": 12,
@@ -82,7 +82,8 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid"
+        "Uuid",
+        "Varchar"
       ]
     },
     "nullable": [
@@ -90,18 +91,18 @@
       true,
       true,
       true,
-      true,
-      true,
-      false,
       false,
       true,
       true,
       false,
+      false,
+      true,
+      true,
       false,
       false,
       true,
       false
     ]
   },
-  "hash": "b01ede39064c764f2505d2abdab719c8888b6540274e1a3e6dc7b77c85c30f0a"
+  "hash": "6e3a46ed060b5480387840101ed36ec13c457789de20a3038cebfb9a09531ef0"
 }

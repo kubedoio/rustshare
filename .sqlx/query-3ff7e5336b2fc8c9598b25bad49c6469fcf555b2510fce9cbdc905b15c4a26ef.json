@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT id, file_id, folder_id, share_token, recipient_user_id, recipient_group_id, created_by, permissions as \"permissions: SharePermissions\", password_hash, expires_at, upload_only, access_count, created_at, revoked_at, tenant_id\n            FROM shares\n            WHERE share_token = $1 AND tenant_id = $2\n            ",
+  "query": "\n            SELECT id, file_id, folder_id, share_token, recipient_user_id, recipient_group_id, created_by, permissions, password_hash, expires_at, upload_only, access_count, created_at, revoked_at, tenant_id\n            FROM shares\n            WHERE file_id = $1 AND revoked_at IS NULL\n            ORDER BY created_at DESC\n            ",
   "describe": {
     "columns": [
       {
@@ -40,7 +40,7 @@
       },
       {
         "ordinal": 7,
-        "name": "permissions: SharePermissions",
+        "name": "permissions",
         "type_info": "Varchar"
       },
       {
@@ -81,7 +81,6 @@
     ],
     "parameters": {
       "Left": [
-        "Text",
         "Uuid"
       ]
     },
@@ -103,5 +102,5 @@
       false
     ]
   },
-  "hash": "47c997d29c7667b651de47dcc653b7a295f49ca20d6589428f283f45675f0012"
+  "hash": "3ff7e5336b2fc8c9598b25bad49c6469fcf555b2510fce9cbdc905b15c4a26ef"
 }

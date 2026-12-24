@@ -4,11 +4,12 @@
 //! trait by combining share, file, folder, and user repositories.
 
 use anyhow::Result;
-use rustshare_core::domain::{File, FileId, Folder, FolderId, Share, SharePermissions, UserId};
+use rustshare_core::domain::{File, FileId, Folder, FolderId, Share, UserId};
 use rustshare_core::services::PermissionResolverOps;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::share_repository::ShareRow;
 use super::{FileRepository, FolderRepository, ShareRepository, UserRepository};
 
 /// Combined repository for permission resolver operations.
@@ -92,7 +93,7 @@ impl PermissionResolverOps for PermissionResolverRepository {
         group_ids: &[Uuid],
         tenant_id: Uuid,
     ) -> Result<Vec<Share>> {
-        let shares = sqlx::query_as::<_, Share>(
+        let shares = sqlx::query_as::<_, ShareRow>(
             r#"
             SELECT id, file_id, folder_id, share_token, permissions::text AS permissions, password_hash,
                    expires_at, upload_only, access_count, recipient_user_id, recipient_group_id,
@@ -118,7 +119,10 @@ impl PermissionResolverOps for PermissionResolverRepository {
         .fetch_all(&self.share_repo.pool)
         .await?;
 
-        Ok(shares)
+        Ok(shares
+            .into_iter()
+            .map(ShareRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()?)
     }
 
     async fn find_user_shares_for_folders(
@@ -128,9 +132,9 @@ impl PermissionResolverOps for PermissionResolverRepository {
         tenant_id: Uuid,
     ) -> Result<Vec<Share>> {
         let shares = sqlx::query_as!(
-            Share,
+            ShareRow,
             r#"
-            SELECT id, file_id, folder_id, share_token, permissions as "permissions: SharePermissions", password_hash,
+            SELECT id, file_id, folder_id, share_token, permissions, password_hash,
                    expires_at, upload_only, access_count, recipient_user_id, recipient_group_id,
                    created_by, created_at, revoked_at, tenant_id
             FROM shares
@@ -146,7 +150,10 @@ impl PermissionResolverOps for PermissionResolverRepository {
         .fetch_all(&self.share_repo.pool)
         .await?;
 
-        Ok(shares)
+        Ok(shares
+            .into_iter()
+            .map(ShareRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()?)
     }
 
     async fn find_group_shares_for_folders(
@@ -155,7 +162,7 @@ impl PermissionResolverOps for PermissionResolverRepository {
         group_ids: &[Uuid],
         tenant_id: Uuid,
     ) -> Result<Vec<Share>> {
-        let shares = sqlx::query_as::<_, Share>(
+        let shares = sqlx::query_as::<_, ShareRow>(
             r#"
             SELECT id, file_id, folder_id, share_token, permissions::text AS permissions, password_hash,
                    expires_at, upload_only, access_count, recipient_user_id, recipient_group_id,
@@ -179,7 +186,10 @@ impl PermissionResolverOps for PermissionResolverRepository {
         .fetch_all(&self.share_repo.pool)
         .await?;
 
-        Ok(shares)
+        Ok(shares
+            .into_iter()
+            .map(ShareRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()?)
     }
 
     async fn find_file_by_id(&self, id: FileId, tenant_id: Uuid) -> Result<Option<File>> {
@@ -217,9 +227,9 @@ impl PermissionResolverOps for PermissionResolverRepository {
         tenant_id: Uuid,
     ) -> Result<Vec<Share>> {
         let shares = sqlx::query_as!(
-            Share,
+            ShareRow,
             r#"
-            SELECT id, file_id, folder_id, share_token, permissions as "permissions: SharePermissions", password_hash,
+            SELECT id, file_id, folder_id, share_token, permissions, password_hash,
                    expires_at, upload_only, access_count, recipient_user_id, recipient_group_id,
                    created_by, created_at, revoked_at, tenant_id
             FROM shares
@@ -235,7 +245,10 @@ impl PermissionResolverOps for PermissionResolverRepository {
         )
         .fetch_all(&self.share_repo.pool)
         .await?;
-        Ok(shares)
+        Ok(shares
+            .into_iter()
+            .map(ShareRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()?)
     }
 
     async fn find_all_group_shares_for_file(
@@ -243,7 +256,7 @@ impl PermissionResolverOps for PermissionResolverRepository {
         file_id: FileId,
         tenant_id: Uuid,
     ) -> Result<Vec<Share>> {
-        let shares = sqlx::query_as::<_, Share>(
+        let shares = sqlx::query_as::<_, ShareRow>(
             r#"
             SELECT id, file_id, folder_id, share_token, permissions::text AS permissions, password_hash,
                    expires_at, upload_only, access_count, recipient_user_id, recipient_group_id,
@@ -266,7 +279,10 @@ impl PermissionResolverOps for PermissionResolverRepository {
         .bind(tenant_id)
         .fetch_all(&self.share_repo.pool)
         .await?;
-        Ok(shares)
+        Ok(shares
+            .into_iter()
+            .map(ShareRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()?)
     }
 
     async fn find_all_user_shares_for_folders(
@@ -275,9 +291,9 @@ impl PermissionResolverOps for PermissionResolverRepository {
         tenant_id: Uuid,
     ) -> Result<Vec<Share>> {
         let shares = sqlx::query_as!(
-            Share,
+            ShareRow,
             r#"
-            SELECT id, file_id, folder_id, share_token, permissions as "permissions: SharePermissions", password_hash,
+            SELECT id, file_id, folder_id, share_token, permissions, password_hash,
                    expires_at, upload_only, access_count, recipient_user_id, recipient_group_id,
                    created_by, created_at, revoked_at, tenant_id
             FROM shares
@@ -292,7 +308,10 @@ impl PermissionResolverOps for PermissionResolverRepository {
         )
         .fetch_all(&self.share_repo.pool)
         .await?;
-        Ok(shares)
+        Ok(shares
+            .into_iter()
+            .map(ShareRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()?)
     }
 
     async fn find_all_group_shares_for_folders(
@@ -300,7 +319,7 @@ impl PermissionResolverOps for PermissionResolverRepository {
         folder_ids: &[FolderId],
         tenant_id: Uuid,
     ) -> Result<Vec<Share>> {
-        let shares = sqlx::query_as::<_, Share>(
+        let shares = sqlx::query_as::<_, ShareRow>(
             r#"
             SELECT id, file_id, folder_id, share_token, permissions::text AS permissions, password_hash,
                    expires_at, upload_only, access_count, recipient_user_id, recipient_group_id,
@@ -322,7 +341,10 @@ impl PermissionResolverOps for PermissionResolverRepository {
         .bind(tenant_id)
         .fetch_all(&self.share_repo.pool)
         .await?;
-        Ok(shares)
+        Ok(shares
+            .into_iter()
+            .map(ShareRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()?)
     }
 }
 

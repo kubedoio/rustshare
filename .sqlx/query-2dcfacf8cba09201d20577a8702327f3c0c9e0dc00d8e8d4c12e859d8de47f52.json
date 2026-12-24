@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT id, file_id, folder_id, share_token, permissions as \"permissions: SharePermissions\", password_hash,\n                   expires_at, upload_only, access_count, recipient_user_id, recipient_group_id,\n                   created_by, created_at, revoked_at, tenant_id\n            FROM shares\n            WHERE folder_id = ANY($1)\n              AND recipient_user_id IS NOT NULL\n              AND tenant_id = $2\n              AND revoked_at IS NULL\n              AND (expires_at IS NULL OR expires_at > NOW())\n            ",
+  "query": "\n            INSERT INTO shares (\n                id, file_id, folder_id, share_token, permissions,\n                password_hash, expires_at, upload_only, access_count,\n                recipient_user_id, recipient_group_id, created_by, created_at, revoked_at, tenant_id\n            )\n            VALUES ($1, $2, $3, NULL, $4, NULL, NULL, FALSE, 0, $5, NULL, $6, $7, NULL, $8)\n            RETURNING id, file_id, folder_id, share_token, permissions, password_hash,\n                      expires_at, upload_only, access_count, recipient_user_id, recipient_group_id, created_by,\n                      created_at, revoked_at, tenant_id\n            ",
   "describe": {
     "columns": [
       {
@@ -25,7 +25,7 @@
       },
       {
         "ordinal": 4,
-        "name": "permissions: SharePermissions",
+        "name": "permissions",
         "type_info": "Varchar"
       },
       {
@@ -81,7 +81,13 @@
     ],
     "parameters": {
       "Left": [
-        "UuidArray",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Varchar",
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
         "Uuid"
       ]
     },
@@ -103,5 +109,5 @@
       false
     ]
   },
-  "hash": "7c6349baf30dda21f09cb2633d03eaf1d531e84a0dffd69215fed8503c51184b"
+  "hash": "2dcfacf8cba09201d20577a8702327f3c0c9e0dc00d8e8d4c12e859d8de47f52"
 }

@@ -56,7 +56,6 @@ mod tests {
         assert!(msg.contains(&notification_id.to_string()));
     }
 
-    // Note: Database error tests removed as they require sqlx::Error which cannot
-    // be easily constructed in unit tests. The #[from] attribute ensures proper
-    // automatic conversion from sqlx::Error to NotificationError::Database.
+    // Note: Database error tests removed because constructing storage-layer
+    // database errors is outside the Core unit-test boundary.
 }

@@ -14,10 +14,7 @@ pub enum ShareTypeError {
 }
 
 /// Permission level for a share link.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, utoipa::ToSchema,
-)]
-#[sqlx(type_name = "TEXT")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub enum SharePermissions {
     /// Read-only access (download files, view folder contents)
     View,
@@ -25,6 +22,29 @@ pub enum SharePermissions {
     Edit,
     /// Edit + manage recipients (add/remove, change permissions)
     Admin,
+}
+
+impl std::fmt::Display for SharePermissions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SharePermissions::View => write!(f, "View"),
+            SharePermissions::Edit => write!(f, "Edit"),
+            SharePermissions::Admin => write!(f, "Admin"),
+        }
+    }
+}
+
+impl std::str::FromStr for SharePermissions {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "View" => Ok(SharePermissions::View),
+            "Edit" => Ok(SharePermissions::Edit),
+            "Admin" => Ok(SharePermissions::Admin),
+            _ => Err(format!("Invalid share permission: {}", s)),
+        }
+    }
 }
 
 impl SharePermissions {
@@ -71,7 +91,7 @@ pub enum ShareType {
 ///
 /// Supports both public shares (anonymous access via token), user shares
 /// (authenticated user-to-user sharing), and group shares (access via group membership).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow, utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct Share {
     #[schema(value_type = Uuid)]
     pub id: ShareId,
@@ -582,5 +602,24 @@ mod tests {
             share.share_type(),
             Err(ShareTypeError::InvalidShareConfiguration)
         ));
+    }
+
+    #[test]
+    fn test_share_permissions_canonical_parsing() {
+        for (raw, permission) in [
+            ("View", SharePermissions::View),
+            ("Edit", SharePermissions::Edit),
+            ("Admin", SharePermissions::Admin),
+        ] {
+            assert_eq!(raw.parse::<SharePermissions>().unwrap(), permission);
+            assert_eq!(permission.to_string(), raw);
+        }
+    }
+
+    #[test]
+    fn test_share_permissions_rejects_invalid_and_non_canonical_values() {
+        for raw in ["", "view", "VIEW", "edit", "admin", "Owner", " View"] {
+            assert!(raw.parse::<SharePermissions>().is_err(), "{raw:?}");
+        }
     }
 }

@@ -7,15 +7,83 @@ use crate::services::organization_administrators::{
     lock_tenant_admin_grants, removal_would_leave_no_enabled_admin, revoke_for_scim_lifecycle,
 };
 use crate::user_disable::{set_user_disabled_at, DisableUserTarget};
-use rustshare_core::domain::User;
+use chrono::{DateTime, Utc};
+use rustshare_core::domain::{DashboardConfig, Theme, User, UserId};
 use rustshare_core::services::{GroupRecord, ScimRepository, ScimRepositoryError};
 use sqlx::PgPool;
 use std::future::Future;
 use std::sync::Arc;
 use uuid::Uuid;
 
+fn decode_error(message: impl Into<String>) -> sqlx::Error {
+    sqlx::Error::Decode(Box::new(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        message.into(),
+    )))
+}
+
+/// SQLx row projection for the `users` table in SCIM lookups.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct UserRow {
+    id: UserId,
+    username: String,
+    display_name: String,
+    password_hash: String,
+    email: String,
+    is_admin: bool,
+    storage_quota: i64,
+    theme: String,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    disabled_at: Option<DateTime<Utc>>,
+    name: Option<String>,
+    surname: Option<String>,
+    avatar_path: Option<String>,
+    email_sharing_enabled: bool,
+    trash_retention_days: Option<i32>,
+    tenant_id: Uuid,
+    dashboard_config: sqlx::types::Json<DashboardConfig>,
+}
+
+impl UserRow {
+    fn into_domain(self) -> sqlx::Result<User> {
+        let theme = self
+            .theme
+            .parse::<Theme>()
+            .ok()
+            .filter(|theme| theme.to_string() == self.theme)
+            .ok_or_else(|| decode_error(format!("invalid theme `{}`", self.theme)))?;
+        let dashboard_config = self.dashboard_config.0;
+
+        Ok(User {
+            id: self.id,
+            username: self.username,
+            display_name: self.display_name,
+            password_hash: self.password_hash,
+            email: self.email,
+            is_admin: self.is_admin,
+            storage_quota: self.storage_quota,
+            theme,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            disabled_at: self.disabled_at,
+            name: self.name,
+            surname: self.surname,
+            avatar_path: self.avatar_path,
+            email_sharing_enabled: self.email_sharing_enabled,
+            trash_retention_days: self.trash_retention_days,
+            tenant_id: self.tenant_id,
+            dashboard_config,
+        })
+    }
+}
+
 fn repository_error(error: sqlx::Error) -> ScimRepositoryError {
     ScimRepositoryError::Database(error.to_string())
+}
+
+fn decode_user_row(row: UserRow) -> Result<User, ScimRepositoryError> {
+    row.into_domain().map_err(repository_error)
 }
 
 fn write_error(resource: &str, error: sqlx::Error) -> ScimRepositoryError {
@@ -130,7 +198,7 @@ impl ScimRepository for ScimRepositoryImpl {
         external_id: &str,
     ) -> Result<Option<User>, ScimRepositoryError> {
         let row = sqlx::query_as!(
-            User,
+            UserRow,
             r#"
             SELECT id, username, display_name, password_hash, email, is_admin,
                    storage_quota, theme as "theme: _", created_at, updated_at, disabled_at,
@@ -146,7 +214,7 @@ impl ScimRepository for ScimRepositoryImpl {
         .into_repository_result()
         .await?;
 
-        Ok(row)
+        row.map(decode_user_row).transpose()
     }
 
     async fn create_user(&self, user: &User, external_id: &str) -> Result<(), ScimRepositoryError> {
@@ -525,7 +593,9 @@ struct GroupRecordRow {
 
 #[cfg(test)]
 mod tests {
-    use super::{repository_error, unique_conflict};
+    use super::{decode_user_row, repository_error, unique_conflict, UserRow};
+    use chrono::Utc;
+    use rustshare_core::domain::{DashboardConfig, UserId};
     use rustshare_core::services::ScimRepositoryError;
 
     #[test]
@@ -543,6 +613,36 @@ mod tests {
         assert!(matches!(
             repository_error(sqlx::Error::RowNotFound),
             ScimRepositoryError::Database(_)
+        ));
+    }
+
+    #[test]
+    fn invalid_user_theme_maps_to_database_error() {
+        let now = Utc::now();
+        let row = UserRow {
+            id: UserId::new_v4(),
+            username: "alice".to_string(),
+            display_name: "Alice".to_string(),
+            password_hash: "hash".to_string(),
+            email: "alice@example.com".to_string(),
+            is_admin: false,
+            storage_quota: 0,
+            theme: "Dark".to_string(),
+            created_at: now,
+            updated_at: now,
+            disabled_at: None,
+            name: None,
+            surname: None,
+            avatar_path: None,
+            email_sharing_enabled: true,
+            trash_retention_days: None,
+            tenant_id: uuid::Uuid::new_v4(),
+            dashboard_config: sqlx::types::Json(DashboardConfig::default()),
+        };
+
+        assert!(matches!(
+            decode_user_row(row),
+            Err(ScimRepositoryError::Database(_))
         ));
     }
 }

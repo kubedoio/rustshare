@@ -1,8 +1,79 @@
-use chrono::Utc;
-use rustshare_core::domain::{Notification, NotificationId, UserId};
+use chrono::{DateTime, Utc};
+use rustshare_core::domain::{
+    Notification, NotificationId, NotificationType, ResourceType, UserId,
+};
 use rustshare_core::services::{CreateNotification, NotificationError, NotificationRepositoryOps};
 use sqlx::PgPool;
 use uuid::Uuid;
+
+fn decode_error(message: impl Into<String>) -> sqlx::Error {
+    sqlx::Error::Decode(Box::new(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        message.into(),
+    )))
+}
+
+/// SQLx row projection for the `notifications` table.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct NotificationRow {
+    id: NotificationId,
+    user_id: UserId,
+    notification_type: String,
+    title: String,
+    message: String,
+    resource_id: Uuid,
+    resource_type: String,
+    action_url: Option<String>,
+    read: bool,
+    created_at: DateTime<Utc>,
+    tenant_id: Uuid,
+}
+
+impl NotificationRow {
+    fn into_domain(self) -> sqlx::Result<Notification> {
+        let notification_type = self
+            .notification_type
+            .parse::<NotificationType>()
+            .ok()
+            .filter(|parsed| parsed.to_string() == self.notification_type)
+            .ok_or_else(|| {
+                decode_error(format!(
+                    "invalid notification type `{}`",
+                    self.notification_type
+                ))
+            })?;
+        let resource_type = self
+            .resource_type
+            .parse::<ResourceType>()
+            .ok()
+            .filter(|parsed| parsed.to_string() == self.resource_type)
+            .ok_or_else(|| {
+                decode_error(format!(
+                    "invalid notification resource type `{}`",
+                    self.resource_type
+                ))
+            })?;
+
+        Ok(Notification {
+            id: self.id,
+            user_id: self.user_id,
+            notification_type,
+            title: self.title,
+            message: self.message,
+            resource_id: self.resource_id,
+            resource_type,
+            action_url: self.action_url,
+            read: self.read,
+            created_at: self.created_at,
+            tenant_id: self.tenant_id,
+        })
+    }
+}
+
+fn decode_notification(row: NotificationRow) -> Result<Notification, NotificationError> {
+    row.into_domain()
+        .map_err(|error| NotificationError::Database(error.to_string()))
+}
 
 /// Repository for notification database operations.
 pub struct NotificationRepository {
@@ -23,8 +94,8 @@ impl NotificationRepository {
         let id = Uuid::new_v4();
         let created_at = Utc::now();
 
-        sqlx::query_as!(
-            Notification,
+        let row = sqlx::query_as!(
+            NotificationRow,
             r#"
             INSERT INTO notifications (
                 id, user_id, notification_type, title, message,
@@ -51,7 +122,9 @@ impl NotificationRepository {
         )
         .fetch_one(&self.pool)
         .await
-        .map_err(|e| NotificationError::Database(e.to_string()))
+        .map_err(|e| NotificationError::Database(e.to_string()))?;
+
+        decode_notification(row)
     }
 
     /// Get a notification by ID, scoped to a tenant.
@@ -60,8 +133,8 @@ impl NotificationRepository {
         notification_id: NotificationId,
         tenant_id: Uuid,
     ) -> Result<Option<Notification>, NotificationError> {
-        sqlx::query_as!(
-            Notification,
+        let row = sqlx::query_as!(
+            NotificationRow,
             r#"
             SELECT id, user_id,
                    notification_type as "notification_type: _",
@@ -77,7 +150,9 @@ impl NotificationRepository {
         )
         .fetch_optional(&self.pool)
         .await
-        .map_err(|e| NotificationError::Database(e.to_string()))
+        .map_err(|e| NotificationError::Database(e.to_string()))?;
+
+        row.map(decode_notification).transpose()
     }
 
     /// List notifications for a user (paginated, optional unread filter), scoped to a tenant.
@@ -90,8 +165,8 @@ impl NotificationRepository {
         offset: i64,
     ) -> Result<Vec<Notification>, NotificationError> {
         if unread_only {
-            sqlx::query_as!(
-                Notification,
+            let rows = sqlx::query_as!(
+                NotificationRow,
                 r#"
                 SELECT id, user_id,
                        notification_type as "notification_type: _",
@@ -111,10 +186,11 @@ impl NotificationRepository {
             )
             .fetch_all(&self.pool)
             .await
-            .map_err(|e| NotificationError::Database(e.to_string()))
+            .map_err(|e| NotificationError::Database(e.to_string()))?;
+            rows.into_iter().map(decode_notification).collect()
         } else {
-            sqlx::query_as!(
-                Notification,
+            let rows = sqlx::query_as!(
+                NotificationRow,
                 r#"
                 SELECT id, user_id,
                        notification_type as "notification_type: _",
@@ -134,7 +210,8 @@ impl NotificationRepository {
             )
             .fetch_all(&self.pool)
             .await
-            .map_err(|e| NotificationError::Database(e.to_string()))
+            .map_err(|e| NotificationError::Database(e.to_string()))?;
+            rows.into_iter().map(decode_notification).collect()
         }
     }
 
@@ -206,8 +283,8 @@ impl NotificationRepository {
         notification_id: NotificationId,
         tenant_id: Uuid,
     ) -> Result<Notification, NotificationError> {
-        sqlx::query_as!(
-            Notification,
+        let row = sqlx::query_as!(
+            NotificationRow,
             r#"
             UPDATE notifications
             SET read = TRUE
@@ -224,7 +301,9 @@ impl NotificationRepository {
         )
         .fetch_one(&self.pool)
         .await
-        .map_err(|e| NotificationError::Database(e.to_string()))
+        .map_err(|e| NotificationError::Database(e.to_string()))?;
+
+        decode_notification(row)
     }
 
     /// Delete a notification, scoped to a tenant.
@@ -306,5 +385,119 @@ impl NotificationRepositoryOps for NotificationRepository {
         tenant_id: Uuid,
     ) -> Result<(), NotificationError> {
         self.delete(notification_id, tenant_id).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notification_row_maps_all_fields_to_domain() {
+        let created_at = Utc::now();
+        let id = NotificationId::new_v4();
+        let user_id = UserId::new_v4();
+        let resource_id = Uuid::new_v4();
+        let tenant_id = Uuid::new_v4();
+        let row = NotificationRow {
+            id,
+            user_id,
+            notification_type: "share_received".to_string(),
+            title: "New share".to_string(),
+            message: "A file was shared with you".to_string(),
+            resource_id,
+            resource_type: "file".to_string(),
+            action_url: Some("/files/1".to_string()),
+            read: false,
+            created_at,
+            tenant_id,
+        };
+
+        let notification = row.into_domain().expect("valid notification row");
+
+        assert_eq!(notification.id, id);
+        assert_eq!(notification.user_id, user_id);
+        assert_eq!(
+            notification.notification_type,
+            NotificationType::ShareReceived
+        );
+        assert_eq!(notification.title, "New share");
+        assert_eq!(notification.message, "A file was shared with you");
+        assert_eq!(notification.resource_id, resource_id);
+        assert_eq!(notification.resource_type, ResourceType::File);
+        assert_eq!(notification.action_url.as_deref(), Some("/files/1"));
+        assert!(!notification.read);
+        assert_eq!(notification.created_at, created_at);
+        assert_eq!(notification.tenant_id, tenant_id);
+    }
+
+    #[test]
+    fn notification_row_rejects_non_canonical_enum_values() {
+        let mut row = NotificationRow {
+            id: NotificationId::new_v4(),
+            user_id: UserId::new_v4(),
+            notification_type: "share_received".to_string(),
+            title: "Title".to_string(),
+            message: "Message".to_string(),
+            resource_id: Uuid::new_v4(),
+            resource_type: "file".to_string(),
+            action_url: None,
+            read: false,
+            created_at: Utc::now(),
+            tenant_id: Uuid::new_v4(),
+        };
+        for invalid in [
+            "ShareReceived",
+            "SHARE_RECEIVED",
+            "share-received",
+            " unknown ",
+        ] {
+            row.notification_type = invalid.to_string();
+            assert!(
+                matches!(row.clone().into_domain(), Err(sqlx::Error::Decode(_))),
+                "{invalid:?}"
+            );
+        }
+        row.notification_type = "share_received".to_string();
+        for invalid in ["File", "FILE", " file", "unknown"] {
+            row.resource_type = invalid.to_string();
+            assert!(
+                matches!(row.clone().into_domain(), Err(sqlx::Error::Decode(_))),
+                "{invalid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn notification_row_rejects_invalid_enum_values() {
+        let row = NotificationRow {
+            id: NotificationId::new_v4(),
+            user_id: UserId::new_v4(),
+            notification_type: "unknown".to_string(),
+            title: "Title".to_string(),
+            message: "Message".to_string(),
+            resource_id: Uuid::new_v4(),
+            resource_type: "file".to_string(),
+            action_url: None,
+            read: false,
+            created_at: Utc::now(),
+            tenant_id: Uuid::new_v4(),
+        };
+        assert!(row.into_domain().is_err());
+
+        let row = NotificationRow {
+            id: NotificationId::new_v4(),
+            user_id: UserId::new_v4(),
+            notification_type: "share_received".to_string(),
+            title: "Title".to_string(),
+            message: "Message".to_string(),
+            resource_id: Uuid::new_v4(),
+            resource_type: "unknown".to_string(),
+            action_url: None,
+            read: false,
+            created_at: Utc::now(),
+            tenant_id: Uuid::new_v4(),
+        };
+        assert!(row.into_domain().is_err());
     }
 }
