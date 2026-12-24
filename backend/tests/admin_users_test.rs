@@ -387,6 +387,31 @@ async fn post_admin_user(
     (status, id)
 }
 
+async fn admin_user_mutation(
+    app: &axum::Router,
+    token: &str,
+    method: &str,
+    uri: String,
+    body: Option<String>,
+) -> axum::http::StatusCode {
+    let mut request = axum::http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(axum::http::header::AUTHORIZATION, format!("Bearer {token}"));
+    if body.is_some() {
+        request = request.header(axum::http::header::CONTENT_TYPE, "application/json");
+    }
+    app.clone()
+        .oneshot(
+            request
+                .body(body.map_or_else(axum::body::Body::empty, axum::body::Body::from))
+                .expect("build admin user mutation request"),
+        )
+        .await
+        .expect("admin user mutation request")
+        .status()
+}
+
 /// The admin creation handler writes the explicitly resolved organization on
 /// the INSERT: with a non-nil default configured, the stored row carries that
 /// organization (nil-default behaviour is unreachable), and with the default
@@ -460,4 +485,382 @@ async fn test_admin_user_creation_writes_resolved_organization() {
     );
 
     cleanup(&pool, &[user_id, nil_default_user_id, actor_id]).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local PostgreSQL database and S3-compatible storage"]
+async fn test_admin_user_cannot_disable_or_delete_own_account() {
+    use support::calendar_harness::{assert_local_database, setup_test_env, SERIAL};
+
+    let _serial = SERIAL.lock().await;
+    let database_url = std::env::var("DATABASE_URL")
+        .expect("set DATABASE_URL explicitly to a disposable local database");
+    assert_disposable_database(&database_url);
+    assert_local_database();
+
+    let state = setup_test_env().await;
+    let pool = state.db_pool.clone();
+    let actor_id = Uuid::new_v4();
+    let tenant_id = Uuid::new_v4();
+    insert_admin_actor(&pool, actor_id, tenant_id).await;
+    let app = rustshare_server::routes::admin_routes().with_state(state.clone());
+    let token = support::calendar_harness::create_auth_token(&state, actor_id, tenant_id);
+
+    for (method, uri, expected_message) in [
+        (
+            "POST",
+            format!("/api/v1/admin/users/{actor_id}/disable"),
+            "Cannot disable your own account",
+        ),
+        (
+            "DELETE",
+            format!("/api/v1/admin/users/{actor_id}"),
+            "Cannot delete your own account",
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header(axum::http::header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(axum::body::Body::empty())
+                    .expect("build self-protection request"),
+            )
+            .await
+            .expect("self-protection request");
+        assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(response.into_body(), 1_000_000)
+            .await
+            .expect("read self-protection response");
+        assert!(
+            String::from_utf8_lossy(&body).contains(expected_message),
+            "self-protection response must preserve its error message"
+        );
+    }
+
+    let account_unchanged =
+        sqlx::query_scalar::<_, bool>("SELECT disabled_at IS NULL FROM users WHERE id = $1")
+            .bind(actor_id)
+            .fetch_one(&pool)
+            .await
+            .expect("verify actor remains enabled");
+    assert!(account_unchanged);
+    let audit_actions = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM admin_actions
+         WHERE actor_id = $1 AND action_type IN ('user.disabled', 'user.deleted')",
+    )
+    .bind(actor_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count rejected self-lifecycle audit rows");
+    assert_eq!(audit_actions, 0);
+
+    cleanup(&pool, &[actor_id]).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local PostgreSQL database and S3-compatible storage"]
+async fn test_admin_user_service_lifecycle_guards_and_mutations() {
+    use support::calendar_harness::{assert_local_database, setup_test_env, SERIAL};
+
+    let _serial = SERIAL.lock().await;
+    let database_url = std::env::var("DATABASE_URL")
+        .expect("set DATABASE_URL explicitly to a disposable local database");
+    assert_disposable_database(&database_url);
+    assert_local_database();
+
+    let state = setup_test_env().await;
+    let pool = state.db_pool.clone();
+    let actor_tenant_id = Uuid::new_v4();
+    let target_tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    let sole_admin_id = Uuid::new_v4();
+    let regular_user_id = Uuid::new_v4();
+    let grant_id = Uuid::new_v4();
+    let sole_session_id = Uuid::new_v4();
+    let regular_session_id = Uuid::new_v4();
+    let sole_device_id = Uuid::new_v4();
+    let regular_device_id = Uuid::new_v4();
+    let sole_session_hash = format!("session-{}", Uuid::new_v4().simple());
+    let regular_session_hash = format!("session-{}", Uuid::new_v4().simple());
+
+    for tenant_id in [actor_tenant_id, target_tenant_id] {
+        sqlx::query(
+            "INSERT INTO tenants (id, name, created_at, updated_at)
+             VALUES ($1, $2, NOW(), NOW())",
+        )
+        .bind(tenant_id)
+        .bind(format!("Admin user service lifecycle test {tenant_id}"))
+        .execute(&pool)
+        .await
+        .expect("create lifecycle tenant");
+    }
+    insert_admin_actor(&pool, actor_id, actor_tenant_id).await;
+    for user_id in [sole_admin_id, regular_user_id] {
+        let username = format!("lifecycle_service_{}", user_id.simple());
+        sqlx::query(
+            "INSERT INTO users
+                (id, username, email, password_hash, display_name, is_admin,
+                 storage_quota, tenant_id)
+             VALUES ($1, $2, $3, 'test-password-hash', $2, false, 10737418240, $4)",
+        )
+        .bind(user_id)
+        .bind(&username)
+        .bind(format!("{username}@test.local"))
+        .bind(target_tenant_id)
+        .execute(&pool)
+        .await
+        .expect("create lifecycle target user");
+    }
+
+    let granted_at = chrono::Utc::now();
+    let mut grant_tx = pool.begin().await.expect("begin grant fixture");
+    sqlx::query(
+        "INSERT INTO admin_actions
+            (tenant_id, actor_id, actor_principal_id, action_type, target_type,
+             target_id, detail, outcome, performed_at)
+         VALUES ($1, $2, $2, 'organization_admin.bootstrap', 'user', $2, $3,
+                 'success', $4)",
+    )
+    .bind(target_tenant_id)
+    .bind(sole_admin_id)
+    .bind(serde_json::json!({"grant_id": grant_id}))
+    .bind(granted_at)
+    .execute(&mut *grant_tx)
+    .await
+    .expect("create grant bootstrap audit");
+    sqlx::query(
+        "INSERT INTO organization_administrators
+            (id, tenant_id, user_id, granted_by, granted_at)
+         VALUES ($1, $2, $3, $3, $4)",
+    )
+    .bind(grant_id)
+    .bind(target_tenant_id)
+    .bind(sole_admin_id)
+    .bind(granted_at)
+    .execute(&mut *grant_tx)
+    .await
+    .expect("create sole administrator grant");
+    grant_tx.commit().await.expect("commit grant fixture");
+
+    for (user_id, session_id, session_hash, device_id) in [
+        (
+            sole_admin_id,
+            sole_session_id,
+            &sole_session_hash,
+            sole_device_id,
+        ),
+        (
+            regular_user_id,
+            regular_session_id,
+            &regular_session_hash,
+            regular_device_id,
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO user_sessions
+                (id, user_id, session_token_hash, expires_at, tenant_id)
+             VALUES ($1, $2, $3, NOW() + INTERVAL '1 hour', $4)",
+        )
+        .bind(session_id)
+        .bind(user_id)
+        .bind(session_hash)
+        .bind(target_tenant_id)
+        .execute(&pool)
+        .await
+        .expect("create lifecycle session");
+        sqlx::query(
+            "INSERT INTO device_tokens (id, user_id, token_hash, device_name)
+             VALUES ($1, $2, $3, 'admin user service lifecycle test')",
+        )
+        .bind(device_id)
+        .bind(user_id)
+        .bind(format!("device-{}", Uuid::new_v4().simple()))
+        .execute(&pool)
+        .await
+        .expect("create lifecycle device token");
+    }
+
+    let app = rustshare_server::routes::admin_routes().with_state(state.clone());
+    let token = support::calendar_harness::create_auth_token(&state, actor_id, actor_tenant_id);
+
+    let sole_disable_status = admin_user_mutation(
+        &app,
+        &token,
+        "POST",
+        format!("/api/v1/admin/users/{sole_admin_id}/disable"),
+        None,
+    )
+    .await;
+    let sole_delete_status = admin_user_mutation(
+        &app,
+        &token,
+        "DELETE",
+        format!("/api/v1/admin/users/{sole_admin_id}"),
+        None,
+    )
+    .await;
+    let sole_admin_unchanged = sqlx::query_scalar::<_, bool>(
+        "SELECT u.disabled_at IS NULL
+            AND u.credentials_revoked_at IS NULL
+            AND u.credential_version = 0
+            AND EXISTS (
+                SELECT 1 FROM organization_administrators
+                WHERE id = $2 AND user_id = u.id AND revoked_at IS NULL
+                  AND revoked_by IS NULL AND revocation_source IS NULL
+            )
+            AND EXISTS (
+                SELECT 1 FROM user_sessions
+                WHERE id = $3 AND user_id = u.id AND session_token_hash = $4
+            )
+            AND EXISTS (
+                SELECT 1 FROM device_tokens
+                WHERE id = $5 AND user_id = u.id AND revoked_at IS NULL
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM admin_actions
+                WHERE target_id = u.id
+                  AND action_type IN (
+                      'user.disabled', 'user.deleted', 'organization_admin.revoked'
+                  )
+            )
+         FROM users u WHERE u.id = $1",
+    )
+    .bind(sole_admin_id)
+    .bind(grant_id)
+    .bind(sole_session_id)
+    .bind(&sole_session_hash)
+    .bind(sole_device_id)
+    .fetch_optional(&pool)
+    .await
+    .expect("verify sole administrator rollback state");
+
+    let updated_quota = 21_474_836_480_i64;
+    let update_status = admin_user_mutation(
+        &app,
+        &token,
+        "PATCH",
+        format!("/api/v1/admin/users/{regular_user_id}"),
+        Some(format!(
+            r#"{{"display_name":"Updated lifecycle user","storage_quota_bytes":{updated_quota}}}"#
+        )),
+    )
+    .await;
+    let updated_row = sqlx::query_as::<_, (String, i64)>(
+        "SELECT display_name, storage_quota FROM users WHERE id = $1",
+    )
+    .bind(regular_user_id)
+    .fetch_one(&pool)
+    .await
+    .expect("fetch updated lifecycle user");
+    let regular_disable_status = admin_user_mutation(
+        &app,
+        &token,
+        "POST",
+        format!("/api/v1/admin/users/{regular_user_id}/disable"),
+        None,
+    )
+    .await;
+    let regular_enable_status = admin_user_mutation(
+        &app,
+        &token,
+        "POST",
+        format!("/api/v1/admin/users/{regular_user_id}/enable"),
+        None,
+    )
+    .await;
+    let regular_user_state = sqlx::query_scalar::<_, bool>(
+        "SELECT u.disabled_at IS NULL
+            AND u.credentials_revoked_at IS NOT NULL
+            AND u.credential_version = 1
+            AND NOT EXISTS (
+                SELECT 1 FROM user_sessions WHERE id = $2 AND user_id = u.id
+            )
+            AND EXISTS (
+                SELECT 1 FROM device_tokens
+                WHERE id = $3 AND user_id = u.id AND revoked_at IS NOT NULL
+            )
+         FROM users u WHERE u.id = $1",
+    )
+    .bind(regular_user_id)
+    .bind(regular_session_id)
+    .bind(regular_device_id)
+    .fetch_one(&pool)
+    .await
+    .expect("verify successful disable and enable state");
+    let audit_counts = sqlx::query_as::<_, (i64, i64, i64)>(
+        "SELECT
+            COUNT(*) FILTER (
+                WHERE action_type = 'user.quota_changed'
+                  AND detail->>'old_quota' = '10737418240'
+                  AND detail->>'new_quota' = '21474836480'
+            ),
+            COUNT(*) FILTER (WHERE action_type = 'user.disabled'),
+            COUNT(*) FILTER (WHERE action_type = 'user.enabled')
+         FROM admin_actions
+         WHERE tenant_id = $1 AND target_id = $2 AND actor_id = $3
+           AND action_type IN (
+               'user.quota_changed', 'user.disabled', 'user.enabled'
+           )",
+    )
+    .bind(target_tenant_id)
+    .bind(regular_user_id)
+    .bind(actor_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count successful lifecycle audit rows");
+
+    sqlx::query(
+        "ALTER TABLE organization_administrators
+         DISABLE TRIGGER organization_administrators_append_only",
+    )
+    .execute(&pool)
+    .await
+    .expect("disable grant history trigger for fixture cleanup");
+    let grant_cleanup = sqlx::query("DELETE FROM organization_administrators WHERE id = $1")
+        .bind(grant_id)
+        .execute(&pool)
+        .await;
+    let trigger_restore = sqlx::query(
+        "ALTER TABLE organization_administrators
+         ENABLE TRIGGER organization_administrators_append_only",
+    )
+    .execute(&pool)
+    .await;
+    trigger_restore.expect("restore grant history trigger after fixture cleanup");
+    grant_cleanup.expect("remove administrator grant fixture");
+    cleanup(&pool, &[actor_id, sole_admin_id, regular_user_id]).await;
+    for tenant_id in [actor_tenant_id, target_tenant_id] {
+        sqlx::query("DELETE FROM tenants WHERE id = $1")
+            .bind(tenant_id)
+            .execute(&pool)
+            .await
+            .expect("remove lifecycle tenant");
+    }
+
+    assert_eq!(sole_disable_status, axum::http::StatusCode::CONFLICT);
+    assert_eq!(sole_delete_status, axum::http::StatusCode::CONFLICT);
+    assert_eq!(
+        sole_admin_unchanged,
+        Some(true),
+        "last-admin rejections must preserve the user, grant, credentials, and audit history"
+    );
+    assert_eq!(update_status, axum::http::StatusCode::OK);
+    assert_eq!(
+        updated_row,
+        ("Updated lifecycle user".to_string(), updated_quota)
+    );
+    assert_eq!(regular_disable_status, axum::http::StatusCode::NO_CONTENT);
+    assert_eq!(regular_enable_status, axum::http::StatusCode::NO_CONTENT);
+    assert!(
+        regular_user_state,
+        "successful disable must revoke credentials and enable must clear disabled_at"
+    );
+    assert_eq!(
+        audit_counts,
+        (1, 1, 1),
+        "successful mutations must write one target-tenant audit row per action"
+    );
 }
