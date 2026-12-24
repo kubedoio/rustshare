@@ -6,13 +6,15 @@ import {
 	listAllFiles,
 	downloadFile,
 	previewFile,
-	uploadFile
+	uploadFile,
+	updateFile
 } from '$lib/api/files';
 
 vi.mock('$lib/api/client', () => ({
 	apiClient: {
 		get: vi.fn(),
 		post: vi.fn(),
+		put: vi.fn(),
 		request: vi.fn(),
 		requestVoid: vi.fn(),
 		delete: vi.fn(),
@@ -106,6 +108,15 @@ describe('files API', () => {
 		});
 		expect(apiClient.get).toHaveBeenNthCalledWith(1, '/files/deleted?page=1&per_page=100');
 		expect(apiClient.get).toHaveBeenNthCalledWith(2, '/files/deleted?page=2&per_page=100');
+	});
+
+	it('sends If-Match when replacing a file', async () => {
+		vi.mocked(apiClient.put).mockResolvedValue({ id: 'file-123' } as never);
+		const file = new File(['new bytes'], 'report.pdf', { type: 'application/pdf' });
+		await updateFile('file-123', file, 7);
+		expect(apiClient.put).toHaveBeenCalledWith('/files/file-123', expect.any(FormData), {
+			'If-Match': '7'
+		});
 	});
 });
 

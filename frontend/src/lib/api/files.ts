@@ -233,7 +233,7 @@ export async function updateFile(
 		'If-Match': currentVersion.toString()
 	};
 
-	return apiClient.put<File>(`/files/${fileId}`, formData);
+	return apiClient.put<File>(`/files/${fileId}`, formData, headers);
 }
 
 export async function getFileVersions(fileId: string): Promise<FileVersion[]> {

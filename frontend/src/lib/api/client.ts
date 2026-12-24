@@ -173,10 +173,15 @@ export class ApiClient {
 		});
 	}
 
-	async put<T>(endpoint: string, body?: object | FormData | null): Promise<T> {
+	async put<T>(
+		endpoint: string,
+		body?: object | FormData | null,
+		headers?: Record<string, string>
+	): Promise<T> {
 		return this.request<T>(endpoint, {
 			method: 'PUT',
-			body: body instanceof FormData ? body : JSON.stringify(body)
+			body: body instanceof FormData ? body : JSON.stringify(body),
+			headers
 		});
 	}
 
