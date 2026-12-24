@@ -5,12 +5,14 @@ use crate::{
     handlers::{
         admin::{
             admin_bad_request, admin_conflict, admin_internal_error, admin_not_found,
-            insert_scoped_admin_action, request_correlation_id,
+            request_correlation_id,
         },
         AppError, OrganizationAdmin,
     },
     services::{
+        organization_administrators,
         organization_groups::{self, list_groups},
+        organization_invitations::{self, BulkInviteInput},
         organization_users::{self, OrganizationUserStatus},
     },
     AppState,
@@ -20,12 +22,10 @@ use axum::{
     http::{HeaderMap, StatusCode},
     Json,
 };
-use rand::Rng;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use std::sync::Arc;
 use uuid::Uuid;
-use validator::Validate;
 
 #[derive(Debug, Deserialize, utoipa::ToSchema, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -233,15 +233,6 @@ pub struct OffboardUsersResponse {
     pub rows: Vec<OffboardUserRow>,
 }
 
-#[derive(sqlx::FromRow)]
-struct PendingBulkInvite {
-    tenant_id: Uuid,
-    id: Uuid,
-    bulk_delivery_attempted_at: Option<chrono::DateTime<chrono::Utc>>,
-    bulk_delivery_status: String,
-    recipient_display_name: Option<String>,
-}
-
 #[utoipa::path(get, path="/api/v1/organization-admin/users", params(PageQuery), responses((status=200, body=OrgUsers)))]
 pub async fn users(
     State(s): State<AppState>,
@@ -375,31 +366,12 @@ pub async fn group(
         .map(str::trim)
         .filter(|search| !search.is_empty())
         .map(|search| format!("%{search}%"));
-    let row = sqlx::query_as::<
-        _,
-        (
-            Uuid,
-            String,
-            Option<String>,
-            Option<chrono::DateTime<chrono::Utc>>,
-        ),
-    >(
-        "SELECT id,name,description,archived_at FROM user_groups WHERE id=$1 AND tenant_id=$2",
+    let (row, total, members) = organization_groups::get_organization_admin_group(
+        &s.db_pool, tenant_id, id, &search, per_page, offset,
     )
-    .bind(id)
-    .bind(tenant_id)
-    .fetch_optional(&s.db_pool)
     .await
     .map_err(db_error)?
     .ok_or_else(|| admin_not_found("Group not found"))?;
-    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM group_members m JOIN users u ON u.id=m.user_id WHERE m.group_id=$1 AND u.tenant_id=$2 AND ($3::text IS NULL OR u.username ILIKE $3 OR u.email ILIKE $3)")
-        .bind(id).bind(tenant_id).bind(&search).fetch_one(&s.db_pool).await.map_err(db_error)?;
-    let members = if offset >= total {
-        Vec::new()
-    } else {
-        sqlx::query_as::<_,(Uuid,String,String,chrono::DateTime<chrono::Utc>)>("SELECT u.id,u.username,u.email,m.added_at FROM group_members m JOIN users u ON u.id=m.user_id WHERE m.group_id=$1 AND u.tenant_id=$2 AND ($3::text IS NULL OR u.username ILIKE $3 OR u.email ILIKE $3) ORDER BY m.added_at,u.id LIMIT $4 OFFSET $5")
-            .bind(id).bind(tenant_id).bind(&search).bind(per_page).bind(offset).fetch_all(&s.db_pool).await.map_err(db_error)?
-    };
     Ok(Json(GroupDetail {
         id: row.0,
         name: row.1,
@@ -429,21 +401,16 @@ pub async fn create_group(
     if input.name.trim().is_empty() {
         return Err(admin_bad_request("Group name must not be empty"));
     }
-    let mut tx = s.db_pool.begin().await.map_err(db_error)?;
-    let r=sqlx::query_as::<_,(Uuid,String,Option<String>,chrono::DateTime<chrono::Utc>,chrono::DateTime<chrono::Utc>)>("INSERT INTO user_groups(id,name,description,created_by,tenant_id) VALUES(gen_random_uuid(),$1,$2,$3,$4) RETURNING id,name,description,created_at,updated_at").bind(&input.name).bind(&input.description).bind(user_id).bind(tenant_id).fetch_one(&mut *tx).await.map_err(group_db_error)?;
-    insert_scoped_admin_action(
-        &mut tx,
+    let r = organization_groups::create_organization_admin_group(
+        &s.db_pool,
         tenant_id,
         user_id,
-        "group.created",
-        Some("group"),
-        Some(r.0),
-        json!({"name":r.1}),
+        &input.name,
+        &input.description,
         request_correlation_id(&h),
     )
     .await
-    .map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
+    .map_err(group_db_error)?;
     Ok((
         StatusCode::CREATED,
         Json(Group {
@@ -465,54 +432,31 @@ pub async fn update_group(
     Path(id): Path<Uuid>,
     Json(input): Json<UpdateGroupInput>,
 ) -> Result<Json<Group>, AppError> {
-    let mut tx = s.db_pool.begin().await.map_err(db_error)?;
-    let current = sqlx::query_as::<_, (String, Option<String>, Option<chrono::DateTime<chrono::Utc>>)>(
-        "SELECT name,description,archived_at FROM user_groups WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
-    )
-    .bind(id)
-    .bind(tenant_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(db_error)?
-    .ok_or_else(|| admin_not_found("Group not found"))?;
-    let name = input.name.unwrap_or(current.0);
-    if name.trim().is_empty() {
-        return Err(admin_bad_request("Group name must not be empty"));
-    }
-    let description = input.description.unwrap_or(current.1);
-    let archive_changed = input
-        .archived
-        .is_some_and(|archived| archived != current.2.is_some());
-    let targets = if archive_changed {
-        crate::services::note_service::capture_group_share_targets(&mut tx, id)
-            .await
-            .map_err(db_error)?
-    } else {
-        Vec::new()
-    };
-    let r=sqlx::query_as::<_,(Uuid,String,Option<String>,chrono::DateTime<chrono::Utc>,chrono::DateTime<chrono::Utc>,Option<chrono::DateTime<chrono::Utc>>,i64)>("UPDATE user_groups g SET name=$3,description=$4,archived_at=CASE WHEN $5::boolean IS NULL THEN g.archived_at WHEN $5 THEN now() ELSE NULL END,updated_at=now() WHERE g.id=$1 AND g.tenant_id=$2 RETURNING g.id,g.name,g.description,g.created_at,g.updated_at,g.archived_at,(SELECT count(*) FROM group_members m JOIN users u ON u.id=m.user_id AND u.tenant_id=$2 WHERE m.group_id=g.id)").bind(id).bind(tenant_id).bind(name).bind(description).bind(input.archived).fetch_one(&mut *tx).await.map_err(group_db_error)?;
-    let action = if archive_changed {
-        if input.archived == Some(true) {
-            "group.archived"
-        } else {
-            "group.restored"
-        }
-    } else {
-        "group.updated"
-    };
-    insert_scoped_admin_action(
-        &mut tx,
+    let (r, archive_changed, targets) = match organization_groups::update_organization_admin_group(
+        &s.db_pool,
         tenant_id,
         user_id,
-        action,
-        Some("group"),
-        Some(id),
-        json!({"name":r.1,"archived":r.5.is_some()}),
+        id,
+        input.name,
+        input.description,
+        input.archived,
         request_correlation_id(&h),
     )
     .await
-    .map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
+    .map_err(group_db_error)?
+    {
+        organization_groups::OrganizationAdminGroupUpdateOutcome::Updated {
+            row,
+            archive_changed,
+            targets,
+        } => (row, archive_changed, targets),
+        organization_groups::OrganizationAdminGroupUpdateOutcome::NotFound => {
+            return Err(admin_not_found("Group not found"));
+        }
+        organization_groups::OrganizationAdminGroupUpdateOutcome::EmptyName => {
+            return Err(admin_bad_request("Group name must not be empty"));
+        }
+    };
     let group = Group {
         id: r.0,
         name: r.1,
@@ -537,37 +481,21 @@ pub async fn delete_group(
     h: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, AppError> {
-    let mut tx = s.db_pool.begin().await.map_err(db_error)?;
-    let name: Option<String> =
-        sqlx::query_scalar("SELECT name FROM user_groups WHERE id=$1 AND tenant_id=$2 FOR UPDATE")
-            .bind(id)
-            .bind(tenant_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(db_error)?;
-    let name = name.ok_or_else(|| admin_not_found("Group not found"))?;
-    let targets = crate::services::note_service::capture_group_share_targets(&mut tx, id)
-        .await
-        .map_err(db_error)?;
-    sqlx::query("DELETE FROM user_groups WHERE id=$1 AND tenant_id=$2")
-        .bind(id)
-        .bind(tenant_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
-    insert_scoped_admin_action(
-        &mut tx,
+    let targets = match organization_groups::delete_organization_admin_group(
+        &s.db_pool,
         tenant_id,
         user_id,
-        "group.deleted",
-        Some("group"),
-        Some(id),
-        json!({"name":name}),
+        id,
         request_correlation_id(&h),
     )
     .await
-    .map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
+    .map_err(db_error)?
+    {
+        organization_groups::OrganizationAdminGroupDeleteOutcome::Deleted(targets) => targets,
+        organization_groups::OrganizationAdminGroupDeleteOutcome::NotFound => {
+            return Err(admin_not_found("Group not found"));
+        }
+    };
     crate::services::note_service::dispatch_share_target_acl_refresh(
         Arc::clone(&s.note_service),
         targets,
@@ -588,24 +516,12 @@ pub async fn members(
         .map(str::trim)
         .filter(|search| !search.is_empty())
         .map(|search| format!("%{search}%"));
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_groups WHERE id=$1 AND tenant_id=$2)")
-            .bind(id)
-            .bind(tenant_id)
-            .fetch_one(&s.db_pool)
-            .await
-            .map_err(db_error)?;
-    if !exists {
-        return Err(admin_not_found("Group not found"));
-    }
-    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM group_members m JOIN users u ON u.id=m.user_id WHERE m.group_id=$1 AND u.tenant_id=$2 AND ($3::text IS NULL OR u.username ILIKE $3 OR u.email ILIKE $3)")
-        .bind(id).bind(tenant_id).bind(&search).fetch_one(&s.db_pool).await.map_err(db_error)?;
-    let rows = if offset >= total {
-        Vec::new()
-    } else {
-        sqlx::query_as::<_,(Uuid,String,String,chrono::DateTime<chrono::Utc>)>("SELECT u.id,u.username,u.email,m.added_at FROM group_members m JOIN users u ON u.id=m.user_id WHERE m.group_id=$1 AND u.tenant_id=$2 AND ($3::text IS NULL OR u.username ILIKE $3 OR u.email ILIKE $3) ORDER BY m.added_at,u.id LIMIT $4 OFFSET $5")
-            .bind(id).bind(tenant_id).bind(&search).bind(per_page).bind(offset).fetch_all(&s.db_pool).await.map_err(db_error)?
-    };
+    let (total, rows) = organization_groups::list_organization_admin_group_members(
+        &s.db_pool, tenant_id, id, &search, per_page, offset,
+    )
+    .await
+    .map_err(db_error)?
+    .ok_or_else(|| admin_not_found("Group not found"))?;
     Ok(Json(OrgMembers {
         members: rows
             .into_iter()
@@ -710,16 +626,10 @@ pub async fn audit(
     Query(q): Query<PaginationQuery>,
 ) -> Result<Json<AuditPage>, AppError> {
     let (page, per, off) = pagination(q.page, q.per_page)?;
-    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admin_actions WHERE tenant_id=$1 AND (action_type LIKE 'group.%' OR action_type LIKE 'organization_admin.%')")
-        .bind(tenant_id)
-        .fetch_one(&s.db_pool)
-        .await
-        .map_err(db_error)?;
-    let rows = if off >= total {
-        Vec::new()
-    } else {
-        sqlx::query_as::<_,(Uuid,Option<Uuid>,chrono::DateTime<chrono::Utc>,String,Option<String>,Option<Uuid>,Option<serde_json::Value>)>("SELECT id,COALESCE(actor_principal_id,actor_id),performed_at,action_type,target_type,target_id,detail FROM admin_actions WHERE tenant_id=$1 AND (action_type LIKE 'group.%' OR action_type LIKE 'organization_admin.%') ORDER BY performed_at DESC,id DESC LIMIT $2 OFFSET $3").bind(tenant_id).bind(per).bind(off).fetch_all(&s.db_pool).await.map_err(db_error)?
-    };
+    let (total, rows) =
+        organization_administrators::list_organization_admin_audit(&s.db_pool, tenant_id, per, off)
+            .await
+            .map_err(db_error)?;
     Ok(Json(AuditPage {
         entries: rows
             .into_iter()
@@ -748,13 +658,13 @@ fn db_error(e: sqlx::Error) -> AppError {
     admin_internal_error("Database error")
 }
 
-fn group_db_error(error: sqlx::Error) -> AppError {
-    if let sqlx::Error::Database(db_error) = &error {
-        if db_error.constraint() == Some("user_groups_name_key") {
-            return admin_conflict("Group name is unavailable");
+fn group_db_error(error: organization_groups::OrganizationAdminGroupWriteError) -> AppError {
+    match error {
+        organization_groups::OrganizationAdminGroupWriteError::NameConflict => {
+            admin_conflict("Group name is unavailable")
         }
+        organization_groups::OrganizationAdminGroupWriteError::Database(error) => db_error(error),
     }
-    db_error(error)
 }
 
 #[utoipa::path(
@@ -798,18 +708,12 @@ pub async fn bulk_invite_users(
         }));
     }
 
-    let workflow = sqlx::query_as::<_, (Uuid, Option<String>, Option<String>)>(
-        "SELECT id, subject, body FROM workflows WHERE key='invite_email' AND status='active'",
-    )
-    .fetch_optional(&s.db_pool)
-    .await
-    .map_err(db_error)?
-    .ok_or_else(|| admin_bad_request("Invite workflow is not active"))?;
-    let sender_name: String =
-        sqlx::query_scalar("SELECT display_name FROM users WHERE id=$1 AND tenant_id=$2")
-            .bind(user_id)
-            .bind(tenant_id)
-            .fetch_optional(&s.db_pool)
+    let workflow = organization_invitations::active_bulk_invite_workflow(&s.db_pool)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| admin_bad_request("Invite workflow is not active"))?;
+    let sender_name =
+        organization_invitations::bulk_invite_sender_name(&s.db_pool, tenant_id, user_id)
             .await
             .map_err(db_error)?
             .ok_or_else(|| admin_not_found("Organization administrator not found"))?;
@@ -837,127 +741,55 @@ pub async fn bulk_invite_users(
                     return (index, "apply_failed".to_string());
                 };
                 let email = row.email.trim().to_ascii_lowercase();
-                let mut commit_attempted = false;
-                let prepared: Result<Result<(Uuid, String, bool), &'static str>, AppError> = async {
-                    let mut tx = db_pool.begin().await.map_err(db_error)?;
-                    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended(lower($1), 331))")
-                        .bind(&email)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(db_error)?;
-                    let outcome = bulk_invite_validation(&mut tx, tenant_id, &row).await?;
-                    if !matches!(outcome, "ready" | "delivery_retry") {
-                        tx.commit().await.map_err(db_error)?;
-                        return Ok(Err(outcome));
-                    }
-
-                    let prepared = if outcome == "ready" {
-                        let mut token_bytes = [0u8; 32];
-                        rand::rng().fill_bytes(&mut token_bytes);
-                        let token = hex::encode(token_bytes);
-                        let invite_id = Uuid::new_v4();
-                        sqlx::query(
-                            "INSERT INTO invite_tokens (id, tenant_id, token, sender_id, recipient_email, recipient_display_name, workflow_id, expires_at, bulk_delivery_status, bulk_delivery_attempted_at) VALUES ($1,$2,$3,$4,$5,$6,$7,now()+interval '7 days','sending',now())",
-                        )
-                        .bind(invite_id)
-                        .bind(tenant_id)
-                        .bind(&token)
-                        .bind(user_id)
-                        .bind(&email)
-                        .bind(row.display_name.trim())
-                        .bind(workflow.0)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(db_error)?;
-                        let assigned = sqlx::query(
-                            "INSERT INTO invite_token_group_assignments (invite_token_id,group_id) SELECT $1,g.id FROM user_groups g WHERE g.tenant_id=$2 AND g.id=ANY($3) AND g.archived_at IS NULL",
-                        )
-                        .bind(invite_id)
-                        .bind(tenant_id)
-                        .bind(&row.group_ids)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(db_error)?;
-                        if assigned.rows_affected() != row.group_ids.len() as u64 {
-                            return Err(admin_conflict("One or more groups are unavailable"));
-                        }
-                        let expired_invite_count: i64 = sqlx::query_scalar(
-                            "WITH expired AS (UPDATE invite_tokens SET revoked_at=now() WHERE tenant_id=$2 AND lower(recipient_email)=lower($1) AND used_at IS NULL AND revoked_at IS NULL AND expires_at<=now() RETURNING id), removed_assignments AS (DELETE FROM invite_token_group_assignments a USING expired e WHERE a.invite_token_id=e.id RETURNING a.invite_token_id) SELECT count(*) FROM expired",
-                        )
-                        .bind(&email)
-                        .bind(tenant_id)
-                        .fetch_one(&mut *tx)
-                        .await
-                        .map_err(db_error)?;
-                        if expired_invite_count > 0 {
-                            insert_scoped_admin_action(
-                                &mut tx,
-                                tenant_id,
-                                user_id,
-                                "organization_admin.expired_invites_replaced",
-                                Some("invite"),
-                                Some(invite_id),
-                                json!({"count": expired_invite_count}),
-                                correlation_id,
-                            )
-                            .await
-                            .map_err(db_error)?;
-                        }
-                        insert_scoped_admin_action(
-                            &mut tx,
-                            tenant_id,
-                            user_id,
-                            "organization_admin.user_invited",
-                            Some("invite"),
-                            Some(invite_id),
-                            json!({"row": index + 1}),
-                            correlation_id,
-                        )
-                        .await
-                        .map_err(db_error)?;
-                        (invite_id, token, true)
-                    } else {
-                        let existing = sqlx::query_as::<_, (Uuid, String, String)>(
-                            "SELECT id,token,recipient_display_name FROM invite_tokens WHERE tenant_id=$1 AND lower(recipient_email)=lower($2) AND used_at IS NULL AND revoked_at IS NULL AND bulk_delivery_status IN ('failed','sending') ORDER BY created_at DESC LIMIT 1 FOR UPDATE",
-                        )
-                        .bind(tenant_id)
-                        .bind(&email)
-                        .fetch_optional(&mut *tx)
-                        .await
-                        .map_err(db_error)?
-                        .ok_or_else(|| admin_conflict("Invitation is no longer retryable"))?;
-                        if existing.2 != row.display_name.trim() {
-                            return Err(admin_conflict("Pending invitation details do not match"));
-                        }
-                        sqlx::query("UPDATE invite_tokens SET bulk_delivery_status='sending',bulk_delivery_attempted_at=now() WHERE id=$1")
-                            .bind(existing.0)
-                            .execute(&mut *tx)
-                            .await
-                            .map_err(db_error)?;
-                        (existing.0, existing.1, false)
-                    };
-                    commit_attempted = true;
-                    tx.commit().await.map_err(db_error)?;
-                    Ok(Ok(prepared))
-                }
+                let prepared = organization_invitations::prepare_bulk_invite(
+                    &db_pool,
+                    tenant_id,
+                    user_id,
+                    BulkInviteInput {
+                        email: &row.email,
+                        display_name: &row.display_name,
+                        group_ids: &row.group_ids,
+                    },
+                    workflow.0,
+                    index,
+                    correlation_id,
+                )
                 .await;
                 let (invite_id, token, is_new) = match prepared {
-                    Ok(Ok(prepared)) => prepared,
+                    Ok(Ok(prepared)) => (prepared.invite_id, prepared.token, prepared.is_new),
                     Ok(Err(outcome)) => return (index, outcome.to_string()),
-                    Err(_) => {
-                        tracing::error!(row = index + 1, "bulk invitation apply transaction failed");
+                    Err(error) => {
+                        let commit_attempted = error.commit_attempted();
+                        match &error {
+                            organization_invitations::BulkInviteApplyError::Database(source)
+                            | organization_invitations::BulkInviteApplyError::Commit(source) => {
+                                tracing::error!(
+                                    row = index + 1,
+                                    ?source,
+                                    "bulk invitation apply transaction failed"
+                                );
+                            }
+                            _ => {
+                                tracing::error!(
+                                    row = index + 1,
+                                    "bulk invitation apply transaction failed"
+                                );
+                            }
+                        }
                         return (
                             index,
-                            if commit_attempted { "apply_pending" } else { "apply_failed" }
-                                .to_string(),
+                            if commit_attempted {
+                                "apply_pending"
+                            } else {
+                                "apply_failed"
+                            }
+                            .to_string(),
                         );
                     }
                 };
 
-                let invite_link = format!(
-                    "{}/invite/{token}",
-                    public_base_url.trim_end_matches('/')
-                );
+                let invite_link =
+                    format!("{}/invite/{token}", public_base_url.trim_end_matches('/'));
                 let sent = email_service
                     .send_invite_email(
                         &sender_name,
@@ -973,36 +805,20 @@ pub async fn bulk_invite_users(
                     .await
                     .is_ok();
 
-                let delivery_recorded: Result<(), AppError> = async {
-                    let mut tx = db_pool.begin().await.map_err(db_error)?;
-                    sqlx::query("UPDATE invite_tokens SET bulk_delivery_status=$2 WHERE id=$1 AND used_at IS NULL AND revoked_at IS NULL")
-                        .bind(invite_id)
-                        .bind(if sent { "sent" } else { "failed" })
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(db_error)?;
-                    insert_scoped_admin_action(
-                        &mut tx,
-                        tenant_id,
-                        user_id,
-                        if sent {
-                            "organization_admin.invite_delivery_sent"
-                        } else {
-                            "organization_admin.invite_delivery_failed"
-                        },
-                        Some("invite"),
-                        Some(invite_id),
-                        json!({}),
-                        correlation_id,
-                    )
-                    .await
-                    .map_err(db_error)?;
-                    tx.commit().await.map_err(db_error)?;
-                    Ok(())
-                }
+                let delivery_recorded = organization_invitations::record_bulk_invite_delivery(
+                    &db_pool,
+                    tenant_id,
+                    user_id,
+                    invite_id,
+                    sent,
+                    correlation_id,
+                )
                 .await;
                 let outcome = if delivery_recorded.is_err() {
-                    tracing::error!(row = index + 1, "bulk invitation delivery status transaction failed");
+                    tracing::error!(
+                        row = index + 1,
+                        "bulk invitation delivery status transaction failed"
+                    );
                     "delivery_pending"
                 } else if sent && is_new {
                     "invited"
@@ -1045,92 +861,21 @@ async fn bulk_invite_validation(
     tenant_id: Uuid,
     row: &BulkInviteUser,
 ) -> Result<&'static str, AppError> {
-    let email = row.email.trim().to_ascii_lowercase();
-    if row.validate().is_err() || email.len() > 255 {
-        return Ok("invalid_email");
+    let input = BulkInviteInput {
+        email: &row.email,
+        display_name: &row.display_name,
+        group_ids: &row.group_ids,
+    };
+    if let Some(outcome) = organization_invitations::bulk_invite_input_error(
+        input.email,
+        input.display_name,
+        input.group_ids,
+    ) {
+        return Ok(outcome);
     }
-    if row.display_name.trim().is_empty()
-        || row.display_name.len() > 255
-        || row.display_name.chars().any(char::is_control)
-    {
-        return Ok("invalid_display_name");
-    }
-    if row.group_ids.len() > 20 {
-        return Ok("too_many_groups");
-    }
-    let mut groups = row.group_ids.clone();
-    groups.sort_unstable();
-    groups.dedup();
-    if groups.len() != row.group_ids.len() {
-        return Ok("duplicate_group");
-    }
-    let group_count: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM user_groups WHERE tenant_id=$1 AND id=ANY($2) AND archived_at IS NULL")
-            .bind(tenant_id)
-            .bind(&row.group_ids)
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(db_error)?;
-    if group_count != row.group_ids.len() as i64 {
-        return Ok("group_unavailable");
-    }
-
-    let (local_user, any_user): (bool, bool) = sqlx::query_as(
-        "SELECT EXISTS(SELECT 1 FROM users WHERE tenant_id=$1 AND (lower(email)=lower($2) OR lower(username)=lower($2))), EXISTS(SELECT 1 FROM users WHERE lower(email)=lower($2) OR lower(username)=lower($2))",
-    )
-    .bind(tenant_id)
-    .bind(&email)
-    .fetch_one(&mut *conn)
-    .await
-    .map_err(db_error)?;
-    if local_user {
-        return Ok("already_exists");
-    }
-    if any_user {
-        return Ok("identifier_unavailable");
-    }
-
-    let pending: Option<PendingBulkInvite> =
-        sqlx::query_as("SELECT tenant_id,id,bulk_delivery_attempted_at,bulk_delivery_status,recipient_display_name FROM invite_tokens WHERE lower(recipient_email)=lower($1) AND used_at IS NULL AND revoked_at IS NULL AND expires_at>now() ORDER BY created_at DESC LIMIT 1")
-            .bind(&email)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(db_error)?;
-    if let Some(pending) = pending {
-        if pending.tenant_id != tenant_id {
-            return Ok("identifier_unavailable");
-        }
-        if let Some(display_name) = pending.recipient_display_name {
-            let mut assigned: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT group_id FROM invite_token_group_assignments WHERE invite_token_id=$1",
-            )
-            .bind(pending.id)
-            .fetch_all(&mut *conn)
-            .await
-            .map_err(db_error)?;
-            let mut requested = row.group_ids.clone();
-            assigned.sort_unstable();
-            requested.sort_unstable();
-            if display_name != row.display_name.trim() || assigned != requested {
-                return Ok("pending_invite_mismatch");
-            }
-        } else if !row.group_ids.is_empty() {
-            return Ok("pending_invite_mismatch");
-        }
-        return Ok(match pending.bulk_delivery_status.as_str() {
-            "failed" => "delivery_retry",
-            "sending"
-                if pending
-                    .bulk_delivery_attempted_at
-                    .is_some_and(|at| at < chrono::Utc::now() - chrono::Duration::minutes(5)) =>
-            {
-                "delivery_retry"
-            }
-            "sending" => "delivery_pending",
-            _ => "already_pending",
-        });
-    }
-    Ok("ready")
+    organization_invitations::validate_bulk_invite_persistence(conn, tenant_id, input)
+        .await
+        .map_err(db_error)
 }
 
 #[cfg(test)]
