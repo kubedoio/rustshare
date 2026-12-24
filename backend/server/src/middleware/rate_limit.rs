@@ -207,10 +207,11 @@ pub async fn rate_limit_middleware(
             let wait_time = not_until.wait_time_from(clock.now());
             let retry_after_secs = wait_time.as_secs().max(1);
             let limit = scope_limit_per_minute(&state.rate_limit_config, scope);
+            let safe_path = super::log_redaction::sanitize_log_path(path);
             tracing::warn!(
                 "Rate limit exceeded for IP: {} on path: {} ({:?})",
                 client_ip,
-                path,
+                safe_path,
                 scope
             );
             let mut response = (

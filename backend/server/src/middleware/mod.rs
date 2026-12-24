@@ -1,5 +1,6 @@
 mod client_ip;
 mod csrf;
+pub(crate) mod log_redaction;
 mod metrics_layer;
 mod rate_limit;
 mod security_headers;

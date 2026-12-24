@@ -24,10 +24,11 @@ pub async fn trace_middleware(mut request: Request, next: Next) -> Response {
         request.headers_mut().insert(REQUEST_ID_HEADER, value);
     }
 
+    let safe_path = super::log_redaction::sanitize_log_path(request.uri().path());
     let span = tracing::info_span!(
         "http_request",
         method = %request.method(),
-        path = %request.uri().path(),
+        path = %safe_path,
         request_id = %request_id,
     );
 
