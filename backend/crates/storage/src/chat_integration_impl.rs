@@ -1,25 +1,16 @@
 //! Chat integration trait implementations for storage types.
 
 use anyhow::Result;
-use rustshare_core::domain::{File, Folder, Share, SharePermissions, UserId};
+use rustshare_core::domain::{File, Folder, Share, UserId};
 use rustshare_core::events::{Event, EventBroadcaster};
 use rustshare_core::services::{
     ChatEventStoreOps as EventStoreOps, ChatMetadataStoreOps as MetadataStoreOps,
 };
 use uuid::Uuid;
 
+use crate::metadata::permission_from_db_value;
 use crate::{EventStore, MetadataStore};
 use sqlx::Row;
-
-fn permission_from_db_value(value: &str) -> SharePermissions {
-    // Keep in sync with MetadataStore::permission_from_db_value.
-    // Duplicated here so this module can remain self-contained.
-    match value {
-        "Edit" => SharePermissions::Edit,
-        "Admin" => SharePermissions::Admin,
-        _ => SharePermissions::View,
-    }
-}
 
 #[allow(async_fn_in_trait)]
 impl MetadataStoreOps for MetadataStore {
@@ -70,7 +61,7 @@ impl MetadataStoreOps for MetadataStore {
 
         let mut shares = Vec::with_capacity(rows.len());
         for row in rows {
-            let permissions = permission_from_db_value(row.try_get("permissions")?);
+            let permissions = permission_from_db_value(row.try_get("permissions")?)?;
             shares.push(Share {
                 id: row.try_get("id")?,
                 file_id: row.try_get("file_id")?,

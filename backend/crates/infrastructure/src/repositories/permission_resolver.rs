@@ -119,7 +119,10 @@ impl PermissionResolverOps for PermissionResolverRepository {
         .fetch_all(&self.share_repo.pool)
         .await?;
 
-        Ok(shares.into_iter().map(ShareRow::into_domain).collect())
+        Ok(shares
+            .into_iter()
+            .map(ShareRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()?)
     }
 
     async fn find_user_shares_for_folders(
@@ -147,7 +150,10 @@ impl PermissionResolverOps for PermissionResolverRepository {
         .fetch_all(&self.share_repo.pool)
         .await?;
 
-        Ok(shares.into_iter().map(ShareRow::into_domain).collect())
+        Ok(shares
+            .into_iter()
+            .map(ShareRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()?)
     }
 
     async fn find_group_shares_for_folders(
@@ -180,7 +186,10 @@ impl PermissionResolverOps for PermissionResolverRepository {
         .fetch_all(&self.share_repo.pool)
         .await?;
 
-        Ok(shares.into_iter().map(ShareRow::into_domain).collect())
+        Ok(shares
+            .into_iter()
+            .map(ShareRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()?)
     }
 
     async fn find_file_by_id(&self, id: FileId, tenant_id: Uuid) -> Result<Option<File>> {
@@ -236,7 +245,10 @@ impl PermissionResolverOps for PermissionResolverRepository {
         )
         .fetch_all(&self.share_repo.pool)
         .await?;
-        Ok(shares.into_iter().map(ShareRow::into_domain).collect())
+        Ok(shares
+            .into_iter()
+            .map(ShareRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()?)
     }
 
     async fn find_all_group_shares_for_file(
@@ -267,7 +279,10 @@ impl PermissionResolverOps for PermissionResolverRepository {
         .bind(tenant_id)
         .fetch_all(&self.share_repo.pool)
         .await?;
-        Ok(shares.into_iter().map(ShareRow::into_domain).collect())
+        Ok(shares
+            .into_iter()
+            .map(ShareRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()?)
     }
 
     async fn find_all_user_shares_for_folders(
@@ -293,7 +308,10 @@ impl PermissionResolverOps for PermissionResolverRepository {
         )
         .fetch_all(&self.share_repo.pool)
         .await?;
-        Ok(shares.into_iter().map(ShareRow::into_domain).collect())
+        Ok(shares
+            .into_iter()
+            .map(ShareRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()?)
     }
 
     async fn find_all_group_shares_for_folders(
@@ -323,7 +341,10 @@ impl PermissionResolverOps for PermissionResolverRepository {
         .bind(tenant_id)
         .fetch_all(&self.share_repo.pool)
         .await?;
-        Ok(shares.into_iter().map(ShareRow::into_domain).collect())
+        Ok(shares
+            .into_iter()
+            .map(ShareRow::into_domain)
+            .collect::<sqlx::Result<Vec<_>>>()?)
     }
 }
 

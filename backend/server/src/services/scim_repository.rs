@@ -50,7 +50,9 @@ impl UserRow {
         let theme = self
             .theme
             .parse::<Theme>()
-            .map_err(|error| decode_error(format!("invalid theme `{}`: {error}", self.theme)))?;
+            .ok()
+            .filter(|theme| theme.to_string() == self.theme)
+            .ok_or_else(|| decode_error(format!("invalid theme `{}`", self.theme)))?;
         let dashboard_config = self.dashboard_config.0;
 
         Ok(User {
@@ -78,6 +80,10 @@ impl UserRow {
 
 fn repository_error(error: sqlx::Error) -> ScimRepositoryError {
     ScimRepositoryError::Database(error.to_string())
+}
+
+fn decode_user_row(row: UserRow) -> Result<User, ScimRepositoryError> {
+    row.into_domain().map_err(repository_error)
 }
 
 fn write_error(resource: &str, error: sqlx::Error) -> ScimRepositoryError {
@@ -208,9 +214,7 @@ impl ScimRepository for ScimRepositoryImpl {
         .into_repository_result()
         .await?;
 
-        row.map(UserRow::into_domain)
-            .transpose()
-            .map_err(repository_error)
+        row.map(decode_user_row).transpose()
     }
 
     async fn create_user(&self, user: &User, external_id: &str) -> Result<(), ScimRepositoryError> {
@@ -589,7 +593,9 @@ struct GroupRecordRow {
 
 #[cfg(test)]
 mod tests {
-    use super::{repository_error, unique_conflict};
+    use super::{decode_user_row, repository_error, unique_conflict, UserRow};
+    use chrono::Utc;
+    use rustshare_core::domain::{DashboardConfig, UserId};
     use rustshare_core::services::ScimRepositoryError;
 
     #[test]
@@ -607,6 +613,36 @@ mod tests {
         assert!(matches!(
             repository_error(sqlx::Error::RowNotFound),
             ScimRepositoryError::Database(_)
+        ));
+    }
+
+    #[test]
+    fn invalid_user_theme_maps_to_database_error() {
+        let now = Utc::now();
+        let row = UserRow {
+            id: UserId::new_v4(),
+            username: "alice".to_string(),
+            display_name: "Alice".to_string(),
+            password_hash: "hash".to_string(),
+            email: "alice@example.com".to_string(),
+            is_admin: false,
+            storage_quota: 0,
+            theme: "Dark".to_string(),
+            created_at: now,
+            updated_at: now,
+            disabled_at: None,
+            name: None,
+            surname: None,
+            avatar_path: None,
+            email_sharing_enabled: true,
+            trash_retention_days: None,
+            tenant_id: uuid::Uuid::new_v4(),
+            dashboard_config: sqlx::types::Json(DashboardConfig::default()),
+        };
+
+        assert!(matches!(
+            decode_user_row(row),
+            Err(ScimRepositoryError::Database(_))
         ));
     }
 }

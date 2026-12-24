@@ -25,10 +25,27 @@ SQLX_FREE_DOMAINS = (
 )
 
 
+def normalized_package_name(name: str) -> str:
+    return name.strip().lower().replace("_", "-")
+
+
+def package_name_matches(candidate: object, forbidden: str) -> bool:
+    if not isinstance(candidate, str):
+        return False
+    normalized = normalized_package_name(candidate)
+    forbidden_name = normalized_package_name(forbidden)
+    if forbidden_name == "sqlx":
+        return normalized == "sqlx" or normalized.startswith("sqlx-")
+    return normalized == forbidden_name
+
+
 def import_pattern(name: str) -> re.Pattern[str]:
+    identifier = (
+        r"sqlx(?:_[A-Za-z0-9_]+)?" if name == "sqlx" else re.escape(name)
+    )
     return re.compile(
-        rf"\b{name}\s*::|\buse\b[^;]*\b{name}\b|"
-        rf"\bextern\s+crate\s+(?:r#)?{name}\b",
+        rf"\b(?:{identifier})\s*::|\buse\b[^;]*\b(?:{identifier})\b|"
+        rf"\bextern\s+crate\s+(?:r#)?(?:{identifier})\b",
     )
 
 
@@ -40,10 +57,13 @@ def has_dependency(value: object, workspace_dependencies: dict, package_name: st
             dependency, dict
         ):
             for name, config in dependency.items():
+                resolved = config
                 if isinstance(config, dict) and config.get("workspace"):
-                    config = workspace_dependencies.get(name, config)
-                if name == package_name or (
-                    isinstance(config, dict) and config.get("package") == package_name
+                    resolved = workspace_dependencies.get(name, config)
+                if package_name_matches(name, package_name):
+                    return True
+                if isinstance(resolved, dict) and package_name_matches(
+                    resolved.get("package"), package_name
                 ):
                     return True
         if has_dependency(dependency, workspace_dependencies, package_name):
@@ -302,13 +322,32 @@ def self_test() -> None:
         '[workspace.dependencies]\nclock = { package = "chrono", version = "0.4" }\n'
         'parser = { package = "mailparse", version = "0.17" }\n',
     ) == []
+    for dependency in (
+        'sqlx = "0.8"',
+        'sqlx-core = "0.8"',
+        'sqlx_core = "0.8"',
+        'sqlx-postgres = "0.8"',
+        'db = { package = "sqlx", version = "0.8" }',
+        'db = { package = "sqlx-core", version = "0.8" }',
+        'db = { package = "sqlx_postgres", version = "0.8" }',
+    ):
+        assert violations(
+            f"[dependencies]\n{dependency}\n",
+            {"src/lib.rs": "use chrono::Utc;"},
+        ) == ["rustshare-core/Cargo.toml declares sqlx"], dependency
     assert violations(
-        "[dependencies]\ndb = { package = \"sqlx\", version = \"0.8\" }\n",
+        "[dependencies]\ndb.workspace = true\n",
         {"src/lib.rs": "use chrono::Utc;"},
+        '[workspace.dependencies]\ndb = { package = "sqlx_postgres", version = "0.8" }\n',
     ) == ["rustshare-core/Cargo.toml declares sqlx"]
     for source in (
         "let _ = sqlx::query!(\"SELECT 1\");",
         "use sqlx::PgPool;",
+        "let _ = sqlx_core::query!(\"SELECT 1\");",
+        "use sqlx_core::FromRow;",
+        "use ::sqlx_postgres::PgPool;",
+        "pub extern crate sqlx_macros as parser;",
+        "use {sqlx_core as parser};",
     ):
         assert violations(
             '[dependencies]\nchrono = "1"\n', {"src/lib.rs": source}
@@ -391,6 +430,8 @@ def self_test() -> None:
             "#[derive(Debug, sqlx::FromRow)] pub struct Record;",
             "use sqlx::FromRow; #[derive(FromRow)] pub struct Record;",
             "use sqlx as db; #[derive(db::FromRow)] pub struct Record;",
+            "#[derive(Debug, sqlx_core::FromRow)] pub struct Record;",
+            "use sqlx_postgres::FromRow; #[derive(FromRow)] pub struct Record;",
         ):
             assert violations("", {path: source}) == [f"{path} depends on SQLx"], source
     scim_v2_service = "backend/crates/core/src/services/scim_v2_service.rs"

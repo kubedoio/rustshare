@@ -34,12 +34,24 @@ impl NotificationRow {
         let notification_type = self
             .notification_type
             .parse::<NotificationType>()
-            .map_err(|error| decode_error(format!("invalid notification type: {error}")))?;
+            .ok()
+            .filter(|parsed| parsed.to_string() == self.notification_type)
+            .ok_or_else(|| {
+                decode_error(format!(
+                    "invalid notification type `{}`",
+                    self.notification_type
+                ))
+            })?;
         let resource_type = self
             .resource_type
             .parse::<ResourceType>()
-            .map_err(|error| {
-                decode_error(format!("invalid notification resource type: {error}"))
+            .ok()
+            .filter(|parsed| parsed.to_string() == self.resource_type)
+            .ok_or_else(|| {
+                decode_error(format!(
+                    "invalid notification resource type `{}`",
+                    self.resource_type
+                ))
             })?;
 
         Ok(Notification {
@@ -417,6 +429,43 @@ mod tests {
         assert!(!notification.read);
         assert_eq!(notification.created_at, created_at);
         assert_eq!(notification.tenant_id, tenant_id);
+    }
+
+    #[test]
+    fn notification_row_rejects_non_canonical_enum_values() {
+        let mut row = NotificationRow {
+            id: NotificationId::new_v4(),
+            user_id: UserId::new_v4(),
+            notification_type: "share_received".to_string(),
+            title: "Title".to_string(),
+            message: "Message".to_string(),
+            resource_id: Uuid::new_v4(),
+            resource_type: "file".to_string(),
+            action_url: None,
+            read: false,
+            created_at: Utc::now(),
+            tenant_id: Uuid::new_v4(),
+        };
+        for invalid in [
+            "ShareReceived",
+            "SHARE_RECEIVED",
+            "share-received",
+            " unknown ",
+        ] {
+            row.notification_type = invalid.to_string();
+            assert!(
+                matches!(row.clone().into_domain(), Err(sqlx::Error::Decode(_))),
+                "{invalid:?}"
+            );
+        }
+        row.notification_type = "share_received".to_string();
+        for invalid in ["File", "FILE", " file", "unknown"] {
+            row.resource_type = invalid.to_string();
+            assert!(
+                matches!(row.clone().into_domain(), Err(sqlx::Error::Decode(_))),
+                "{invalid:?}"
+            );
+        }
     }
 
     #[test]
