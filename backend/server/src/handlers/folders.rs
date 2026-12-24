@@ -804,6 +804,27 @@ fn is_hidden_kanban_file(name: &str) -> bool {
     ) || name.ends_with(".editor.json")
 }
 
+fn sanitize_zip_component(name: &str) -> Option<&str> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains(':')
+        || name.contains('\0')
+    {
+        None
+    } else {
+        Some(name)
+    }
+}
+
+fn folder_zip_entry_path(root_name: &str, relative_path: &str) -> Option<String> {
+    let root = sanitize_zip_component(root_name)?;
+    let rel = sanitize_zip_path(relative_path)?;
+    Some(format!("{root}/{rel}"))
+}
+
 /// Sanitize a path for use in a zip archive, preventing zip-slip attacks.
 fn sanitize_zip_path(path: &str) -> Option<String> {
     let mut components = Vec::new();
@@ -811,10 +832,7 @@ fn sanitize_zip_path(path: &str) -> Option<String> {
         if component.is_empty() {
             continue;
         }
-        if component == ".." {
-            return None;
-        }
-        components.push(component);
+        components.push(sanitize_zip_component(component)?);
     }
     if components.is_empty() {
         None
@@ -904,6 +922,9 @@ pub async fn download_folder(
 
     // 5. Collect object keys before entering spawn_blocking
     let folder_name = folder.name.clone();
+    let root_zip_name = sanitize_zip_component(&folder_name)
+        .ok_or_else(|| AppError::bad_request("Folder name cannot be used as a ZIP root"))?
+        .to_string();
     let folder_path = folder.path.clone();
     let mut entries: Vec<(String, String)> = Vec::new();
 
@@ -914,21 +935,16 @@ pub async fn download_folder(
             .unwrap_or(&file.path)
             .trim_start_matches('/');
 
-        let sanitized = match sanitize_zip_path(relative_path) {
-            Some(s) => s,
-            None => {
-                tracing::warn!(path = %relative_path, "Skipping file with invalid path containing ..");
-                continue;
-            }
+        let Some(zip_path) = folder_zip_entry_path(&root_zip_name, relative_path) else {
+            tracing::warn!(path = %relative_path, "Skipping file with invalid path containing ..");
+            continue;
         };
-
-        let zip_path = format!("{}/{}", folder_name, sanitized);
         let storage_key = format!("blobs/{}", file.content_hash);
         entries.push((zip_path, storage_key));
     }
 
     // 6. Build zip in a blocking task
-    let zip_root_name = folder_name.clone();
+    let zip_root_name = root_zip_name.clone();
     let object_store = state.object_store.clone();
     let runtime_handle = tokio::runtime::Handle::current();
 
@@ -1027,6 +1043,36 @@ pub async fn download_folder(
 #[cfg(test)]
 mod zip_download_tests {
     use super::*;
+
+    #[test]
+    fn rejects_parent_directory_as_zip_root() {
+        assert_eq!(folder_zip_entry_path("..", "a.txt"), None);
+    }
+
+    #[test]
+    fn rejects_drive_and_backslash_zip_roots() {
+        assert_eq!(folder_zip_entry_path("C:", "a.txt"), None);
+        assert_eq!(folder_zip_entry_path("evil\\root", "a.txt"), None);
+    }
+
+    #[test]
+    fn rejects_unsafe_relative_zip_components() {
+        assert_eq!(sanitize_zip_path("sub\\..\\evil.txt"), None);
+        assert_eq!(sanitize_zip_path("C:/evil.txt"), None);
+        assert_eq!(sanitize_zip_path("./a.txt"), None);
+    }
+
+    #[test]
+    fn preserves_valid_unicode_and_spaced_zip_roots() {
+        assert_eq!(
+            folder_zip_entry_path("my folder", "sub/a.txt"),
+            Some("my folder/sub/a.txt".to_string())
+        );
+        assert_eq!(
+            folder_zip_entry_path("Mémo", "sub/a.txt"),
+            Some("Mémo/sub/a.txt".to_string())
+        );
+    }
 
     #[tokio::test]
     async fn writes_all_stream_chunks_to_zip_entry() {
