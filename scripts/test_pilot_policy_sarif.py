@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Offline contract tests for Pilot policy Trivy SARIF publication."""
 
+import json
+import stat
+import subprocess
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -17,6 +22,72 @@ class PilotPolicySarifTest(unittest.TestCase):
         self.policy_step = self.job.split("      - name: Enforce exact-image vulnerability policy", 1)[1].split(
             "\n      - name:", 1
         )[0]
+        sarif_start = self.policy_step.index('          sarif_work=""')
+        guard_marker = '          [[ "${policy_status}" -eq 0 ]] || {'
+        guard_start = self.policy_step.index(guard_marker, sarif_start)
+        guard_end = self.policy_step.index("\n          }", guard_start) + len("\n          }")
+        self.sarif_snippet = textwrap.dedent(self.policy_step[sarif_start:guard_start])
+        self.policy_guard = textwrap.dedent(self.policy_step[guard_start:guard_end])
+
+    def run_sarif_block(self, policy_status, docker_mode, include_guard=False, snippet=None, guard=None):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        temp_dir = Path(temp.name)
+        runner_temp = temp_dir / "runner-temp"
+        runner_temp.mkdir()
+        github_output = temp_dir / "github-output"
+        sarif_output = runner_temp / "trivy-policy.sarif"
+        bin_dir = temp_dir / "bin"
+        bin_dir.mkdir()
+        docker = bin_dir / "docker"
+        docker.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "args = sys.argv[1:]\n"
+            "if 'convert' not in args:\n"
+            "    sys.exit(90)\n"
+            "mode = os.environ['STUB_DOCKER_MODE']\n"
+            "if mode == 'fail':\n"
+            "    sys.exit(42)\n"
+            "output = args[args.index('--output') + 1]\n"
+            "mount = next(args[index + 1] for index, arg in enumerate(args) if arg == '-v' and args[index + 1].endswith(':/work'))\n"
+            "host_output = mount[:-len(':/work')] + output[len('/work'):]\n"
+            "if mode == 'invalid':\n"
+            "    with open(host_output, 'w') as stream:\n"
+            "        stream.write('not valid SARIF\\n')\n"
+            "elif mode == 'valid':\n"
+            "    report = {'version': '2.1.0', 'runs': [{'tool': {'driver': {'name': 'Trivy'}}, 'results': []}]}\n"
+            "    with open(host_output, 'w') as stream:\n"
+            "        json.dump(report, stream)\n"
+            "else:\n"
+            "    sys.exit(91)\n"
+        )
+        docker.chmod(0o755)
+        env = {
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "HOME": temp.name,
+            "RUNNER_TEMP": str(runner_temp),
+            "GITHUB_OUTPUT": str(github_output),
+            "SARIF_OUTPUT": str(sarif_output),
+            "TRIVY_IMAGE": "aquasec/trivy@test",
+            "STUB_DOCKER_MODE": docker_mode,
+            "policy_status": str(policy_status),
+        }
+        script = "set -euo pipefail\n" + (self.sarif_snippet if snippet is None else snippet)
+        if include_guard:
+            script += self.policy_guard if guard is None else guard
+        result = subprocess.run(
+            ["bash", "-c", script],
+            cwd=temp.name,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        return result, runner_temp, github_output, sarif_output
+
+    def assert_no_sarif_ready(self, github_output):
+        output = github_output.read_text() if github_output.exists() else ""
+        self.assertNotIn("sarif_ready=true", output)
 
     def test_pilot_compose_smoke_has_security_events_write_permission(self):
         permissions = self.job.split("    permissions:", 1)[1].split("    steps:", 1)[0]
@@ -41,9 +112,54 @@ class PilotPolicySarifTest(unittest.TestCase):
         self.assertIn(upload_marker, self.job)
         upload_step = self.job.split(upload_marker, 1)[1].split("\n      - name:", 1)[0]
         self.assertIn("if: always() && steps.scan-policy.outputs.sarif_ready == 'true'", upload_step)
-        self.assertIn("upload-sarif@", upload_step)
+        self.assertIn("uses: github/codeql-action/upload-sarif@v4.39.5", upload_step)
         self.assertIn("sarif_file: ${{ runner.temp }}/trivy-policy.sarif", upload_step)
         self.assertIn("category: pilot-policy", upload_step)
+
+    def test_core_only_runbook_uses_init_subcommand(self):
+        runbook = (ROOT / "docs/runbooks/backup-restore.md").read_text()
+        self.assertIn("elembra.sh init --core-only", runbook)
+        self.assertNotIn("elembra.sh --core-only", runbook)
+
+    def test_sarif_failure_after_passing_policy_exits_one(self):
+        result, _, github_output, _ = self.run_sarif_block(policy_status=0, docker_mode="fail")
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assert_no_sarif_ready(github_output)
+
+    def test_sarif_failure_preserves_original_policy_failure(self):
+        result, _, github_output, _ = self.run_sarif_block(policy_status=7, docker_mode="fail")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("preserving the policy failure", result.stderr)
+        self.assert_no_sarif_ready(github_output)
+
+        guarded_result, _, guarded_output, _ = self.run_sarif_block(
+            policy_status=7, docker_mode="fail", include_guard=True
+        )
+        self.assertEqual(guarded_result.returncode, 7, guarded_result.stderr)
+        self.assert_no_sarif_ready(guarded_output)
+
+    def test_invalid_sarif_after_passing_policy_is_rejected(self):
+        result, _, github_output, sarif_output = self.run_sarif_block(
+            policy_status=0, docker_mode="invalid"
+        )
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assert_no_sarif_ready(github_output)
+        self.assertFalse(sarif_output.exists())
+
+    def test_valid_sarif_is_published_and_work_dir_is_cleaned(self):
+        result, runner_temp, github_output, sarif_output = self.run_sarif_block(
+            policy_status=0, docker_mode="valid"
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("sarif_ready=true", github_output.read_text())
+        self.assertTrue(sarif_output.is_file())
+        self.assertIsInstance(json.loads(sarif_output.read_text())["runs"], list)
+        self.assertTrue(stat.S_IMODE(sarif_output.stat().st_mode) & 0o444)
+        self.assertEqual(list(runner_temp.glob("trivy-sarif.*")), [])
 
     def test_workflow_yaml_contains_permission_and_upload_step(self):
         try:

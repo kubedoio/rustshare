@@ -93,7 +93,7 @@ bundle by default, includes deployment secrets and the local RustFS override
 when present, encrypts the archive to an age **public recipient**, uploads it
 under the fixed `elembra/` prefix, and uploads a SHA-256 sidecar. The default
 mode fails closed if `.elembra/chat.env` or another required Chat deployment
-file is missing. Core-only deployments (`elembra.sh --core-only`) must set
+file is missing. Core-only deployments (`elembra.sh init --core-only`) must set
 `ELEMBRA_BACKUP_WITH_CHAT=false` in `/etc/elembra/offsite-backup.env` before
 enabling `elembra-offsite-backup.timer`; core-only backups omit Buzz state and
 Chat secrets. AWS CLI v2 requests S3
