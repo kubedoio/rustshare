@@ -103,7 +103,7 @@ fi
 if [[ -f "${PROJECT_ROOT}/.elembra/rustfs-kms.override.yml" ]]; then
 	secret_files+=(.elembra/rustfs-kms.override.yml)
 fi
-tar -czf - \
+tar --mode='go-rwx' -czf - \
 	-C "${bundle_root}" "${timestamp}" \
 	-C "${PROJECT_ROOT}" "${secret_files[@]}" \
 	| age --recipient "${ELEMBRA_BACKUP_AGE_RECIPIENT}" >"${encrypted}"

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline contract tests for Elembra offsite backup chat/core modes."""
 
+import os
 import shutil
 import subprocess
 import tarfile
@@ -21,6 +22,7 @@ class OffsiteBackupModeTest(unittest.TestCase):
         scripts.mkdir(parents=True)
         shutil.copy2(ROOT / "scripts/elembra-offsite-backup.sh", scripts / "elembra-offsite-backup.sh")
         (self.project / ".env").write_text("POSTGRES_USER=test\n")
+        os.chmod(self.project / ".env", 0o644)
 
         self.log_dir = Path(self.tmp.name) / "logs"
         self.log_dir.mkdir()
@@ -74,8 +76,10 @@ class OffsiteBackupModeTest(unittest.TestCase):
     def write_chat_files(self):
         (self.project / ".elembra").mkdir(exist_ok=True)
         (self.project / ".elembra/chat.env").write_text("CHAT_SECRET=test\n")
+        os.chmod(self.project / ".elembra/chat.env", 0o644)
         (self.project / "config").mkdir(exist_ok=True)
         (self.project / "config/buzz-compatibility.env").write_text("BUZZ_SECRET=test\n")
+        os.chmod(self.project / "config/buzz-compatibility.env", 0o644)
 
     def run_backup(self, include_chat=None):
         env = self.env.copy()
@@ -116,6 +120,30 @@ class OffsiteBackupModeTest(unittest.TestCase):
         self.assertTrue(
             {".env", "config/buzz-compatibility.env", ".elembra/chat.env"}.issubset(self.tar_members())
         )
+
+    def test_archived_secret_files_strip_group_and_other_permissions(self):
+        for include_chat in (True, False):
+            with self.subTest(include_chat=include_chat):
+                if include_chat:
+                    self.write_chat_files()
+                    secrets = (".env", "config/buzz-compatibility.env", ".elembra/chat.env")
+                else:
+                    (self.project / ".elembra/chat.env").unlink()
+                    (self.project / "config/buzz-compatibility.env").unlink()
+                    secrets = (".env",)
+
+                result = self.run_backup(include_chat="true" if include_chat else "false")
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with tarfile.open(self.log_dir / "plain.tar") as archive:
+                    members = {member.name: member for member in archive.getmembers()}
+                for secret in secrets:
+                    member = members[secret]
+                    self.assertEqual(member.mode & 0o077, 0, secret)
+                    self.assertNotEqual(member.mode & 0o400, 0, secret)
+                for member in members.values():
+                    if member.isdir() and member.name.rstrip("/") == "20261224T000000Z":
+                        self.assertEqual(member.mode & 0o077, 0, member.name)
 
     def test_core_only_mode_runs_without_chat_files_and_excludes_chat_secrets(self):
         result = self.run_backup(include_chat="false")
