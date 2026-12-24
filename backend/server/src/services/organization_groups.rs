@@ -869,3 +869,257 @@ pub(crate) async fn list_groups(
     };
     Ok((total, groups))
 }
+
+pub(crate) type OrganizationAdminGroupDetailRow = (
+    Uuid,
+    String,
+    Option<String>,
+    Option<chrono::DateTime<chrono::Utc>>,
+);
+pub(crate) type OrganizationAdminMemberRow = (Uuid, String, String, chrono::DateTime<chrono::Utc>);
+pub(crate) type OrganizationAdminGroupInsertRow = (
+    Uuid,
+    String,
+    Option<String>,
+    chrono::DateTime<chrono::Utc>,
+    chrono::DateTime<chrono::Utc>,
+);
+pub(crate) type OrganizationAdminGroupUpdateRow = (
+    Uuid,
+    String,
+    Option<String>,
+    chrono::DateTime<chrono::Utc>,
+    chrono::DateTime<chrono::Utc>,
+    Option<chrono::DateTime<chrono::Utc>>,
+    i64,
+);
+
+pub(crate) enum OrganizationAdminGroupWriteError {
+    Database(sqlx::Error),
+    NameConflict,
+}
+
+impl From<sqlx::Error> for OrganizationAdminGroupWriteError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+fn organization_admin_group_write_error(error: sqlx::Error) -> OrganizationAdminGroupWriteError {
+    if is_group_name_conflict(&error) {
+        OrganizationAdminGroupWriteError::NameConflict
+    } else {
+        OrganizationAdminGroupWriteError::Database(error)
+    }
+}
+
+pub(crate) enum OrganizationAdminGroupUpdateOutcome {
+    Updated {
+        row: OrganizationAdminGroupUpdateRow,
+        archive_changed: bool,
+        targets: Vec<GroupShareTarget>,
+    },
+    NotFound,
+    EmptyName,
+}
+
+pub(crate) enum OrganizationAdminGroupDeleteOutcome {
+    Deleted(Vec<GroupShareTarget>),
+    NotFound,
+}
+
+pub(crate) async fn get_organization_admin_group(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    group_id: Uuid,
+    search: &Option<String>,
+    limit: i64,
+    offset: i64,
+) -> Result<
+    Option<(
+        OrganizationAdminGroupDetailRow,
+        i64,
+        Vec<OrganizationAdminMemberRow>,
+    )>,
+    sqlx::Error,
+> {
+    let row = sqlx::query_as::<_, OrganizationAdminGroupDetailRow>(
+        "SELECT id,name,description,archived_at FROM user_groups WHERE id=$1 AND tenant_id=$2",
+    )
+    .bind(group_id)
+    .bind(tenant_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let (total, members) =
+        organization_admin_members(pool, tenant_id, group_id, search, limit, offset).await?;
+    Ok(Some((row, total, members)))
+}
+
+async fn organization_admin_members(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    group_id: Uuid,
+    search: &Option<String>,
+    limit: i64,
+    offset: i64,
+) -> Result<(i64, Vec<OrganizationAdminMemberRow>), sqlx::Error> {
+    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM group_members m JOIN users u ON u.id=m.user_id WHERE m.group_id=$1 AND u.tenant_id=$2 AND ($3::text IS NULL OR u.username ILIKE $3 OR u.email ILIKE $3)")
+        .bind(group_id).bind(tenant_id).bind(search).fetch_one(pool).await?;
+    let members = if offset >= total {
+        Vec::new()
+    } else {
+        sqlx::query_as::<_, OrganizationAdminMemberRow>("SELECT u.id,u.username,u.email,m.added_at FROM group_members m JOIN users u ON u.id=m.user_id WHERE m.group_id=$1 AND u.tenant_id=$2 AND ($3::text IS NULL OR u.username ILIKE $3 OR u.email ILIKE $3) ORDER BY m.added_at,u.id LIMIT $4 OFFSET $5")
+            .bind(group_id).bind(tenant_id).bind(search).bind(limit).bind(offset).fetch_all(pool).await?
+    };
+    Ok((total, members))
+}
+
+pub(crate) async fn list_organization_admin_group_members(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    group_id: Uuid,
+    search: &Option<String>,
+    limit: i64,
+    offset: i64,
+) -> Result<Option<(i64, Vec<OrganizationAdminMemberRow>)>, sqlx::Error> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_groups WHERE id=$1 AND tenant_id=$2)")
+            .bind(group_id)
+            .bind(tenant_id)
+            .fetch_one(pool)
+            .await?;
+    if !exists {
+        return Ok(None);
+    }
+    organization_admin_members(pool, tenant_id, group_id, search, limit, offset)
+        .await
+        .map(Some)
+}
+
+pub(crate) async fn create_organization_admin_group(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    actor_id: Uuid,
+    name: &str,
+    description: &Option<String>,
+    correlation_id: Option<&str>,
+) -> Result<OrganizationAdminGroupInsertRow, OrganizationAdminGroupWriteError> {
+    let mut tx = pool.begin().await?;
+    let row = sqlx::query_as::<_, OrganizationAdminGroupInsertRow>("INSERT INTO user_groups(id,name,description,created_by,tenant_id) VALUES(gen_random_uuid(),$1,$2,$3,$4) RETURNING id,name,description,created_at,updated_at").bind(name).bind(description).bind(actor_id).bind(tenant_id).fetch_one(&mut *tx).await.map_err(organization_admin_group_write_error)?;
+    insert_scoped_admin_action(
+        &mut tx,
+        tenant_id,
+        actor_id,
+        "group.created",
+        Some("group"),
+        Some(row.0),
+        json!({"name":row.1}),
+        correlation_id,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn update_organization_admin_group(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    actor_id: Uuid,
+    group_id: Uuid,
+    name: Option<String>,
+    description: Option<Option<String>>,
+    archived: Option<bool>,
+    correlation_id: Option<&str>,
+) -> Result<OrganizationAdminGroupUpdateOutcome, OrganizationAdminGroupWriteError> {
+    let mut tx = pool.begin().await?;
+    let current = sqlx::query_as::<_, (String, Option<String>, Option<chrono::DateTime<chrono::Utc>>)>(
+        "SELECT name,description,archived_at FROM user_groups WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
+    )
+    .bind(group_id)
+    .bind(tenant_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(current) = current else {
+        return Ok(OrganizationAdminGroupUpdateOutcome::NotFound);
+    };
+    let name = name.unwrap_or(current.0);
+    if name.trim().is_empty() {
+        return Ok(OrganizationAdminGroupUpdateOutcome::EmptyName);
+    }
+    let description = description.unwrap_or(current.1);
+    let archive_changed = archived.is_some_and(|archived| archived != current.2.is_some());
+    let targets = if archive_changed {
+        capture_group_share_targets(&mut tx, group_id).await?
+    } else {
+        Vec::new()
+    };
+    let row = sqlx::query_as::<_, OrganizationAdminGroupUpdateRow>("UPDATE user_groups g SET name=$3,description=$4,archived_at=CASE WHEN $5::boolean IS NULL THEN g.archived_at WHEN $5 THEN now() ELSE NULL END,updated_at=now() WHERE g.id=$1 AND g.tenant_id=$2 RETURNING g.id,g.name,g.description,g.created_at,g.updated_at,g.archived_at,(SELECT count(*) FROM group_members m JOIN users u ON u.id=m.user_id AND u.tenant_id=$2 WHERE m.group_id=g.id)").bind(group_id).bind(tenant_id).bind(name).bind(description).bind(archived).fetch_one(&mut *tx).await.map_err(organization_admin_group_write_error)?;
+    let action = if archive_changed {
+        if archived == Some(true) {
+            "group.archived"
+        } else {
+            "group.restored"
+        }
+    } else {
+        "group.updated"
+    };
+    insert_scoped_admin_action(
+        &mut tx,
+        tenant_id,
+        actor_id,
+        action,
+        Some("group"),
+        Some(group_id),
+        json!({"name":row.1,"archived":row.5.is_some()}),
+        correlation_id,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(OrganizationAdminGroupUpdateOutcome::Updated {
+        row,
+        archive_changed,
+        targets,
+    })
+}
+
+pub(crate) async fn delete_organization_admin_group(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    actor_id: Uuid,
+    group_id: Uuid,
+    correlation_id: Option<&str>,
+) -> Result<OrganizationAdminGroupDeleteOutcome, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let name: Option<String> =
+        sqlx::query_scalar("SELECT name FROM user_groups WHERE id=$1 AND tenant_id=$2 FOR UPDATE")
+            .bind(group_id)
+            .bind(tenant_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(name) = name else {
+        return Ok(OrganizationAdminGroupDeleteOutcome::NotFound);
+    };
+    let targets = capture_group_share_targets(&mut tx, group_id).await?;
+    sqlx::query("DELETE FROM user_groups WHERE id=$1 AND tenant_id=$2")
+        .bind(group_id)
+        .bind(tenant_id)
+        .execute(&mut *tx)
+        .await?;
+    insert_scoped_admin_action(
+        &mut tx,
+        tenant_id,
+        actor_id,
+        "group.deleted",
+        Some("group"),
+        Some(group_id),
+        json!({"name":name}),
+        correlation_id,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(OrganizationAdminGroupDeleteOutcome::Deleted(targets))
+}

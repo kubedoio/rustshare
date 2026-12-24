@@ -370,3 +370,31 @@ pub(crate) async fn revoke_for_scim_lifecycle(
 ) -> Result<(), sqlx::Error> {
     revoke_for_lifecycle(tx, tenant_id, None, user_id, "scim", correlation_id).await
 }
+
+pub(crate) type OrganizationAdminAuditRow = (
+    Uuid,
+    Option<Uuid>,
+    chrono::DateTime<chrono::Utc>,
+    String,
+    Option<String>,
+    Option<Uuid>,
+    Option<serde_json::Value>,
+);
+
+pub(crate) async fn list_organization_admin_audit(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    limit: i64,
+    offset: i64,
+) -> Result<(i64, Vec<OrganizationAdminAuditRow>), sqlx::Error> {
+    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admin_actions WHERE tenant_id=$1 AND (action_type LIKE 'group.%' OR action_type LIKE 'organization_admin.%')")
+        .bind(tenant_id)
+        .fetch_one(pool)
+        .await?;
+    let rows = if offset >= total {
+        Vec::new()
+    } else {
+        sqlx::query_as::<_, OrganizationAdminAuditRow>("SELECT id,COALESCE(actor_principal_id,actor_id),performed_at,action_type,target_type,target_id,detail FROM admin_actions WHERE tenant_id=$1 AND (action_type LIKE 'group.%' OR action_type LIKE 'organization_admin.%') ORDER BY performed_at DESC,id DESC LIMIT $2 OFFSET $3").bind(tenant_id).bind(limit).bind(offset).fetch_all(pool).await?
+    };
+    Ok((total, rows))
+}

@@ -1153,6 +1153,32 @@ async fn organization_admin_http_scope_and_immediate_revocation() {
     )
     .await;
     assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+    let (status, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/organization-admin/groups/{group_id}/members"),
+        &foreign_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+    let (status, _) = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/organization-admin/groups/{group_id}"),
+        &foreign_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+    assert!(sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM user_groups WHERE id=$1 AND tenant_id=$2)"
+    )
+    .bind(group_id)
+    .bind(tenant)
+    .fetch_one(&pool)
+    .await
+    .expect("cross-tenant delete leaves the local group intact"));
     let (status, archived_group) = send_json(
         &app,
         "PATCH",
@@ -1313,6 +1339,17 @@ async fn organization_admin_http_scope_and_immediate_revocation() {
         .unwrap()
         .iter()
         .any(|e| e["action_type"] == "group.deleted"));
+    let group_audit_attribution: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT tenant_id,actor_principal_id FROM admin_actions WHERE target_id=$1 AND action_type LIKE 'group.%'",
+    )
+    .bind(group_id)
+    .fetch_all(&pool)
+    .await
+    .expect("group lifecycle audit attribution");
+    assert!(!group_audit_attribution.is_empty());
+    assert!(group_audit_attribution
+        .iter()
+        .all(|attribution| *attribution == (tenant, org_admin)));
 
     sqlx::query("UPDATE users SET disabled_at=now() WHERE id=$1")
         .bind(org_admin)

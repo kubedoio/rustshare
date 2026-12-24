@@ -2,9 +2,11 @@
 
 use crate::services::organization_administrators::insert_scoped_admin_action;
 use chrono::{DateTime, Utc};
+use rand::Rng;
 use serde_json::json;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
+use validator::Validate;
 
 const RESEND_STALE_AFTER_MINUTES: i64 = 5;
 
@@ -484,5 +486,370 @@ fn invitation_status(invitation: &InvitationRow) -> String {
         "pending".to_string()
     } else {
         "sent".to_string()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct BulkInviteInput<'a> {
+    pub(crate) email: &'a str,
+    pub(crate) display_name: &'a str,
+    pub(crate) group_ids: &'a [Uuid],
+}
+
+#[derive(sqlx::FromRow)]
+struct PendingBulkInvite {
+    tenant_id: Uuid,
+    id: Uuid,
+    bulk_delivery_attempted_at: Option<DateTime<Utc>>,
+    bulk_delivery_status: String,
+    recipient_display_name: Option<String>,
+}
+
+pub(crate) struct PreparedBulkInvite {
+    pub(crate) invite_id: Uuid,
+    pub(crate) token: String,
+    pub(crate) is_new: bool,
+}
+
+#[derive(Debug)]
+pub(crate) enum BulkInviteApplyError {
+    Database(sqlx::Error),
+    GroupsUnavailable,
+    InvitationNotRetryable,
+    PendingDetailsMismatch,
+    Commit(sqlx::Error),
+}
+
+impl BulkInviteApplyError {
+    pub(crate) fn commit_attempted(&self) -> bool {
+        matches!(self, Self::Commit(_))
+    }
+}
+
+impl From<sqlx::Error> for BulkInviteApplyError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+#[derive(Validate)]
+struct BulkInviteEmail<'a> {
+    #[validate(email)]
+    email: &'a str,
+}
+
+pub(crate) fn bulk_invite_input_error(
+    email: &str,
+    display_name: &str,
+    group_ids: &[Uuid],
+) -> Option<&'static str> {
+    let normalized_email = email.trim().to_ascii_lowercase();
+    if (BulkInviteEmail { email }).validate().is_err() || normalized_email.len() > 255 {
+        return Some("invalid_email");
+    }
+    if display_name.trim().is_empty()
+        || display_name.len() > 255
+        || display_name.chars().any(char::is_control)
+    {
+        return Some("invalid_display_name");
+    }
+    if group_ids.len() > 20 {
+        return Some("too_many_groups");
+    }
+    let mut groups = group_ids.to_vec();
+    groups.sort_unstable();
+    groups.dedup();
+    if groups.len() != group_ids.len() {
+        return Some("duplicate_group");
+    }
+    None
+}
+
+pub(crate) async fn validate_bulk_invite_persistence(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    input: BulkInviteInput<'_>,
+) -> Result<&'static str, sqlx::Error> {
+    let email = input.email.trim().to_ascii_lowercase();
+    let group_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM user_groups WHERE tenant_id=$1 AND id=ANY($2) AND archived_at IS NULL")
+            .bind(tenant_id)
+            .bind(input.group_ids)
+            .fetch_one(&mut *conn)
+            .await?;
+    if group_count != input.group_ids.len() as i64 {
+        return Ok("group_unavailable");
+    }
+
+    let (local_user, any_user): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS(SELECT 1 FROM users WHERE tenant_id=$1 AND (lower(email)=lower($2) OR lower(username)=lower($2))), EXISTS(SELECT 1 FROM users WHERE lower(email)=lower($2) OR lower(username)=lower($2))",
+    )
+    .bind(tenant_id)
+    .bind(&email)
+    .fetch_one(&mut *conn)
+    .await?;
+    if local_user {
+        return Ok("already_exists");
+    }
+    if any_user {
+        return Ok("identifier_unavailable");
+    }
+
+    let pending: Option<PendingBulkInvite> =
+        sqlx::query_as("SELECT tenant_id,id,bulk_delivery_attempted_at,bulk_delivery_status,recipient_display_name FROM invite_tokens WHERE lower(recipient_email)=lower($1) AND used_at IS NULL AND revoked_at IS NULL AND expires_at>now() ORDER BY created_at DESC LIMIT 1")
+            .bind(&email)
+            .fetch_optional(&mut *conn)
+            .await?;
+    if let Some(pending) = pending {
+        if pending.tenant_id != tenant_id {
+            return Ok("identifier_unavailable");
+        }
+        if let Some(display_name) = pending.recipient_display_name {
+            let mut assigned: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT group_id FROM invite_token_group_assignments WHERE invite_token_id=$1",
+            )
+            .bind(pending.id)
+            .fetch_all(&mut *conn)
+            .await?;
+            let mut requested = input.group_ids.to_vec();
+            assigned.sort_unstable();
+            requested.sort_unstable();
+            if display_name != input.display_name.trim() || assigned != requested {
+                return Ok("pending_invite_mismatch");
+            }
+        } else if !input.group_ids.is_empty() {
+            return Ok("pending_invite_mismatch");
+        }
+        return Ok(match pending.bulk_delivery_status.as_str() {
+            "failed" => "delivery_retry",
+            "sending"
+                if pending
+                    .bulk_delivery_attempted_at
+                    .is_some_and(|at| at < Utc::now() - chrono::Duration::minutes(5)) =>
+            {
+                "delivery_retry"
+            }
+            "sending" => "delivery_pending",
+            _ => "already_pending",
+        });
+    }
+    Ok("ready")
+}
+
+pub(crate) async fn active_bulk_invite_workflow(
+    pool: &PgPool,
+) -> Result<Option<(Uuid, Option<String>, Option<String>)>, sqlx::Error> {
+    sqlx::query_as::<_, (Uuid, Option<String>, Option<String>)>(
+        "SELECT id, subject, body FROM workflows WHERE key='invite_email' AND status='active'",
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+pub(crate) async fn bulk_invite_sender_name(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    actor_id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT display_name FROM users WHERE id=$1 AND tenant_id=$2")
+        .bind(actor_id)
+        .bind(tenant_id)
+        .fetch_optional(pool)
+        .await
+}
+
+pub(crate) async fn prepare_bulk_invite(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    actor_id: Uuid,
+    input: BulkInviteInput<'_>,
+    workflow_id: Uuid,
+    row_index: usize,
+    correlation_id: Option<&str>,
+) -> Result<Result<PreparedBulkInvite, &'static str>, BulkInviteApplyError> {
+    let email = input.email.trim().to_ascii_lowercase();
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended(lower($1), 331))")
+        .bind(&email)
+        .execute(&mut *tx)
+        .await?;
+    let outcome = if let Some(outcome) =
+        bulk_invite_input_error(input.email, input.display_name, input.group_ids)
+    {
+        outcome
+    } else {
+        validate_bulk_invite_persistence(&mut tx, tenant_id, input).await?
+    };
+    if !matches!(outcome, "ready" | "delivery_retry") {
+        tx.commit().await?;
+        return Ok(Err(outcome));
+    }
+
+    let prepared = if outcome == "ready" {
+        let mut token_bytes = [0u8; 32];
+        rand::rng().fill_bytes(&mut token_bytes);
+        let token = hex::encode(token_bytes);
+        let invite_id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO invite_tokens (id, tenant_id, token, sender_id, recipient_email, recipient_display_name, workflow_id, expires_at, bulk_delivery_status, bulk_delivery_attempted_at) VALUES ($1,$2,$3,$4,$5,$6,$7,now()+interval '7 days','sending',now())",
+        )
+        .bind(invite_id)
+        .bind(tenant_id)
+        .bind(&token)
+        .bind(actor_id)
+        .bind(&email)
+        .bind(input.display_name.trim())
+        .bind(workflow_id)
+        .execute(&mut *tx)
+        .await?;
+        let assigned = sqlx::query(
+            "INSERT INTO invite_token_group_assignments (invite_token_id,group_id) SELECT $1,g.id FROM user_groups g WHERE g.tenant_id=$2 AND g.id=ANY($3) AND g.archived_at IS NULL",
+        )
+        .bind(invite_id)
+        .bind(tenant_id)
+        .bind(input.group_ids)
+        .execute(&mut *tx)
+        .await?;
+        if assigned.rows_affected() != input.group_ids.len() as u64 {
+            return Err(BulkInviteApplyError::GroupsUnavailable);
+        }
+        let expired_invite_count: i64 = sqlx::query_scalar(
+            "WITH expired AS (UPDATE invite_tokens SET revoked_at=now() WHERE tenant_id=$2 AND lower(recipient_email)=lower($1) AND used_at IS NULL AND revoked_at IS NULL AND expires_at<=now() RETURNING id), removed_assignments AS (DELETE FROM invite_token_group_assignments a USING expired e WHERE a.invite_token_id=e.id RETURNING a.invite_token_id) SELECT count(*) FROM expired",
+        )
+        .bind(&email)
+        .bind(tenant_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if expired_invite_count > 0 {
+            insert_scoped_admin_action(
+                &mut tx,
+                tenant_id,
+                actor_id,
+                "organization_admin.expired_invites_replaced",
+                Some("invite"),
+                Some(invite_id),
+                json!({"count": expired_invite_count}),
+                correlation_id,
+            )
+            .await?;
+        }
+        insert_scoped_admin_action(
+            &mut tx,
+            tenant_id,
+            actor_id,
+            "organization_admin.user_invited",
+            Some("invite"),
+            Some(invite_id),
+            json!({"row": row_index + 1}),
+            correlation_id,
+        )
+        .await?;
+        PreparedBulkInvite {
+            invite_id,
+            token,
+            is_new: true,
+        }
+    } else {
+        let existing = sqlx::query_as::<_, (Uuid, String, String)>(
+            "SELECT id,token,recipient_display_name FROM invite_tokens WHERE tenant_id=$1 AND lower(recipient_email)=lower($2) AND used_at IS NULL AND revoked_at IS NULL AND bulk_delivery_status IN ('failed','sending') ORDER BY created_at DESC LIMIT 1 FOR UPDATE",
+        )
+        .bind(tenant_id)
+        .bind(&email)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(BulkInviteApplyError::InvitationNotRetryable)?;
+        if existing.2 != input.display_name.trim() {
+            return Err(BulkInviteApplyError::PendingDetailsMismatch);
+        }
+        sqlx::query("UPDATE invite_tokens SET bulk_delivery_status='sending',bulk_delivery_attempted_at=now() WHERE id=$1")
+            .bind(existing.0)
+            .execute(&mut *tx)
+            .await?;
+        PreparedBulkInvite {
+            invite_id: existing.0,
+            token: existing.1,
+            is_new: false,
+        }
+    };
+    tx.commit().await.map_err(BulkInviteApplyError::Commit)?;
+    Ok(Ok(prepared))
+}
+
+pub(crate) async fn record_bulk_invite_delivery(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    actor_id: Uuid,
+    invite_id: Uuid,
+    sent: bool,
+    correlation_id: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE invite_tokens SET bulk_delivery_status=$2 WHERE id=$1 AND used_at IS NULL AND revoked_at IS NULL")
+        .bind(invite_id)
+        .bind(if sent { "sent" } else { "failed" })
+        .execute(&mut *tx)
+        .await?;
+    insert_scoped_admin_action(
+        &mut tx,
+        tenant_id,
+        actor_id,
+        if sent {
+            "organization_admin.invite_delivery_sent"
+        } else {
+            "organization_admin.invite_delivery_failed"
+        },
+        Some("invite"),
+        Some(invite_id),
+        json!({}),
+        correlation_id,
+    )
+    .await?;
+    tx.commit().await
+}
+
+#[cfg(test)]
+mod bulk_invite_tests {
+    use super::{bulk_invite_input_error, BulkInviteApplyError};
+    use uuid::Uuid;
+
+    #[test]
+    fn bulk_invite_input_error_preserves_validation_outcomes() {
+        let group = Uuid::new_v4();
+        let cases = [
+            ("member@test.local", "Member", &[][..], None),
+            ("not-an-email", "Member", &[][..], Some("invalid_email")),
+            (
+                "member@test.local",
+                " ",
+                &[][..],
+                Some("invalid_display_name"),
+            ),
+            (
+                "member@test.local",
+                "Member",
+                &[group; 21][..],
+                Some("too_many_groups"),
+            ),
+            (
+                "member@test.local",
+                "Member",
+                &[group, group][..],
+                Some("duplicate_group"),
+            ),
+        ];
+        for (email, display_name, group_ids, expected) in cases {
+            assert_eq!(
+                bulk_invite_input_error(email, display_name, group_ids),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn bulk_invite_apply_error_tracks_only_commit_attempts() {
+        let database = || sqlx::Error::Protocol("test".into());
+        assert!(!BulkInviteApplyError::Database(database()).commit_attempted());
+        assert!(!BulkInviteApplyError::GroupsUnavailable.commit_attempted());
+        assert!(BulkInviteApplyError::Commit(database()).commit_attempted());
     }
 }
