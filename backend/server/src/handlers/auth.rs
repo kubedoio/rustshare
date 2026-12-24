@@ -466,8 +466,10 @@ mod disabled_login_regression;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use sqlx::postgres::PgPoolOptions;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
+
+    pub(crate) use crate::device_auth_test_support::auth_test_db_pool as test_db_pool;
+    pub(super) use crate::device_auth_test_support::{cleanup_test_user, insert_test_user};
 
     /// Regression for the login-path client-IP resolution: a request arriving
     /// from a trusted proxy with a private LAN client in `X-Forwarded-For` must
@@ -535,60 +537,6 @@ pub(crate) mod tests {
             non_empty_env_value(Some("viewer-secret".to_string())),
             Some("viewer-secret".to_string())
         );
-    }
-
-    pub(crate) async fn test_db_pool() -> sqlx::PgPool {
-        // Read the test database URL only from the explicitly supplied
-        // environment — never from a .env file (issue #366) — and refuse
-        // non-disposable destinations before connecting.
-        let database_url =
-            crate::test_guard::disposable_database_url_from_env().unwrap_or_else(|message| {
-                panic!("refusing to run database-backed login tests: {message}")
-            });
-
-        PgPoolOptions::new()
-            .max_connections(1)
-            .acquire_timeout(Duration::from_secs(60))
-            .connect(&database_url)
-            .await
-            .expect("Failed to connect to test database")
-    }
-
-    pub(super) async fn insert_test_user(
-        pool: &sqlx::PgPool,
-        email: &str,
-        password_hash: &str,
-        tenant_id: uuid::Uuid,
-    ) -> uuid::Uuid {
-        let user_id = uuid::Uuid::new_v4();
-        sqlx::query(
-            r#"
-            INSERT INTO users (
-                id, username, email, password_hash, display_name,
-                is_admin, storage_quota, tenant_id
-            )
-            VALUES ($1, $2, $3, $4, $5, FALSE, $6, $7)
-            "#,
-        )
-        .bind(user_id)
-        .bind(format!("timing_test_user_{}", user_id))
-        .bind(email)
-        .bind(password_hash)
-        .bind("Timing Test User")
-        .bind(10_737_418_240_i64)
-        .bind(tenant_id)
-        .execute(pool)
-        .await
-        .expect("Failed to insert test user");
-        user_id
-    }
-
-    pub(super) async fn cleanup_test_user(pool: &sqlx::PgPool, user_id: uuid::Uuid) {
-        sqlx::query("DELETE FROM users WHERE id = $1")
-            .bind(user_id)
-            .execute(pool)
-            .await
-            .ok();
     }
 
     #[tokio::test]
