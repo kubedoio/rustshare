@@ -15,6 +15,7 @@ OBSERVER = "ghcr.io/kubedoio/rustshare-chat-observer"
 BACKEND_DIGEST = "sha256:" + "1" * 64
 OBSERVER_DIGEST = "sha256:" + "2" * 64
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
+STABLE_TAGS = "\n".join(f"type=raw,value={tag}" for tag in ("0.8.0", "0.8", "0", "latest"))
 
 
 class ImagePromotionTest(unittest.TestCase):
@@ -61,6 +62,7 @@ class ImagePromotionTest(unittest.TestCase):
             "RELEASE_COMMIT": COMMIT,
             "RELEASE_TAGS": "type=raw,value=0.8.0-alpha.9",
         }
+        self.env.pop("ALLOW_ROLLING_ALIAS_UPDATES", None)
 
     def run_promotion(self, qualification, collision=""):
         return subprocess.run(
@@ -74,6 +76,28 @@ class ImagePromotionTest(unittest.TestCase):
         if not self.calls.exists():
             return []
         return [json.loads(line) for line in self.calls.read_text().splitlines()]
+
+    def run_stable(self, allow_rolling=None, preexisting_tags=()):
+        state_path = Path(self.env["DOCKER_STATE"])
+        state = json.loads(state_path.read_text())
+        old_digest = "sha256:" + "3" * 64
+        state["tags"].update({ref: old_digest for ref in preexisting_tags})
+        state_path.write_text(json.dumps(state))
+        self.env["RELEASE_TAGS"] = STABLE_TAGS
+        self.env.pop("ALLOW_ROLLING_ALIAS_UPDATES", None)
+        if allow_rolling is not None:
+            self.env["ALLOW_ROLLING_ALIAS_UPDATES"] = allow_rolling
+        return self.run_promotion(False)
+
+    @staticmethod
+    def created_refs(call):
+        return [call[index + 1] for index, arg in enumerate(call[:-1]) if arg == "--tag"]
+
+    def assert_stable_tags_have_new_digests(self):
+        state = json.loads(Path(self.env["DOCKER_STATE"]).read_text())
+        for repo, digest in ((BACKEND, BACKEND_DIGEST), (OBSERVER, OBSERVER_DIGEST)):
+            for tag in ("0.8.0", "sha-0123456", "0.8", "0", "latest"):
+                self.assertEqual(state["tags"][f"{repo}:{tag}"], digest)
 
     def test_qualification_readback_precedes_summary(self):
         result = self.run_promotion(True)
@@ -100,6 +124,115 @@ class ImagePromotionTest(unittest.TestCase):
         result = self.run_promotion(False, collision_ref)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(call[0:3] == ["buildx", "imagetools", "create"] for call in self.call_log()))
+
+    def test_stable_release_updates_existing_rolling_aliases_after_immutable_verify(self):
+        immutable_refs = {
+            f"{repo}:{tag}"
+            for repo in (BACKEND, OBSERVER)
+            for tag in ("0.8.0", "sha-0123456")
+        }
+        rolling_refs = {
+            f"{repo}:{tag}" for repo in (BACKEND, OBSERVER) for tag in ("0.8", "0", "latest")
+        }
+
+        result = self.run_stable(allow_rolling="true", preexisting_tags=rolling_refs)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_stable_tags_have_new_digests()
+        calls = self.call_log()
+        creates = [call for call in calls if call[0:3] == ["buildx", "imagetools", "create"]]
+        create_indices = [calls.index(call) for call in creates]
+        first_create = create_indices[0]
+        absence_inspects = [
+            index
+            for index, call in enumerate(calls[:first_create])
+            if call[0:3] == ["buildx", "imagetools", "inspect"]
+        ]
+        self.assertEqual({calls[index][3] for index in absence_inspects}, immutable_refs)
+
+        immutable_creates = [
+            index
+            for index, call in enumerate(calls)
+            if call[0:3] == ["buildx", "imagetools", "create"]
+            and any(ref in immutable_refs for ref in self.created_refs(call))
+        ]
+        rolling_creates = [
+            index
+            for index, call in enumerate(calls)
+            if call[0:3] == ["buildx", "imagetools", "create"]
+            and any(ref in rolling_refs for ref in self.created_refs(call))
+        ]
+        self.assertEqual(len(immutable_creates), 2)
+        self.assertEqual(len(rolling_creates), 2)
+        self.assertLess(max(immutable_creates), min(rolling_creates))
+
+        immutable_readbacks = [
+            index
+            for index, call in enumerate(calls)
+            if call[0:3] == ["buildx", "imagetools", "inspect"] and call[3] in immutable_refs
+        ]
+        self.assertEqual(len(immutable_readbacks), len(immutable_refs) * 2)
+        verified_immutable = [index for index in immutable_readbacks if index > max(immutable_creates)]
+        self.assertEqual(len(verified_immutable), len(immutable_refs))
+        self.assertTrue(all(index < min(rolling_creates) for index in verified_immutable))
+        for ref in rolling_refs:
+            readback = next(
+                index
+                for index, call in enumerate(calls)
+                if call[0:3] == ["buildx", "imagetools", "inspect"] and call[3] == ref and index > max(rolling_creates)
+            )
+            self.assertGreater(readback, max(rolling_creates))
+
+    def test_stable_release_creates_absent_rolling_aliases_in_strict_mode(self):
+        result = self.run_stable()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_stable_tags_have_new_digests()
+
+    def test_immutable_collision_blocks_even_when_rolling_updates_allowed(self):
+        rolling_refs = [
+            f"{repo}:{tag}" for repo in (BACKEND, OBSERVER) for tag in ("0.8", "0", "latest")
+        ]
+
+        result = self.run_stable(
+            allow_rolling="true", preexisting_tags=[*rolling_refs, f"{BACKEND}:0.8.0"]
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(call[0:3] == ["buildx", "imagetools", "create"] for call in self.call_log()))
+
+    def test_rolling_aliases_stay_strict_absent_by_default(self):
+        result = self.run_stable(preexisting_tags=[f"{BACKEND}:0.8"])
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(call[0:3] == ["buildx", "imagetools", "create"] for call in self.call_log()))
+
+    def test_unknown_tags_are_treated_as_immutable(self):
+        state_path = Path(self.env["DOCKER_STATE"])
+        state = json.loads(state_path.read_text())
+        state["tags"][f"{BACKEND}:edge"] = "sha256:" + "3" * 64
+        state_path.write_text(json.dumps(state))
+        self.env["RELEASE_TAGS"] = "type=raw,value=0.8.0\ntype=raw,value=edge"
+        self.env["ALLOW_ROLLING_ALIAS_UPDATES"] = "true"
+
+        result = self.run_promotion(False)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(call[0:3] == ["buildx", "imagetools", "create"] for call in self.call_log()))
+
+    def test_invalid_rolling_alias_flag_rejected_before_registry_access(self):
+        result = self.run_stable(allow_rolling="yes")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.call_log(), [])
+
+    def test_workflow_enables_rolling_updates_only_for_release_publication(self):
+        workflow = (ROOT / ".github/workflows/release.yml").read_text()
+        step = workflow.split("- name: Publish verified image references", 1)[1].split("\n      - name:", 1)[0]
+        self.assertIn(
+            "ALLOW_ROLLING_ALIAS_UPDATES: ${{ needs.validate-tag.outputs.qualification_only != 'true' }}",
+            step,
+        )
 
     def test_invalid_digest_fails_before_registry_access(self):
         result = subprocess.run(

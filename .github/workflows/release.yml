@@ -973,6 +973,7 @@ jobs:
       - name: Publish verified image references
         env:
           QUALIFICATION_ONLY: ${{ needs.validate-tag.outputs.qualification_only }}
+          ALLOW_ROLLING_ALIAS_UPDATES: ${{ needs.validate-tag.outputs.qualification_only != 'true' }}
           RELEASE_TAGS: ${{ needs.validate-tag.outputs.docker_tags }}
           RELEASE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
           IMAGE_DIGEST: ${{ needs.build-and-push-image.outputs.digest }}

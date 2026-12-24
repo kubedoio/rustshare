@@ -53,11 +53,13 @@ and publishes the backend and Chat observer separately from Pilot Release.
 | Stable | `X.Y.Z`, `sha-<short>`, `X.Y`, `X`, `latest` | RustShare release |
 
 [Tag resolution](../scripts/release-tag.sh) strips SemVer build metadata
-from Docker tags. Only a stable version requests the rolling aliases.
-Promotion currently checks that each destination tag is absent, including
-those aliases. An existing alias can therefore block a subsequent stable
-release. Stop on a collision and escalate it to maintainers. Do not delete
-or move a tag to bypass the check.
+from Docker tags. Exact version and `sha-<short>` tags are strictly immutable:
+they must be absent and are verified by digest read-back before any rolling
+alias is updated. The recognized rolling aliases (`X.Y`, `X`, and `latest`)
+move to the same verified image digests only after the release gates and
+immutable-tag verification pass, and are then verified by digest read-back.
+On a partial failure, escalate to maintainers; do not delete tags to bypass
+the checks.
 
 ## Release Immutability
 
