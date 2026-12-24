@@ -120,9 +120,15 @@ mod tests {
             "oidc-code-secret",
             "oidc-state-secret",
         ] {
-            assert!(!captured.contains(secret), "trace contained {secret}");
+            assert!(
+                !captured.contains(secret),
+                "span capture contained a sensitive test credential"
+            );
         }
-        assert!(captured.contains("tower_http_request"), "{captured}");
+        assert!(
+            captured.contains("tower_http_request"),
+            "expected tower_http_request span in capture"
+        );
         for expected in [
             "path=/api/v1/public/share/REDACTED/info",
             "path=/api/ws",
@@ -130,7 +136,7 @@ mod tests {
         ] {
             assert!(
                 captured.contains(expected),
-                "missing {expected} in {captured}"
+                "expected sanitized span field missing from capture"
             );
         }
     }
