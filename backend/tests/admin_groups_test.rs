@@ -1653,6 +1653,444 @@ async fn test_admin_membership_handlers_not_found_paths() {
     cleanup_users(&pool, &[actor_id]).await;
 }
 
+/// Group-share listing endpoints must only disclose shares from the
+/// requester's organization, and must refuse a caller from another
+/// organization even when a malformed cross-tenant share grants them Admin.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local PostgreSQL database and S3-compatible storage"]
+async fn test_list_group_shares_scoped_to_requester_tenant() {
+    use support::calendar_harness::{
+        assert_local_database, create_auth_token, setup_test_env, SERIAL,
+    };
+
+    let _serial = SERIAL.lock().await;
+    let database_url = std::env::var("DATABASE_URL")
+        .expect("set DATABASE_URL explicitly to a disposable local database");
+    ar03_assert_disposable_database(&database_url);
+    assert_local_database();
+
+    let state = setup_test_env().await;
+    let pool = state.db_pool.clone();
+
+    let home_tenant = Uuid::new_v4();
+    ar03_create_tenant(&pool, home_tenant, "share_home").await;
+    let owner = ar03_create_user_in_tenant(&pool, home_tenant, "share_owner").await;
+    let direct_admin = ar03_create_user_in_tenant(&pool, home_tenant, "share_direct_admin").await;
+    let group_admin = ar03_create_user_in_tenant(&pool, home_tenant, "share_group_admin").await;
+    let malformed_requester =
+        ar03_create_user_in_tenant(&pool, home_tenant, "share_malformed").await;
+
+    let foreign_tenant = Uuid::new_v4();
+    ar03_create_tenant(&pool, foreign_tenant, "share_foreign").await;
+    let foreign_member =
+        ar03_create_user_in_tenant(&pool, foreign_tenant, "share_foreign_member").await;
+
+    let home_group = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO user_groups (id, name, created_by, tenant_id) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(home_group)
+    .bind(format!("share_home_group_{}", home_group.simple()))
+    .bind(owner)
+    .bind(home_tenant)
+    .execute(&pool)
+    .await
+    .expect("create home group");
+
+    let admin_group = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO user_groups (id, name, created_by, tenant_id) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(admin_group)
+    .bind(format!("share_admin_group_{}", admin_group.simple()))
+    .bind(owner)
+    .bind(home_tenant)
+    .execute(&pool)
+    .await
+    .expect("create home admin group");
+    sqlx::query("INSERT INTO group_members (group_id, user_id, added_by) VALUES ($1, $2, $3)")
+        .bind(admin_group)
+        .bind(group_admin)
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .expect("add home admin group member");
+
+    let malformed_home_group = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO user_groups (id, name, created_by, tenant_id) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(malformed_home_group)
+    .bind(format!(
+        "share_malformed_home_group_{}",
+        malformed_home_group.simple()
+    ))
+    .bind(owner)
+    .bind(home_tenant)
+    .execute(&pool)
+    .await
+    .expect("create malformed home group");
+    sqlx::query("INSERT INTO group_members (group_id, user_id, added_by) VALUES ($1, $2, $3)")
+        .bind(malformed_home_group)
+        .bind(malformed_requester)
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .expect("add malformed home group member");
+
+    let foreign_group = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO user_groups (id, name, created_by, tenant_id) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(foreign_group)
+    .bind(format!("share_foreign_group_{}", foreign_group.simple()))
+    .bind(foreign_member)
+    .bind(foreign_tenant)
+    .execute(&pool)
+    .await
+    .expect("create foreign group");
+    for user_id in [foreign_member, malformed_requester] {
+        sqlx::query("INSERT INTO group_members (group_id, user_id, added_by) VALUES ($1, $2, $3)")
+            .bind(foreign_group)
+            .bind(user_id)
+            .bind(foreign_member)
+            .execute(&pool)
+            .await
+            .expect("add foreign group member");
+    }
+
+    let file_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO files (id, name, path, content_hash, size, mime_type, owner_id, tenant_id,
+                            current_version, storage_key)
+         VALUES ($1, $2, $3, 'hash', 0, 'text/plain', $4, $5, 1, $6)",
+    )
+    .bind(file_id)
+    .bind("share-list.txt")
+    .bind(format!("/share_list_{}.txt", file_id.simple()))
+    .bind(owner)
+    .bind(home_tenant)
+    .bind(format!("{home_tenant}/files/{file_id}"))
+    .execute(&pool)
+    .await
+    .expect("create file");
+
+    let folder_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO folders (id, name, path, owner_id, tenant_id) VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(folder_id)
+    .bind("share-list-folder")
+    .bind(format!("/share_list_{}", folder_id.simple()))
+    .bind(owner)
+    .bind(home_tenant)
+    .execute(&pool)
+    .await
+    .expect("create folder");
+
+    let home_file_share = Uuid::new_v4();
+    let admin_file_share = Uuid::new_v4();
+    let direct_file_share = Uuid::new_v4();
+    let foreign_file_share = Uuid::new_v4();
+    let malformed_file_share = Uuid::new_v4();
+    let home_folder_share = Uuid::new_v4();
+    let admin_folder_share = Uuid::new_v4();
+    let direct_folder_share = Uuid::new_v4();
+    let foreign_folder_share = Uuid::new_v4();
+    let malformed_folder_share = Uuid::new_v4();
+    for (
+        share_id,
+        file_id,
+        folder_id,
+        recipient_user_id,
+        recipient_group_id,
+        permissions,
+        created_by,
+        tenant_id,
+    ) in [
+        (
+            home_file_share,
+            Some(file_id),
+            None,
+            None,
+            Some(home_group),
+            "View",
+            owner,
+            home_tenant,
+        ),
+        (
+            admin_file_share,
+            Some(file_id),
+            None,
+            None,
+            Some(admin_group),
+            "Admin",
+            owner,
+            home_tenant,
+        ),
+        (
+            direct_file_share,
+            Some(file_id),
+            None,
+            Some(direct_admin),
+            None,
+            "Admin",
+            owner,
+            home_tenant,
+        ),
+        // Malformed cross-tenant fixture: share tenant matches the home file,
+        // but the recipient group belongs to the foreign tenant.
+        (
+            foreign_file_share,
+            Some(file_id),
+            None,
+            None,
+            Some(foreign_group),
+            "Admin",
+            foreign_member,
+            home_tenant,
+        ),
+        // Malformed cross-tenant fixture: group tenant matches the home file,
+        // but the share row belongs to the foreign tenant.
+        (
+            malformed_file_share,
+            Some(file_id),
+            None,
+            None,
+            Some(malformed_home_group),
+            "Admin",
+            foreign_member,
+            foreign_tenant,
+        ),
+        (
+            home_folder_share,
+            None,
+            Some(folder_id),
+            None,
+            Some(home_group),
+            "Edit",
+            owner,
+            home_tenant,
+        ),
+        (
+            admin_folder_share,
+            None,
+            Some(folder_id),
+            None,
+            Some(admin_group),
+            "Admin",
+            owner,
+            home_tenant,
+        ),
+        (
+            direct_folder_share,
+            None,
+            Some(folder_id),
+            Some(direct_admin),
+            None,
+            "Admin",
+            owner,
+            home_tenant,
+        ),
+        (
+            foreign_folder_share,
+            None,
+            Some(folder_id),
+            None,
+            Some(foreign_group),
+            "Admin",
+            foreign_member,
+            home_tenant,
+        ),
+        (
+            malformed_folder_share,
+            None,
+            Some(folder_id),
+            None,
+            Some(malformed_home_group),
+            "Admin",
+            foreign_member,
+            foreign_tenant,
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO shares (id, file_id, folder_id, recipient_user_id, recipient_group_id,
+                                 permissions, created_by, tenant_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(share_id)
+        .bind(file_id)
+        .bind(folder_id)
+        .bind(recipient_user_id)
+        .bind(recipient_group_id)
+        .bind(permissions)
+        .bind(created_by)
+        .bind(tenant_id)
+        .execute(&pool)
+        .await
+        .expect("seed share");
+    }
+
+    async fn fetch_group_shares(
+        app: &axum::Router,
+        token: &str,
+        uri: &str,
+    ) -> (axum::http::StatusCode, serde_json::Value) {
+        let response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("GET")
+                    .uri(uri)
+                    .header(axum::http::header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(axum::body::Body::empty())
+                    .expect("build group-share list request"),
+            )
+            .await
+            .expect("group-share list request");
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 1_000_000)
+            .await
+            .expect("read group-share list body");
+        let json = if status == axum::http::StatusCode::OK {
+            serde_json::from_slice(&body).expect("group-share list must be JSON")
+        } else {
+            serde_json::Value::Null
+        };
+        (status, json)
+    }
+
+    fn group_share_ids(json: &serde_json::Value) -> Vec<String> {
+        let mut ids = json
+            .as_array()
+            .expect("group-share list must be an array")
+            .iter()
+            .map(|entry| {
+                entry
+                    .get("share_id")
+                    .and_then(serde_json::Value::as_str)
+                    .expect("group-share entry must carry share_id")
+                    .to_string()
+            })
+            .collect::<Vec<_>>();
+        ids.sort();
+        ids
+    }
+
+    let owner_token = create_auth_token(&state, owner, home_tenant);
+    let direct_admin_token = create_auth_token(&state, direct_admin, home_tenant);
+    let group_admin_token = create_auth_token(&state, group_admin, home_tenant);
+    let malformed_token = create_auth_token(&state, malformed_requester, home_tenant);
+    let foreign_token = create_auth_token(&state, foreign_member, foreign_tenant);
+    let app = rustshare_server::routes::share_routes().with_state(state);
+
+    let file_uri = format!("/api/v1/files/{file_id}/share/groups");
+    let folder_uri = format!("/api/v1/folders/{folder_id}/share/groups");
+
+    let mut expected_file_ids = vec![home_file_share.to_string(), admin_file_share.to_string()];
+    expected_file_ids.sort();
+    let mut expected_folder_ids = vec![
+        home_folder_share.to_string(),
+        admin_folder_share.to_string(),
+    ];
+    expected_folder_ids.sort();
+
+    for (label, token, uri, expected_ids) in [
+        ("owner", &owner_token, &file_uri, &expected_file_ids),
+        (
+            "same-tenant direct Admin recipient",
+            &direct_admin_token,
+            &file_uri,
+            &expected_file_ids,
+        ),
+        (
+            "same-tenant group Admin member",
+            &group_admin_token,
+            &file_uri,
+            &expected_file_ids,
+        ),
+        ("owner", &owner_token, &folder_uri, &expected_folder_ids),
+        (
+            "same-tenant direct Admin recipient",
+            &direct_admin_token,
+            &folder_uri,
+            &expected_folder_ids,
+        ),
+        (
+            "same-tenant group Admin member",
+            &group_admin_token,
+            &folder_uri,
+            &expected_folder_ids,
+        ),
+    ] {
+        let (status, body) = fetch_group_shares(&app, token, uri).await;
+        assert_eq!(
+            status,
+            axum::http::StatusCode::OK,
+            "{label} must be allowed to list {uri}"
+        );
+        assert_eq!(
+            &group_share_ids(&body),
+            expected_ids,
+            "{label} must receive only same-tenant group shares for {uri}"
+        );
+    }
+
+    for uri in [&file_uri, &folder_uri] {
+        let (status, _) = fetch_group_shares(&app, &foreign_token, uri).await;
+        assert_eq!(
+            status,
+            axum::http::StatusCode::FORBIDDEN,
+            "a foreign-organization caller must not list group shares through a malformed grant"
+        );
+
+        // This caller is in the file's organization and is a member of both
+        // malformed recipient groups. The outer file-tenant gate passes for
+        // them; only the added `g.tenant_id` and `s.tenant_id` predicates deny
+        // the otherwise-Admin grants.
+        let (status, _) = fetch_group_shares(&app, &malformed_token, uri).await;
+        assert_eq!(
+            status,
+            axum::http::StatusCode::FORBIDDEN,
+            "malformed cross-tenant group/share rows must not grant Admin visibility for {uri}"
+        );
+    }
+
+    sqlx::query("DELETE FROM shares WHERE file_id = $1 OR folder_id = $2")
+        .bind(file_id)
+        .bind(folder_id)
+        .execute(&pool)
+        .await
+        .expect("delete seeded shares");
+    sqlx::query("DELETE FROM files WHERE id = $1")
+        .bind(file_id)
+        .execute(&pool)
+        .await
+        .expect("delete seeded file");
+    sqlx::query("DELETE FROM folders WHERE id = $1")
+        .bind(folder_id)
+        .execute(&pool)
+        .await
+        .expect("delete seeded folder");
+    cleanup_group(&pool, home_group).await;
+    cleanup_group(&pool, admin_group).await;
+    cleanup_group(&pool, malformed_home_group).await;
+    cleanup_group(&pool, foreign_group).await;
+    cleanup_users(
+        &pool,
+        &[
+            owner,
+            direct_admin,
+            group_admin,
+            malformed_requester,
+            foreign_member,
+        ],
+    )
+    .await;
+    ar03_delete_tenant(&pool, home_tenant).await;
+    ar03_delete_tenant(&pool, foreign_tenant).await;
+}
+
 /// Installation-admin lifecycle mutations on a group owned by another
 /// organization must bind their audit records to the group's stored tenant
 /// and must preserve the group's archive state.
