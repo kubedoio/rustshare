@@ -254,6 +254,41 @@ pub(super) async fn stream_multipart_field_to_temp_file(
     Ok((temp_file, total_size))
 }
 
+fn append_bounded_multipart_text(
+    buf: &mut Vec<u8>,
+    chunk: &[u8],
+    max_bytes: usize,
+    field_label: &str,
+) -> Result<(), AppError> {
+    if buf.len().saturating_add(chunk.len()) > max_bytes {
+        return Err(AppError::payload_too_large(format!(
+            "{field_label} exceeds maximum allowed {max_bytes} bytes"
+        )));
+    }
+    buf.extend_from_slice(chunk);
+    Ok(())
+}
+
+fn finish_bounded_multipart_text(buf: Vec<u8>, field_label: &str) -> Result<String, AppError> {
+    String::from_utf8(buf)
+        .map_err(|_| AppError::bad_request(format!("{field_label} must be valid UTF-8")))
+}
+
+pub(super) async fn read_bounded_multipart_text(
+    field: &mut axum::extract::multipart::Field<'_>,
+    max_bytes: usize,
+    field_label: &str,
+) -> Result<String, AppError> {
+    let mut buf = Vec::with_capacity(max_bytes.min(1024));
+    while let Some(chunk) = field.chunk().await.map_err(|e| {
+        tracing::warn!(error = %e, field = %field_label, "Failed to read multipart text field");
+        AppError::bad_request(format!("Failed to read {field_label} field"))
+    })? {
+        append_bounded_multipart_text(&mut buf, &chunk, max_bytes, field_label)?;
+    }
+    finish_bounded_multipart_text(buf, field_label)
+}
+
 use rustshare_core::services::{
     AiError, FileError, FolderError, NotificationError, ShareError, UploadError, VaultSyncError,
 };
@@ -714,3 +749,36 @@ impl From<crate::services::mail_service::MailError> for AppError {
 // ============================================================================
 
 // TODO: Remove once all callers are confirmed migrated to AppError.
+
+#[cfg(test)]
+mod bounded_text_tests {
+    use super::*;
+
+    #[test]
+    fn bounded_text_decodes_split_utf8_at_chunk_boundary() {
+        let mut buf = Vec::new();
+        append_bounded_multipart_text(&mut buf, &[0xc3], 3, "name").unwrap();
+        append_bounded_multipart_text(&mut buf, &[0xa9], 3, "name").unwrap();
+
+        let text = finish_bounded_multipart_text(buf, "name").unwrap();
+
+        assert_eq!(text, "é");
+    }
+
+    #[test]
+    fn bounded_text_rejects_oversize_chunk_without_growing_buffer() {
+        let mut buf = vec![b'a'; 4];
+
+        let result = append_bounded_multipart_text(&mut buf, b"bcdef", 8, "name");
+
+        assert!(result.is_err());
+        assert_eq!(buf.len(), 4);
+    }
+
+    #[test]
+    fn bounded_text_rejects_invalid_utf8_as_client_error() {
+        let error = finish_bounded_multipart_text(vec![0xff, 0xfe], "name").unwrap_err();
+
+        assert!(error.into_response().status().is_client_error());
+    }
+}

@@ -400,14 +400,12 @@ async fn parse_upload_multipart(
                 );
             }
             "name" => {
-                file_name = Some(field.text().await.map_err(|e| {
-                    AppError::internal(format!("Failed to read name field: {}", e))
-                })?);
+                file_name =
+                    Some(super::read_bounded_multipart_text(&mut field, 255, "name").await?);
             }
             "parent_folder_id" => {
-                let text = field.text().await.map_err(|e| {
-                    AppError::internal(format!("Failed to read parent_folder_id field: {}", e))
-                })?;
+                let text =
+                    super::read_bounded_multipart_text(&mut field, 64, "parent_folder_id").await?;
 
                 if !text.is_empty() {
                     parent_folder_id = Some(
@@ -417,9 +415,8 @@ async fn parse_upload_multipart(
                 }
             }
             "uploader_name" => {
-                let text = field.text().await.map_err(|e| {
-                    AppError::internal(format!("Failed to read uploader_name field: {}", e))
-                })?;
+                let text =
+                    super::read_bounded_multipart_text(&mut field, 120, "uploader_name").await?;
 
                 let trimmed = text.trim();
                 if !trimmed.is_empty() {

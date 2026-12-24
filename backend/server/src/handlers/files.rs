@@ -83,16 +83,12 @@ pub async fn upload_file(
                 );
             }
             "name" => {
-                file_name = Some(field.text().await.map_err(|e| {
-                    tracing::error!("Failed to read name field: {}", e);
-                    AppError::internal(format!("Failed to read name field: {}", e))
-                })?);
+                file_name =
+                    Some(super::read_bounded_multipart_text(&mut field, 255, "name").await?);
             }
             "parent_folder_id" => {
-                let text = field.text().await.map_err(|e| {
-                    tracing::error!("Failed to read parent_folder_id field: {}", e);
-                    AppError::internal(format!("Failed to read parent_folder_id field: {}", e))
-                })?;
+                let text =
+                    super::read_bounded_multipart_text(&mut field, 64, "parent_folder_id").await?;
                 parent_folder_id = Some(
                     Uuid::parse_str(&text)
                         .map_err(|_| AppError::bad_request("Invalid parent_folder_id"))?,
