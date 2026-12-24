@@ -1,46 +1,18 @@
 //! Admin OIDC and SMTP config handlers.
 
-use crate::services::EmailService;
+use crate::services::{admin_config, EmailService};
 use axum::{extract::State, http::StatusCode, Json};
 use rustshare_core::services::EmailError;
 use rustshare_crypto::encrypt_secret;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use uuid::{uuid, Uuid};
 
-use super::{admin_bad_request, admin_internal_error, admin_not_found, insert_admin_action};
+use super::{admin_bad_request, admin_internal_error, admin_not_found};
 use crate::{
     handlers::{AdminUser, AppError},
-    oidc_runtime::{invalidate_oidc_runtime_cache, OIDC_CONFIG_ID},
+    oidc_runtime::invalidate_oidc_runtime_cache,
     AppState,
 };
-
-// ---------------------------------------------------------------------------
-// Fixed singleton row IDs (pre-seeded by migrations)
-// ---------------------------------------------------------------------------
-
-const SMTP_CONFIG_ID: uuid::Uuid = uuid!("00000000-0000-0000-0000-000000000002");
-
-// ---------------------------------------------------------------------------
-// OIDC — row type
-// ---------------------------------------------------------------------------
-
-#[derive(sqlx::FromRow)]
-struct OidcConfigRow {
-    id: Uuid,
-    enabled: bool,
-    provider_name: Option<String>,
-    client_id: Option<String>,
-    client_secret_enc: Option<String>,
-    issuer_url: Option<String>,
-    redirect_url: Option<String>,
-    login_label: Option<String>,
-    scopes: Option<Vec<String>>,
-    auto_provision_users: bool,
-    device_pair_code_ttl_seconds: Option<i32>,
-    updated_by: Option<Uuid>,
-    updated_at: chrono::DateTime<chrono::Utc>,
-}
 
 // ---------------------------------------------------------------------------
 // OIDC — request / response types
@@ -64,8 +36,8 @@ pub struct OidcConfigResponse {
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
 
-impl From<OidcConfigRow> for OidcConfigResponse {
-    fn from(row: OidcConfigRow) -> Self {
+impl From<admin_config::OidcConfigRow> for OidcConfigResponse {
+    fn from(row: admin_config::OidcConfigRow) -> Self {
         OidcConfigResponse {
             id: row.id.to_string(),
             enabled: row.enabled,
@@ -101,25 +73,6 @@ pub struct UpdateOidcConfigRequest {
 }
 
 // ---------------------------------------------------------------------------
-// SMTP — row type
-// ---------------------------------------------------------------------------
-
-#[derive(sqlx::FromRow)]
-struct SmtpConfigRow {
-    id: Uuid,
-    enabled: bool,
-    host: Option<String>,
-    port: Option<i32>,
-    username: Option<String>,
-    password_enc: Option<String>,
-    from_address: Option<String>,
-    from_name: Option<String>,
-    tls_mode: Option<String>,
-    updated_by: Option<Uuid>,
-    updated_at: chrono::DateTime<chrono::Utc>,
-}
-
-// ---------------------------------------------------------------------------
 // SMTP — request / response types
 // ---------------------------------------------------------------------------
 
@@ -139,8 +92,8 @@ pub struct SmtpConfigResponse {
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
 
-impl From<SmtpConfigRow> for SmtpConfigResponse {
-    fn from(row: SmtpConfigRow) -> Self {
+impl From<admin_config::SmtpConfigRow> for SmtpConfigResponse {
+    fn from(row: admin_config::SmtpConfigRow) -> Self {
         SmtpConfigResponse {
             id: row.id.to_string(),
             enabled: row.enabled,
@@ -195,18 +148,10 @@ pub async fn get_oidc_config(
     State(state): State<AppState>,
     AdminUser { .. }: AdminUser,
 ) -> Result<Json<OidcConfigResponse>, AppError> {
-    let row = sqlx::query_as::<_, OidcConfigRow>(
-        "SELECT id, enabled, provider_name, client_id, client_secret_enc,
-                issuer_url, redirect_url, login_label, scopes, auto_provision_users, device_pair_code_ttl_seconds,
-                updated_by, updated_at
-         FROM oidc_config
-         WHERE id = $1",
-    )
-    .bind(OIDC_CONFIG_ID)
-    .fetch_optional(&state.db_pool)
-    .await
-    .map_err(db_error)?
-    .ok_or_else(|| admin_not_found("OIDC config not found"))?;
+    let row = admin_config::get_oidc_config(&state.db_pool)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| admin_not_found("OIDC config not found"))?;
 
     Ok(Json(OidcConfigResponse::from(row)))
 }
@@ -235,97 +180,51 @@ pub async fn update_oidc_config(
         }
     }
 
-    let mut tx = state.db_pool.begin().await.map_err(db_error)?;
-    // Fetch existing row to use as fallback for fields not provided.
-    let current = sqlx::query_as::<_, OidcConfigRow>(
-        "SELECT id, enabled, provider_name, client_id, client_secret_enc,
-                issuer_url, redirect_url, login_label, scopes, auto_provision_users, device_pair_code_ttl_seconds,
-                updated_by, updated_at
-         FROM oidc_config
-         WHERE id = $1
-         FOR UPDATE",
-    )
-    .bind(OIDC_CONFIG_ID)
-    .fetch_optional(&mut *tx)
+    let row = admin_config::update_oidc_config(&state.db_pool, actor_id, |current| {
+        let new_enabled = req.enabled.unwrap_or(current.enabled);
+        let new_provider_name = req.provider_name.or(current.provider_name);
+        let new_client_id = req.client_id.or(current.client_id);
+        let new_issuer_url = req.issuer_url.or(current.issuer_url);
+        let new_redirect_url = req.redirect_url.or(current.redirect_url);
+        let new_login_label = req.login_label.or(current.login_label);
+        let new_scopes = req.scopes.or(current.scopes);
+        let new_auto_provision = req
+            .auto_provision_users
+            .unwrap_or(current.auto_provision_users);
+        let new_device_pair_ttl = req
+            .device_pair_code_ttl_seconds
+            .or(current.device_pair_code_ttl_seconds);
+
+        // Determine encrypted secret:
+        //   - If req.client_secret is Some(s) and s is non-empty → encrypt it.
+        //   - If req.client_secret is Some("") → clear (set to NULL).
+        //   - If req.client_secret is None → keep existing value.
+        let new_secret_enc: Option<String> = match req.client_secret {
+            Some(ref s) if !s.is_empty() => {
+                let enc = encrypt_secret(s, &state.secret_key)
+                    .map_err(|_| admin_internal_error("Failed to encrypt client secret"))?;
+                Some(enc)
+            }
+            Some(_) => None, // empty string → clear
+            None => current.client_secret_enc,
+        };
+
+        Ok::<_, AppError>(admin_config::OidcConfigValues {
+            enabled: new_enabled,
+            provider_name: new_provider_name,
+            client_id: new_client_id,
+            client_secret_enc: new_secret_enc,
+            issuer_url: new_issuer_url,
+            redirect_url: new_redirect_url,
+            login_label: new_login_label,
+            scopes: new_scopes,
+            auto_provision_users: new_auto_provision,
+            device_pair_code_ttl_seconds: new_device_pair_ttl,
+        })
+    })
     .await
-    .map_err(db_error)?
+    .map_err(config_update_error)?
     .ok_or_else(|| admin_not_found("OIDC config not found"))?;
-
-    let new_enabled = req.enabled.unwrap_or(current.enabled);
-    let new_provider_name = req.provider_name.or(current.provider_name);
-    let new_client_id = req.client_id.or(current.client_id);
-    let new_issuer_url = req.issuer_url.or(current.issuer_url);
-    let new_redirect_url = req.redirect_url.or(current.redirect_url);
-    let new_login_label = req.login_label.or(current.login_label);
-    let new_scopes = req.scopes.or(current.scopes);
-    let new_auto_provision = req
-        .auto_provision_users
-        .unwrap_or(current.auto_provision_users);
-    let new_device_pair_ttl = req
-        .device_pair_code_ttl_seconds
-        .or(current.device_pair_code_ttl_seconds);
-
-    // Determine encrypted secret:
-    //   - If req.client_secret is Some(s) and s is non-empty → encrypt it.
-    //   - If req.client_secret is Some("") → clear (set to NULL).
-    //   - If req.client_secret is None → keep existing value.
-    let new_secret_enc: Option<String> = match req.client_secret {
-        Some(ref s) if !s.is_empty() => {
-            let enc = encrypt_secret(s, &state.secret_key)
-                .map_err(|_| admin_internal_error("Failed to encrypt client secret"))?;
-            Some(enc)
-        }
-        Some(_) => None, // empty string → clear
-        None => current.client_secret_enc,
-    };
-
-    let row = sqlx::query_as::<_, OidcConfigRow>(
-        "UPDATE oidc_config
-         SET enabled                       = $2,
-             provider_name                 = $3,
-             client_id                     = $4,
-             client_secret_enc             = $5,
-             issuer_url                    = $6,
-             redirect_url                  = $7,
-             login_label                   = $8,
-             scopes                        = $9,
-             auto_provision_users          = $10,
-             device_pair_code_ttl_seconds  = $11,
-             updated_by                    = $12,
-             updated_at                    = NOW()
-         WHERE id = $1
-         RETURNING id, enabled, provider_name, client_id, client_secret_enc,
-                   issuer_url, redirect_url, login_label, scopes, auto_provision_users, device_pair_code_ttl_seconds,
-                   updated_by, updated_at",
-    )
-    .bind(OIDC_CONFIG_ID)
-    .bind(new_enabled)
-    .bind(new_provider_name)
-    .bind(new_client_id)
-    .bind(new_secret_enc)
-    .bind(new_issuer_url)
-    .bind(new_redirect_url)
-    .bind(new_login_label)
-    .bind(new_scopes)
-    .bind(new_auto_provision)
-    .bind(new_device_pair_ttl)
-    .bind(actor_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(db_error)?
-    .ok_or_else(|| admin_not_found("OIDC config not found"))?;
-
-    insert_admin_action(
-        &mut tx,
-        actor_id,
-        "config.oidc_updated",
-        None,
-        None,
-        json!({}),
-    )
-    .await
-    .map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
 
     // Invalidate the runtime cache only after the config and audit event commit.
     invalidate_oidc_runtime_cache(&state).await;
@@ -348,18 +247,10 @@ pub async fn test_oidc_config(
     AdminUser { .. }: AdminUser,
 ) -> Result<Json<serde_json::Value>, AppError> {
     // Read current issuer_url
-    let row = sqlx::query_as::<_, OidcConfigRow>(
-        "SELECT id, enabled, provider_name, client_id, client_secret_enc,
-                issuer_url, redirect_url, login_label, scopes, auto_provision_users, device_pair_code_ttl_seconds,
-                updated_by, updated_at
-         FROM oidc_config
-         WHERE id = $1",
-    )
-    .bind(OIDC_CONFIG_ID)
-    .fetch_optional(&state.db_pool)
-    .await
-    .map_err(db_error)?
-    .ok_or_else(|| admin_not_found("OIDC config not found"))?;
+    let row = admin_config::get_oidc_config(&state.db_pool)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| admin_not_found("OIDC config not found"))?;
 
     let issuer_url = row
         .issuer_url
@@ -417,17 +308,10 @@ pub async fn get_smtp_config(
     State(state): State<AppState>,
     AdminUser { .. }: AdminUser,
 ) -> Result<Json<SmtpConfigResponse>, AppError> {
-    let row = sqlx::query_as::<_, SmtpConfigRow>(
-        "SELECT id, enabled, host, port, username, password_enc,
-                from_address, from_name, tls_mode, updated_by, updated_at
-         FROM smtp_config
-         WHERE id = $1",
-    )
-    .bind(SMTP_CONFIG_ID)
-    .fetch_optional(&state.db_pool)
-    .await
-    .map_err(db_error)?
-    .ok_or_else(|| admin_not_found("SMTP config not found"))?;
+    let row = admin_config::get_smtp_config(&state.db_pool)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| admin_not_found("SMTP config not found"))?;
 
     Ok(Json(SmtpConfigResponse::from(row)))
 }
@@ -451,99 +335,57 @@ pub async fn update_smtp_config(
     AdminUser { user_id: actor_id }: AdminUser,
     Json(req): Json<UpdateSmtpConfigRequest>,
 ) -> Result<Json<SmtpConfigResponse>, AppError> {
-    let mut tx = state.db_pool.begin().await.map_err(db_error)?;
-    // Fetch current row to preserve unset fields
-    let current = sqlx::query_as::<_, SmtpConfigRow>(
-        "SELECT id, enabled, host, port, username, password_enc,
-                from_address, from_name, tls_mode, updated_by, updated_at
-         FROM smtp_config
-         WHERE id = $1
-         FOR UPDATE",
-    )
-    .bind(SMTP_CONFIG_ID)
-    .fetch_optional(&mut *tx)
+    let row = admin_config::update_smtp_config(&state.db_pool, actor_id, |current| {
+        let new_enabled = req.enabled.unwrap_or(current.enabled);
+        let new_host = req.host.or(current.host);
+        let new_port = req.port.or(current.port);
+        let new_username = req.username.or(current.username);
+        let new_from_address = req.from_address.or(current.from_address);
+        let new_from_name = req.from_name.or(current.from_name);
+        let new_tls_mode = req.tls_mode.or(current.tls_mode);
+
+        if let Some(port) = new_port {
+            if !(1..=65535).contains(&port) {
+                return Err(admin_bad_request("SMTP port must be between 1 and 65535"));
+            }
+        }
+
+        if let Some(ref tls_mode) = new_tls_mode {
+            if tls_mode != "tls" && tls_mode != "starttls" {
+                return Err(admin_bad_request(
+                    "SMTP TLS mode must be 'tls' or 'starttls'",
+                ));
+            }
+        }
+
+        // Determine encrypted password:
+        //   - Some(s) where s is non-empty → encrypt it.
+        //   - Some("") → clear (set to NULL).
+        //   - None → keep existing value.
+        let new_password_enc: Option<String> = match req.password {
+            Some(ref s) if !s.is_empty() => {
+                let enc = encrypt_secret(s, &state.secret_key)
+                    .map_err(|_| admin_internal_error("Failed to encrypt SMTP password"))?;
+                Some(enc)
+            }
+            Some(_) => None, // empty string → clear
+            None => current.password_enc,
+        };
+
+        Ok::<_, AppError>(admin_config::SmtpConfigValues {
+            enabled: new_enabled,
+            host: new_host,
+            port: new_port,
+            username: new_username,
+            password_enc: new_password_enc,
+            from_address: new_from_address,
+            from_name: new_from_name,
+            tls_mode: new_tls_mode,
+        })
+    })
     .await
-    .map_err(db_error)?
+    .map_err(config_update_error)?
     .ok_or_else(|| admin_not_found("SMTP config not found"))?;
-
-    let new_enabled = req.enabled.unwrap_or(current.enabled);
-    let new_host = req.host.or(current.host);
-    let new_port = req.port.or(current.port);
-    let new_username = req.username.or(current.username);
-    let new_from_address = req.from_address.or(current.from_address);
-    let new_from_name = req.from_name.or(current.from_name);
-    let new_tls_mode = req.tls_mode.or(current.tls_mode);
-
-    if let Some(port) = new_port {
-        if !(1..=65535).contains(&port) {
-            return Err(admin_bad_request("SMTP port must be between 1 and 65535"));
-        }
-    }
-
-    if let Some(ref tls_mode) = new_tls_mode {
-        if tls_mode != "tls" && tls_mode != "starttls" {
-            return Err(admin_bad_request(
-                "SMTP TLS mode must be 'tls' or 'starttls'",
-            ));
-        }
-    }
-
-    // Determine encrypted password:
-    //   - Some(s) where s is non-empty → encrypt it.
-    //   - Some("") → clear (set to NULL).
-    //   - None → keep existing value.
-    let new_password_enc: Option<String> = match req.password {
-        Some(ref s) if !s.is_empty() => {
-            let enc = encrypt_secret(s, &state.secret_key)
-                .map_err(|_| admin_internal_error("Failed to encrypt SMTP password"))?;
-            Some(enc)
-        }
-        Some(_) => None, // empty string → clear
-        None => current.password_enc,
-    };
-
-    let row = sqlx::query_as::<_, SmtpConfigRow>(
-        "UPDATE smtp_config
-         SET enabled      = $2,
-             host         = $3,
-             port         = $4,
-             username     = $5,
-             password_enc = $6,
-             from_address = $7,
-             from_name    = $8,
-             tls_mode     = $9,
-             updated_by   = $10,
-             updated_at   = NOW()
-         WHERE id = $1
-         RETURNING id, enabled, host, port, username, password_enc,
-                   from_address, from_name, tls_mode, updated_by, updated_at",
-    )
-    .bind(SMTP_CONFIG_ID)
-    .bind(new_enabled)
-    .bind(new_host)
-    .bind(new_port)
-    .bind(new_username)
-    .bind(new_password_enc)
-    .bind(new_from_address)
-    .bind(new_from_name)
-    .bind(new_tls_mode)
-    .bind(actor_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(db_error)?
-    .ok_or_else(|| admin_not_found("SMTP config not found"))?;
-
-    insert_admin_action(
-        &mut tx,
-        actor_id,
-        "config.smtp_updated",
-        None,
-        None,
-        json!({}),
-    )
-    .await
-    .map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
 
     Ok(Json(SmtpConfigResponse::from(row)))
 }
@@ -570,9 +412,7 @@ pub async fn test_smtp_config(
     State(state): State<AppState>,
     AdminUser { user_id: actor_id }: AdminUser,
 ) -> Result<(StatusCode, Json<SmtpTestResponse>), AppError> {
-    let admin_email = sqlx::query_scalar::<_, String>("SELECT email FROM users WHERE id = $1")
-        .bind(actor_id)
-        .fetch_optional(&state.db_pool)
+    let admin_email = admin_config::get_admin_email(&state.db_pool, actor_id)
         .await
         .map_err(db_error)?
         .ok_or_else(|| admin_not_found("Admin user not found"))?;
@@ -644,9 +484,7 @@ pub async fn get_security_config(
     State(state): State<AppState>,
     AdminUser { .. }: AdminUser,
 ) -> Result<Json<SecurityConfigResponse>, AppError> {
-    let config = state
-        .metadata_store
-        .get_security_config()
+    let config = admin_config::get_security_config(&state.metadata_store)
         .await
         .map_err(|e| {
             tracing::error!("Failed to get security config: {}", e);
@@ -693,36 +531,22 @@ pub async fn update_security_config(
         }
     }
 
-    let mut tx = state.db_pool.begin().await.map_err(db_error)?;
-    let config = state
-        .metadata_store
-        .update_security_config_in_tx(
-            &mut tx,
-            req.login_protection_enabled,
-            req.max_login_attempts,
-            req.login_block_duration_minutes,
-        )
-        .await
-        .map_err(|e| {
-            tracing::error!("Failed to update security config: {}", e);
-            admin_internal_error("Failed to update security config")
-        })?;
-
-    insert_admin_action(
-        &mut tx,
+    let config = admin_config::update_security_config(
+        &state.db_pool,
+        &state.metadata_store,
         actor_id,
-        "config.security_updated",
-        None,
-        None,
-        json!({
-            "login_protection_enabled": config.login_protection_enabled,
-            "max_login_attempts": config.max_login_attempts,
-            "login_block_duration_minutes": config.login_block_duration_minutes,
-        }),
+        req.login_protection_enabled,
+        req.max_login_attempts,
+        req.login_block_duration_minutes,
     )
     .await
-    .map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
+    .map_err(|error| match error {
+        admin_config::ConfigUpdateError::Database(error) => db_error(error),
+        admin_config::ConfigUpdateError::Prepare(error) => {
+            tracing::error!("Failed to update security config: {}", error);
+            admin_internal_error("Failed to update security config")
+        }
+    })?;
 
     Ok(Json(SecurityConfigResponse {
         login_protection_enabled: config.login_protection_enabled,
@@ -735,6 +559,13 @@ pub async fn update_security_config(
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+fn config_update_error(error: admin_config::ConfigUpdateError<AppError>) -> AppError {
+    match error {
+        admin_config::ConfigUpdateError::Database(error) => db_error(error),
+        admin_config::ConfigUpdateError::Prepare(error) => error,
+    }
+}
 
 fn db_error(e: sqlx::Error) -> AppError {
     tracing::error!("Database error: {:?}", e);

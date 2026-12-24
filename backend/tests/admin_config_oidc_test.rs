@@ -579,7 +579,7 @@ async fn oidc_config_update_rolls_back_when_audit_insert_fails() -> TestResult<(
         sqlx::query(&format!("DROP TRIGGER {trigger_name} ON admin_actions"))
             .execute(&pool)
             .await?;
-        let succeeded = app.oneshot(request()?).await?;
+        let succeeded = app.clone().oneshot(request()?).await?;
         require_test(
             succeeded.status() == axum::http::StatusCode::OK,
             "OIDC config update should succeed after audit failure trigger is removed",
@@ -622,6 +622,62 @@ async fn oidc_config_update_rolls_back_when_audit_insert_fails() -> TestResult<(
         require_test(
             !audit_detail.to_string().contains(&secret),
             "OIDC audit detail must not contain the client secret",
+        )?;
+
+        let retained_secret_body = serde_json::json!({
+            "provider_name": "Provider With Retained Secret"
+        })
+        .to_string();
+        let retained_secret_response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(axum::http::Method::PUT)
+                    .uri("/api/v1/admin/config/oidc")
+                    .header(
+                        axum::http::header::AUTHORIZATION,
+                        format!("Bearer {bearer}"),
+                    )
+                    .header(axum::http::header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(retained_secret_body))?,
+            )
+            .await?;
+        require_test(
+            retained_secret_response.status() == axum::http::StatusCode::OK,
+            "OIDC update without a client secret should succeed",
+        )?;
+        let retained_secret: String =
+            sqlx::query_scalar("SELECT client_secret_enc FROM oidc_config WHERE id = $1")
+                .bind(oidc_id)
+                .fetch_one(&pool)
+                .await?;
+        require_test(
+            retained_secret == stored_secret,
+            "omitting the OIDC client secret must retain the stored ciphertext",
+        )?;
+
+        let get_response = app
+            .oneshot(
+                Request::builder()
+                    .method(axum::http::Method::GET)
+                    .uri("/api/v1/admin/config/oidc")
+                    .header(
+                        axum::http::header::AUTHORIZATION,
+                        format!("Bearer {bearer}"),
+                    )
+                    .body(Body::empty())?,
+            )
+            .await?;
+        require_test(
+            get_response.status() == axum::http::StatusCode::OK,
+            "OIDC config read should succeed after persistence updates",
+        )?;
+        let get_body = axum::body::to_bytes(get_response.into_body(), usize::MAX).await?;
+        let get_payload: serde_json::Value = serde_json::from_slice(&get_body)?;
+        require_test(
+            get_payload.get("client_secret") == Some(&serde_json::Value::String("***".to_string()))
+                && !String::from_utf8(get_body.to_vec())?.contains(&secret),
+            "OIDC config reads must mask the retained client secret",
         )?;
 
         Ok(())

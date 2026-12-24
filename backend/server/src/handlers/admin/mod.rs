@@ -41,20 +41,14 @@ pub async fn log_admin_action(
     target_id: Option<Uuid>,
     detail: serde_json::Value,
 ) {
-    let detail = audit::project_audit_detail("admin_action", action_type, &detail);
-    let result = sqlx::query(
-        r#"
-        INSERT INTO admin_actions
-            (actor_id, actor_principal_id, tenant_id, action_type, target_type, target_id, detail)
-        VALUES ($1, $1, (SELECT tenant_id FROM users WHERE id = $1), $2, $3, $4, $5)
-        "#,
+    let result = crate::services::admin_actions::insert_standalone_admin_action(
+        pool,
+        actor_id,
+        action_type,
+        target_type,
+        target_id,
+        detail,
     )
-    .bind(actor_id)
-    .bind(action_type)
-    .bind(target_type)
-    .bind(target_id)
-    .bind(detail)
-    .execute(pool)
     .await;
 
     if let Err(e) = result {

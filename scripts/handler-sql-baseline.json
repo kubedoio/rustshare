@@ -1,34 +1,9 @@
 {
   "backend/server/src/handlers/admin/applications.rs": [],
-  "backend/server/src/handlers/admin/audit.rs": [
-    "Executor.fetch_all:a8f0fc558bfc27e505b5f6573f53d248ce6c494efe748ed9b1f3f3b51cebe093",
-    "Executor.fetch_one:821bde5c037524ede64b9c4a2cb289e2caa301848153bcb1593a3cd1f2a7f908",
-    "query_as:5a0de50a7339c5435e8153b487a74c97cd06536b2e4a0a435dea4b404a9e4ce6",
-    "query_scalar:564bec65e6340cf8893c4cde8ae689da66643ed14659c46fd67bc1f107ebde01"
-  ],
-  "backend/server/src/handlers/admin/config.rs": [
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "Executor.fetch_optional:4cc930d8a4c2ab7f6e59a859c67bb55c2fcc204de182b27b668d16bbae110052",
-    "Executor.fetch_optional:4cc930d8a4c2ab7f6e59a859c67bb55c2fcc204de182b27b668d16bbae110052",
-    "Executor.fetch_optional:4cc930d8a4c2ab7f6e59a859c67bb55c2fcc204de182b27b668d16bbae110052",
-    "Executor.fetch_optional:4cc930d8a4c2ab7f6e59a859c67bb55c2fcc204de182b27b668d16bbae110052",
-    "query_as:0e8a6afc02d3f078d022c90765602f1cb590a16b4f99d07d1e1833861a8a385a",
-    "query_as:218c661600ef992e351bc64145c928e0b3a9a5fd8570e68a4e06828e1c37bf2d",
-    "query_as:25571961da828a33b6cee86aac7b584d3f393a65b3be35610423d903c76e2d41",
-    "query_as:491e07c3a7f991e291f8e15137217a2f119de0fbd33ce6e8e55ab9fc8bfa002b",
-    "query_as:491e07c3a7f991e291f8e15137217a2f119de0fbd33ce6e8e55ab9fc8bfa002b",
-    "query_as:85f666d3cf8fdaa9e18e78cf9317293222b1328a46334247108cb3c6246ee13d",
-    "query_as:ab3dbbfa804cdef1eefa45dd1cb8da7f453b6ccf03c8014df584bc5bb7be6884",
-    "query_scalar:02533f1ff2fc7281db4cb093ae8cf2d09a761f62a06f7fca782b7627f2148905"
-  ],
+  "backend/server/src/handlers/admin/audit.rs": [],
+  "backend/server/src/handlers/admin/config.rs": [],
   "backend/server/src/handlers/admin/groups.rs": [],
-  "backend/server/src/handlers/admin/mod.rs": [
-    "Executor.execute:f2ee7d3055cda71b06cc46d321321db3919d90a318293cfd0ff2980fa9d23453",
-    "query:39ec619369f0d4a067ede2a04323ae70a1a7f6cafb64bf4c204a34810f653366"
-  ],
+  "backend/server/src/handlers/admin/mod.rs": [],
   "backend/server/src/handlers/admin/organization_administrators.rs": [],
   "backend/server/src/handlers/admin/templates.rs": [],
   "backend/server/src/handlers/admin/users.rs": [
