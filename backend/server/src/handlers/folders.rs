@@ -819,12 +819,6 @@ fn sanitize_zip_component(name: &str) -> Option<&str> {
     }
 }
 
-fn folder_zip_entry_path(root_name: &str, relative_path: &str) -> Option<String> {
-    let root = sanitize_zip_component(root_name)?;
-    let rel = sanitize_zip_path(relative_path)?;
-    Some(format!("{root}/{rel}"))
-}
-
 /// Sanitize a path for use in a zip archive, preventing zip-slip attacks.
 fn sanitize_zip_path(path: &str) -> Option<String> {
     let mut components = Vec::new();
@@ -935,16 +929,16 @@ pub async fn download_folder(
             .unwrap_or(&file.path)
             .trim_start_matches('/');
 
-        let Some(zip_path) = folder_zip_entry_path(&root_zip_name, relative_path) else {
+        let Some(sanitized) = sanitize_zip_path(relative_path) else {
             tracing::warn!(path = %relative_path, "Skipping file with invalid path containing ..");
             continue;
         };
+        let zip_path = format!("{root_zip_name}/{sanitized}");
         let storage_key = format!("blobs/{}", file.content_hash);
         entries.push((zip_path, storage_key));
     }
 
     // 6. Build zip in a blocking task
-    let zip_root_name = root_zip_name.clone();
     let object_store = state.object_store.clone();
     let runtime_handle = tokio::runtime::Handle::current();
 
@@ -972,7 +966,7 @@ pub async fn download_folder(
                         tracing::warn!(path = %relative_path, "Skipping folder with invalid path containing ..");
                         continue;
                     };
-                    let dir_path = format!("{}/{}/", zip_root_name, sanitized);
+                    let dir_path = format!("{root_zip_name}/{sanitized}/");
                     zip.add_directory(&dir_path, options).map_err(|e| {
                         AppError::internal(format!("Failed to add zip directory {dir_path}: {e}"))
                     })?;
@@ -1046,13 +1040,15 @@ mod zip_download_tests {
 
     #[test]
     fn rejects_parent_directory_as_zip_root() {
-        assert_eq!(folder_zip_entry_path("..", "a.txt"), None);
+        assert_eq!(sanitize_zip_component(".."), None);
+        assert_eq!(sanitize_zip_component("."), None);
+        assert_eq!(sanitize_zip_component(""), None);
     }
 
     #[test]
     fn rejects_drive_and_backslash_zip_roots() {
-        assert_eq!(folder_zip_entry_path("C:", "a.txt"), None);
-        assert_eq!(folder_zip_entry_path("evil\\root", "a.txt"), None);
+        assert_eq!(sanitize_zip_component("C:"), None);
+        assert_eq!(sanitize_zip_component("evil\\root"), None);
     }
 
     #[test]
@@ -1060,18 +1056,23 @@ mod zip_download_tests {
         assert_eq!(sanitize_zip_path("sub\\..\\evil.txt"), None);
         assert_eq!(sanitize_zip_path("C:/evil.txt"), None);
         assert_eq!(sanitize_zip_path("./a.txt"), None);
+        assert_eq!(sanitize_zip_path("../a.txt"), None);
     }
 
     #[test]
     fn preserves_valid_unicode_and_spaced_zip_roots() {
+        assert_eq!(sanitize_zip_component("my folder"), Some("my folder"));
+        assert_eq!(sanitize_zip_component("Mémo"), Some("Mémo"));
         assert_eq!(
-            folder_zip_entry_path("my folder", "sub/a.txt"),
-            Some("my folder/sub/a.txt".to_string())
+            sanitize_zip_path("sub/a.txt"),
+            Some("sub/a.txt".to_string())
         );
-        assert_eq!(
-            folder_zip_entry_path("Mémo", "sub/a.txt"),
-            Some("Mémo/sub/a.txt".to_string())
-        );
+
+        let root = sanitize_zip_component("my folder").unwrap();
+        let sanitized = sanitize_zip_path("sub/a.txt").unwrap();
+        let zip_path = format!("{root}/{sanitized}");
+        assert_eq!(zip_path, "my folder/sub/a.txt");
+        assert!(!zip_path.starts_with("../"));
     }
 
     #[tokio::test]
