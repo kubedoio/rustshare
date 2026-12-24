@@ -78,7 +78,7 @@ class OffsiteBackupModeTest(unittest.TestCase):
         (self.project / ".elembra/chat.env").write_text("CHAT_SECRET=test\n")
         os.chmod(self.project / ".elembra/chat.env", 0o644)
         (self.project / "config").mkdir(exist_ok=True)
-        (self.project / "config/buzz-compatibility.env").write_text("BUZZ_SECRET=test\n")
+        (self.project / "config/buzz-compatibility.env").write_text("BUZZ_SUPPORTED_IMAGE_TAG=fixture-pin\n")
         os.chmod(self.project / "config/buzz-compatibility.env", 0o644)
 
     def run_backup(self, include_chat=None):
@@ -101,7 +101,7 @@ class OffsiteBackupModeTest(unittest.TestCase):
 
     def test_default_requires_chat_env_and_fails_closed(self):
         (self.project / "config").mkdir()
-        (self.project / "config/buzz-compatibility.env").write_text("BUZZ_SECRET=test\n")
+        (self.project / "config/buzz-compatibility.env").write_text("BUZZ_SUPPORTED_IMAGE_TAG=fixture-pin\n")
 
         result = self.run_backup()
 
@@ -116,7 +116,10 @@ class OffsiteBackupModeTest(unittest.TestCase):
         result = self.run_backup()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("--with-chat", self.backup_args())
+        args = self.backup_args()
+        self.assertEqual(len(args), 2)
+        self.assertEqual(args[0], "--with-chat")
+        self.assertTrue(args[1].endswith("/bundle"), args)
         self.assertTrue(
             {".env", "config/buzz-compatibility.env", ".elembra/chat.env"}.issubset(self.tar_members())
         )
@@ -149,7 +152,9 @@ class OffsiteBackupModeTest(unittest.TestCase):
         result = self.run_backup(include_chat="false")
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("--with-chat", self.backup_args())
+        args = self.backup_args()
+        self.assertEqual(len(args), 1)
+        self.assertTrue(args[0].endswith("/bundle"), args)
         members = self.tar_members()
         self.assertIn(".env", members)
         self.assertIn("20261224T000000Z/postgres.sql.gz", members)

@@ -322,28 +322,19 @@ jobs:
                 > /tmp/rustshare-pilot-evidence/trivy-policy.json
           policy_status=$?
           set -e
-          sarif_status=0
-          set +e
-          docker run --rm \
+          if docker run --rm \
             -v /tmp/rustshare-pilot-evidence/trivy-policy.json:/input/trivy-policy.json:ro \
             "${TRIVY_IMAGE}" convert \
             --format sarif \
-            /input/trivy-policy.json \
-            >"${SARIF_OUTPUT}"
-          sarif_status=$?
-          set -e
-          sarif_ready=false
-          if [[ "${sarif_status}" -eq 0 && -s "${SARIF_OUTPUT}" ]] \
+            /input/trivy-policy.json > "${SARIF_OUTPUT}" \
+            && [[ -s "${SARIF_OUTPUT}" ]] \
             && jq -e '.runs | type == "array" and length >= 1' "${SARIF_OUTPUT}" >/dev/null \
             && chmod 0644 "${SARIF_OUTPUT}"; then
-            sarif_ready=true
             echo "sarif_ready=true" >> "$GITHUB_OUTPUT"
-          fi
-          if [[ "${sarif_ready}" != true ]]; then
-            if [[ "${policy_status}" -eq 0 ]]; then
-              echo "Exact-image Trivy policy passed but SARIF generation or validation failed" >&2
-              exit 1
-            fi
+          elif [[ "${policy_status}" -eq 0 ]]; then
+            echo "Exact-image Trivy policy passed but SARIF generation or validation failed" >&2
+            exit 1
+          else
             echo "::warning::Trivy policy SARIF could not be generated; preserving the policy failure" >&2
           fi
           [[ "${policy_status}" -eq 0 ]] || {

@@ -22,7 +22,7 @@ class PilotPolicySarifTest(unittest.TestCase):
         self.policy_step = self.job.split("      - name: Enforce exact-image vulnerability policy", 1)[1].split(
             "\n      - name:", 1
         )[0]
-        sarif_marker = "          sarif_status=0"
+        sarif_marker = "          if docker run --rm \\"
         guard_marker = '          [[ "${policy_status}" -eq 0 ]] || {'
         self.assertEqual(self.policy_step.count(sarif_marker), 1)
         self.assertEqual(self.policy_step.count(guard_marker), 1)
@@ -103,11 +103,14 @@ class PilotPolicySarifTest(unittest.TestCase):
         sarif_generation = self.policy_step.index("sarif_ready=true")
         self.assertLess(sarif_generation, policy_exit)
         self.assertIn("SARIF_OUTPUT: ${{ runner.temp }}/trivy-policy.sarif", self.policy_step)
-        self.assertIn('>"${SARIF_OUTPUT}"', self.sarif_snippet)
+        self.assertIn('> "${SARIF_OUTPUT}"', self.sarif_snippet)
         self.assertNotIn("/tmp/rustshare-pilot-evidence/trivy-policy.sarif", self.policy_step)
 
     def test_sarif_conversion_uses_stdout_without_temporary_work_dir(self):
         self.assertNotIn("mktemp -d", self.sarif_snippet)
+        self.assertNotIn("sarif_status", self.sarif_snippet)
+        self.assertNotIn("sarif_ready=false", self.sarif_snippet)
+        self.assertIn("if docker run --rm", self.sarif_snippet)
 
     def test_offsite_backup_secret_file_list_is_initialized_once(self):
         script = (ROOT / "scripts/elembra-offsite-backup.sh").read_text()
@@ -166,7 +169,7 @@ class PilotPolicySarifTest(unittest.TestCase):
         self.assertIn("sarif_ready=true", github_output.read_text())
         self.assertTrue(sarif_output.is_file())
         self.assertIsInstance(json.loads(sarif_output.read_text())["runs"], list)
-        self.assertTrue(stat.S_IMODE(sarif_output.stat().st_mode) & 0o444)
+        self.assertEqual(stat.S_IMODE(sarif_output.stat().st_mode) & 0o777, 0o644)
         self.assertEqual(list(runner_temp.glob("trivy-sarif.*")), [])
         self.assertEqual(list(runner_temp.glob("*.tmp")), [])
 

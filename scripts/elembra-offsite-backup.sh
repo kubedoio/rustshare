@@ -68,8 +68,12 @@ case "${HEARTBEAT_URL}" in
 esac
 
 secret_files=(.env)
+backup_args=()
+backup_kind='Elembra core'
 if [[ "${include_chat}" == true ]]; then
 	secret_files+=(config/buzz-compatibility.env .elembra/chat.env)
+	backup_args=(--with-chat)
+	backup_kind='Elembra/Buzz'
 fi
 for file in "${secret_files[@]}"; do
 	[[ -f "${PROJECT_ROOT}/${file}" ]] || { printf 'Required deployment file is missing: %s\n' "${file}" >&2; exit 2; }
@@ -84,11 +88,7 @@ chmod 700 "${WORK_DIR}"
 
 bundle_root="${WORK_DIR}/bundle"
 mkdir -m 700 "${bundle_root}"
-if [[ "${include_chat}" == true ]]; then
-	"${PROJECT_ROOT}/scripts/backup-stack.sh" --with-chat "${bundle_root}"
-else
-	"${PROJECT_ROOT}/scripts/backup-stack.sh" "${bundle_root}"
-fi
+"${PROJECT_ROOT}/scripts/backup-stack.sh" "${backup_args[@]}" "${bundle_root}"
 bundle_dir="$(find "${bundle_root}" -mindepth 1 -maxdepth 1 -type d -print -quit)"
 [[ -n "${bundle_dir}" ]]
 "${PROJECT_ROOT}/scripts/verify-backup-bundle.sh" "${bundle_dir}"
@@ -116,11 +116,6 @@ aws --endpoint-url "${endpoint}" --region "${region}" s3 cp \
 	"${WORK_DIR}/${timestamp}.sha256" "s3://${ELEMBRA_BACKUP_S3_BUCKET}/${key}.sha256" \
 	--checksum-algorithm SHA256 --only-show-errors
 
-if [[ "${include_chat}" == true ]]; then
-	backup_kind='Elembra/Buzz'
-else
-	backup_kind='Elembra core'
-fi
 printf 'Encrypted %s backup uploaded: s3://%s/%s (%s bytes, sha256 %s)\n' \
 	"${backup_kind}" "${ELEMBRA_BACKUP_S3_BUCKET}" "${key}" "${size}" "${checksum}"
 ping_monitor "${HEARTBEAT_URL%/}"
