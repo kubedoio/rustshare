@@ -868,7 +868,6 @@ impl NoteService {
             }
             Some(indexed_file_id) => {
                 tracing::error!(
-                    share_id,
                     %file_id,
                     %indexed_file_id,
                     "refusing to remove public share index entry owned by another note"
@@ -2679,7 +2678,6 @@ impl NoteService {
                     .await
                 {
                     tracing::error!(
-                        share_id,
                         %file_id,
                         error = %e,
                         "skipping public share index cleanup during note delete"
