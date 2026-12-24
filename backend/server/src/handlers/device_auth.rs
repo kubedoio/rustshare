@@ -472,13 +472,15 @@ async fn device_poll_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlx::postgres::PgPoolOptions;
-    use sqlx::Row;
+    use crate::device_auth_test_support::{
+        cleanup_test_user, delete_device_tokens, delete_pair_request, delete_pair_requests,
+        delete_user_session, device_test_db_pool as test_db_pool, device_token_count,
+        increment_credential_version, insert_device_pairing_test_user as insert_test_user,
+        insert_pair_request, insert_user_session, pair_request_count, pair_request_user_id,
+    };
     use std::sync::Mutex;
-    use std::time::Duration;
     use tokio::sync::Mutex as AsyncMutex;
 
-    const TEST_DATABASE_URL: &str = "postgres://rustshare:changeme@localhost:5432/rustshare";
     const TEST_TOKEN: &str = "test-token-123";
     const TEST_TOKEN_2: &str = "my-test-token";
 
@@ -726,80 +728,6 @@ mod tests {
         ));
     }
 
-    async fn test_db_pool() -> sqlx::PgPool {
-        let database_url =
-            std::env::var("DATABASE_URL").unwrap_or_else(|_| TEST_DATABASE_URL.to_string());
-
-        PgPoolOptions::new()
-            .max_connections(1)
-            .acquire_timeout(Duration::from_secs(60))
-            .connect(&database_url)
-            .await
-            .expect("Failed to connect to test database")
-    }
-
-    async fn insert_pair_request(
-        pool: &sqlx::PgPool,
-        device_code: &str,
-        user_code: &str,
-        user_id: Option<Uuid>,
-        expires_at: chrono::DateTime<chrono::Utc>,
-        approved_at: Option<chrono::DateTime<chrono::Utc>>,
-    ) {
-        sqlx::query(
-            r#"
-            INSERT INTO device_pair_requests (id, device_code, user_code, user_id, expires_at, approved_at)
-            VALUES ($1, $2, $3, $4, $5, $6)
-            "#,
-        )
-        .bind(Uuid::new_v4())
-        .bind(device_code)
-        .bind(user_code)
-        .bind(user_id)
-        .bind(expires_at)
-        .bind(approved_at)
-        .execute(pool)
-        .await
-        .expect("Failed to insert test pair request");
-    }
-
-    async fn insert_test_user(pool: &sqlx::PgPool, user_id: Uuid) {
-        let suffix = user_id.as_simple().to_string();
-        sqlx::query(
-            r#"
-            INSERT INTO users (
-                id,
-                username,
-                email,
-                password_hash,
-                display_name,
-                is_admin,
-                storage_quota,
-                tenant_id
-            )
-            VALUES ($1, $2, $3, $4, $5, FALSE, $6, $7)
-            "#,
-        )
-        .bind(user_id)
-        .bind(format!("device_pairing_test_{}", suffix))
-        .bind(format!("device_pairing_test_{}@example.com", suffix))
-        .bind("test-password-hash")
-        .bind("Device Pairing Test")
-        .bind(10_737_418_240_i64)
-        .bind(Uuid::nil())
-        .execute(pool)
-        .await
-        .expect("Failed to insert test user");
-    }
-
-    async fn cleanup_test_user(pool: &sqlx::PgPool, user_id: Uuid) {
-        sqlx::query("DELETE FROM users WHERE id = $1")
-            .bind(user_id)
-            .execute(pool)
-            .await
-            .ok();
-    }
-
     fn test_approval_auth(user_id: Uuid) -> (rustshare_auth::JwtManager, HeaderMap) {
         let manager = rustshare_auth::JwtManager::new(
             "device_pair_test_secret_at_least_32_chars",
@@ -818,38 +746,6 @@ mod tests {
                 .expect("authorization header"),
         );
         (manager, headers)
-    }
-
-    async fn device_token_count(pool: &sqlx::PgPool, user_id: Uuid) -> i64 {
-        sqlx::query(
-            r#"
-            SELECT COUNT(*)::bigint AS count
-            FROM device_tokens
-            WHERE user_id = $1
-            "#,
-        )
-        .bind(user_id)
-        .fetch_one(pool)
-        .await
-        .expect("Failed to count device tokens")
-        .get::<Option<i64>, _>("count")
-        .unwrap_or(0)
-    }
-
-    async fn pair_request_count(pool: &sqlx::PgPool, device_code: &str) -> i64 {
-        sqlx::query(
-            r#"
-            SELECT COUNT(*)::bigint AS count
-            FROM device_pair_requests
-            WHERE device_code = $1
-            "#,
-        )
-        .bind(device_code)
-        .fetch_one(pool)
-        .await
-        .expect("Failed to count device pair requests")
-        .get::<Option<i64>, _>("count")
-        .unwrap_or(0)
     }
 
     #[tokio::test]
@@ -886,11 +782,7 @@ mod tests {
         assert!(matches!(result, Err(AppError::NotFound(_))));
         assert_eq!(device_token_count(&pool, user_id).await, 0);
 
-        sqlx::query("DELETE FROM device_pair_requests WHERE device_code = $1")
-            .bind(device_code)
-            .execute(&pool)
-            .await
-            .ok();
+        delete_pair_request(&pool, device_code).await;
         cleanup_test_user(&pool, user_id).await;
     }
 
@@ -924,19 +816,10 @@ mod tests {
         .await;
 
         assert!(matches!(result, Err(AppError::Forbidden(_))));
-        let approved_user: Option<Uuid> =
-            sqlx::query_scalar("SELECT user_id FROM device_pair_requests WHERE device_code = $1")
-                .bind(&device_code)
-                .fetch_one(&pool)
-                .await
-                .expect("pair request should remain");
+        let approved_user: Option<Uuid> = pair_request_user_id(&pool, &device_code).await;
         assert_eq!(approved_user, None);
 
-        sqlx::query("DELETE FROM device_pair_requests WHERE device_code = $1")
-            .bind(device_code)
-            .execute(&pool)
-            .await
-            .ok();
+        delete_pair_request(&pool, &device_code).await;
         cleanup_test_user(&pool, user_id).await;
     }
 
@@ -957,11 +840,7 @@ mod tests {
         )
         .await;
         let (jwt_manager, headers) = test_approval_auth(user_id);
-        sqlx::query("UPDATE users SET credential_version = credential_version + 1 WHERE id = $1")
-            .bind(user_id)
-            .execute(&pool)
-            .await
-            .expect("revoke test JWT");
+        increment_credential_version(&pool, user_id).await;
 
         let result = approve_device_pair_request(
             &DeviceRepository::new(pool.clone()),
@@ -974,19 +853,10 @@ mod tests {
         .await;
 
         assert!(matches!(result, Err(AppError::Unauthorized)));
-        let approved_user: Option<Uuid> =
-            sqlx::query_scalar("SELECT user_id FROM device_pair_requests WHERE device_code = $1")
-                .bind(&device_code)
-                .fetch_one(&pool)
-                .await
-                .expect("pair request should remain");
+        let approved_user: Option<Uuid> = pair_request_user_id(&pool, &device_code).await;
         assert_eq!(approved_user, None);
 
-        sqlx::query("DELETE FROM device_pair_requests WHERE device_code = $1")
-            .bind(device_code)
-            .execute(&pool)
-            .await
-            .ok();
+        delete_pair_request(&pool, &device_code).await;
         cleanup_test_user(&pool, user_id).await;
     }
 
@@ -1014,17 +884,7 @@ mod tests {
         let good_device_code = format!("session-device-{suffix}");
         let bad_device_code = format!("jwt-device-{suffix}");
         insert_test_user(&pool, user_id).await;
-        sqlx::query(
-            "INSERT INTO user_sessions (id, user_id, session_token_hash, expires_at, tenant_id)
-             VALUES ($1, $2, $3, NOW() + INTERVAL '1 hour', $4)",
-        )
-        .bind(session_id)
-        .bind(user_id)
-        .bind(&session_hash)
-        .bind(Uuid::nil())
-        .execute(&pool)
-        .await
-        .expect("insert current web session");
+        insert_user_session(&pool, session_id, user_id, &session_hash).await;
         for (device_code, user_code) in [
             (&good_device_code, "GOODSESS"),
             (&bad_device_code, "BADSESS1"),
@@ -1093,16 +953,8 @@ mod tests {
         .await;
         assert!(matches!(result, Err(AppError::Unauthorized)));
 
-        sqlx::query("DELETE FROM user_sessions WHERE id = $1")
-            .bind(session_id)
-            .execute(&pool)
-            .await
-            .ok();
-        sqlx::query("DELETE FROM device_pair_requests WHERE device_code = ANY($1)")
-            .bind(vec![good_device_code, bad_device_code])
-            .execute(&pool)
-            .await
-            .ok();
+        delete_user_session(&pool, session_id).await;
+        delete_pair_requests(&pool, vec![good_device_code, bad_device_code]).await;
         cleanup_test_user(&pool, user_id).await;
     }
 
@@ -1157,11 +1009,7 @@ mod tests {
         assert_eq!(device_token_count(&pool, user_id).await, 1);
         assert_eq!(pair_request_count(&pool, device_code).await, 0);
 
-        sqlx::query("DELETE FROM device_tokens WHERE user_id = $1")
-            .bind(user_id)
-            .execute(&pool)
-            .await
-            .ok();
+        delete_device_tokens(&pool, user_id).await;
         cleanup_test_user(&pool, user_id).await;
     }
 
@@ -1199,11 +1047,7 @@ mod tests {
 
         assert_eq!(pair_request_count(&pool, device_code).await, 0);
 
-        sqlx::query("DELETE FROM device_tokens WHERE user_id = $1")
-            .bind(user_id)
-            .execute(&pool)
-            .await
-            .ok();
+        delete_device_tokens(&pool, user_id).await;
         cleanup_test_user(&pool, user_id).await;
     }
 }
