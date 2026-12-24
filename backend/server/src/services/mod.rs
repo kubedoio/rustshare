@@ -14,6 +14,7 @@ pub use imap_client::{
 };
 pub mod application_service;
 pub mod ask_workspace;
+pub mod auth_lookup;
 pub mod calendar_service;
 pub mod chat_bootstrap;
 pub mod chat_membership;
