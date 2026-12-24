@@ -35,6 +35,8 @@ jobs:
         run: python3 scripts/test-release-image-promotion.py
       - name: Require release images to share a successful qualification
         run: python3 scripts/test-verify-qualified-release-images.py
+      - name: Publish Pilot policy Trivy SARIF on gate failure
+        run: python3 -m unittest discover -s scripts -p 'test_pilot_policy_sarif.py'
       - name: Preserve Pilot Release upgrade and fresh-volume rollback contract
         run: bash scripts/test-pilot-upgrade-rollback-contract.sh
       - name: Preserve Pilot Release auth-login rate-limit override

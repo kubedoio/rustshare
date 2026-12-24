@@ -29,6 +29,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      security-events: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -301,6 +302,7 @@ jobs:
           RUSTFS_ROOT_PASSWORD: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
           AWS_ACCESS_KEY_ID: ${{ steps.pilot-secrets.outputs.rustfs_root_user }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.pilot-secrets.outputs.rustfs_root_password }}
+          SARIF_OUTPUT: ${{ runner.temp }}/trivy-policy.sarif
         run: |
           set -euo pipefail
           set +e
@@ -320,6 +322,42 @@ jobs:
                 > /tmp/rustshare-pilot-evidence/trivy-policy.json
           policy_status=$?
           set -e
+          sarif_work=""
+          sarif_status=0
+          sarif_work="$(mktemp -d "${RUNNER_TEMP}/trivy-sarif.XXXXXX")" || sarif_status=$?
+          if [[ "${sarif_status}" -eq 0 ]]; then
+            chmod 0777 "${sarif_work}" || sarif_status=$?
+          fi
+          if [[ "${sarif_status}" -eq 0 ]]; then
+            set +e
+            docker run --rm \
+              -v /tmp/rustshare-pilot-evidence/trivy-policy.json:/input/trivy-policy.json:ro \
+              -v "${sarif_work}:/work" \
+              "${TRIVY_IMAGE}" convert \
+              --format sarif \
+              --output /work/trivy-policy.sarif \
+              /input/trivy-policy.json
+            sarif_status=$?
+            set -e
+          fi
+          sarif_ready=false
+          if [[ "${sarif_status}" -eq 0 && -s "${sarif_work}/trivy-policy.sarif" ]] \
+            && jq -e '.runs | type == "array" and length >= 1' "${sarif_work}/trivy-policy.sarif" >/dev/null \
+            && mv "${sarif_work}/trivy-policy.sarif" "${SARIF_OUTPUT}" \
+            && chmod 0644 "${SARIF_OUTPUT}"; then
+            sarif_ready=true
+            echo "sarif_ready=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ -n "${sarif_work}" ]]; then
+            rm -rf "${sarif_work}" || true
+          fi
+          if [[ "${sarif_ready}" != true ]]; then
+            if [[ "${policy_status}" -eq 0 ]]; then
+              echo "Exact-image Trivy policy passed but SARIF generation or validation failed" >&2
+              exit 1
+            fi
+            echo "::warning::Trivy policy SARIF could not be generated; preserving the policy failure" >&2
+          fi
           [[ "${policy_status}" -eq 0 ]] || {
             echo "Exact-image Trivy policy failed (CRITICAL,HIGH; unfixed findings included) or report contained a configured secret" >&2
             exit "${policy_status}"
@@ -381,6 +419,13 @@ jobs:
           BUILD_TOOLCHAIN_SHA256=pending
           SBOM_FORMAT=SPDX-2.3
           EOF
+
+      - name: Upload pilot policy Trivy SARIF
+        if: always() && steps.scan-policy.outputs.sarif_ready == 'true'
+        uses: github/codeql-action/upload-sarif@v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/trivy-policy.sarif
+          category: pilot-policy
 
       - name: Prepare production frontend lockfile SBOM input
         working-directory: frontend
