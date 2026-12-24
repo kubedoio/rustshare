@@ -67,11 +67,11 @@ case "${HEARTBEAT_URL}" in
 	*) echo 'Backup heartbeat URL must use HTTPS.' >&2; exit 2 ;;
 esac
 
-required_files=(.env)
+secret_files=(.env)
 if [[ "${include_chat}" == true ]]; then
-	required_files+=(config/buzz-compatibility.env .elembra/chat.env)
+	secret_files+=(config/buzz-compatibility.env .elembra/chat.env)
 fi
-for file in "${required_files[@]}"; do
+for file in "${secret_files[@]}"; do
 	[[ -f "${PROJECT_ROOT}/${file}" ]] || { printf 'Required deployment file is missing: %s\n' "${file}" >&2; exit 2; }
 done
 
@@ -96,10 +96,6 @@ bundle_dir="$(find "${bundle_root}" -mindepth 1 -maxdepth 1 -type d -print -quit
 timestamp="$(basename "${bundle_dir}")"
 [[ "${timestamp}" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]
 encrypted="${WORK_DIR}/${timestamp}.tar.gz.age"
-secret_files=(.env)
-if [[ "${include_chat}" == true ]]; then
-	secret_files+=(config/buzz-compatibility.env .elembra/chat.env)
-fi
 if [[ -f "${PROJECT_ROOT}/.elembra/rustfs-kms.override.yml" ]]; then
 	secret_files+=(.elembra/rustfs-kms.override.yml)
 fi
