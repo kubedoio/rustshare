@@ -10,7 +10,7 @@ const MAX_REQUEST_ID_LEN: usize = 64;
 
 pub fn http_trace_span(request: &Request) -> tracing::Span {
     tracing::debug_span!(
-        "http_request",
+        "tower_http_request",
         method = %request.method(),
         path = %super::log_redaction::sanitize_log_path(request.uri().path()),
     )
@@ -122,7 +122,17 @@ mod tests {
         ] {
             assert!(!captured.contains(secret), "trace contained {secret}");
         }
-        assert!(captured.contains("http_request"));
+        assert!(captured.contains("tower_http_request"), "{captured}");
+        for expected in [
+            "path=/api/v1/public/share/REDACTED/info",
+            "path=/api/ws",
+            "method=GET",
+        ] {
+            assert!(
+                captured.contains(expected),
+                "missing {expected} in {captured}"
+            );
+        }
     }
 
     fn test_app() -> Router {
