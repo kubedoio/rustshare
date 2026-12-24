@@ -1,5 +1,7 @@
 pub mod admin_actions;
 pub mod admin_audit_projection;
+pub mod admin_audit_queries;
+pub mod admin_config;
 pub mod admin_user_queries;
 pub mod admin_webhooks;
 pub mod brainstorming_service;
