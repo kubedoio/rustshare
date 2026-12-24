@@ -225,31 +225,22 @@ impl AdminUserQueries {
         let new_is_admin = params.is_admin.unwrap_or(current.is_admin);
         let quota_changed = new_quota != current.storage_quota;
 
-        let password_clause = if password_changed {
-            ", password_hash = $6"
-        } else {
-            ""
-        };
-        let query = format!(
-            "UPDATE users
-             SET display_name = $2, email = $3, storage_quota = $4, is_admin = $5{}, updated_at = NOW()
-             WHERE id = $1
-             RETURNING {cols}",
-            password_clause
-        );
-        let mut q = sqlx::query_as::<_, AdminUserRow>(&query)
-            .bind(user_id)
-            .bind(&new_display_name)
-            .bind(&new_email)
-            .bind(new_quota)
-            .bind(new_is_admin);
-        if let Some(ref hash) = params.password_hash {
-            q = q.bind(hash);
-        }
-        let row = q
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(classify_user_write_error)?;
+        let row = sqlx::query_as::<_, AdminUserRow>(
+            r#"UPDATE users
+               SET display_name = $2, email = $3, storage_quota = $4, is_admin = $5,
+                   password_hash = COALESCE($6, password_hash), updated_at = NOW()
+               WHERE id = $1
+               RETURNING id, username, email, display_name, is_admin, storage_quota, disabled_at, created_at, updated_at"#,
+        )
+        .bind(user_id)
+        .bind(&new_display_name)
+        .bind(&new_email)
+        .bind(new_quota)
+        .bind(new_is_admin)
+        .bind(params.password_hash.as_deref())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(classify_user_write_error)?;
         let Some(row) = row else {
             return Ok(AdminUserUpdateOutcome::NotFound);
         };
