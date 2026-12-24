@@ -2090,3 +2090,164 @@ async fn test_list_group_shares_scoped_to_requester_tenant() {
     ar03_delete_tenant(&pool, home_tenant).await;
     ar03_delete_tenant(&pool, foreign_tenant).await;
 }
+
+/// Installation-admin lifecycle mutations on a group owned by another
+/// organization must bind their audit records to the group's stored tenant
+/// and must preserve the group's archive state.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local PostgreSQL database and S3-compatible storage"]
+async fn test_admin_group_lifecycle_audits_group_tenant_and_preserves_archive() {
+    use support::calendar_harness::{
+        assert_local_database, create_auth_token, setup_test_env, SERIAL,
+    };
+
+    let _serial = SERIAL.lock().await;
+    let database_url = std::env::var("DATABASE_URL")
+        .expect("set DATABASE_URL explicitly to a disposable local database");
+    ar03_assert_disposable_database(&database_url);
+    assert_local_database();
+
+    let state = setup_test_env().await;
+    let pool = state.db_pool.clone();
+    let actor_tenant = Uuid::new_v4();
+    let group_tenant = Uuid::new_v4();
+    ar03_create_tenant(&pool, actor_tenant, "admin_actor").await;
+    ar03_create_tenant(&pool, group_tenant, "group_owner").await;
+
+    let actor_id = Uuid::new_v4();
+    let actor_username = format!("group_lifecycle_admin_{}", actor_id.simple());
+    sqlx::query(
+        "INSERT INTO users (id, username, email, password_hash, display_name, is_admin,
+                            storage_quota, tenant_id)
+         VALUES ($1, $2, $3, 'test-password-hash', $2, true, 10737418240, $4)",
+    )
+    .bind(actor_id)
+    .bind(&actor_username)
+    .bind(format!("{actor_username}@test.local"))
+    .bind(actor_tenant)
+    .execute(&pool)
+    .await
+    .expect("create installation admin actor");
+
+    let group_id = Uuid::new_v4();
+    let archived_at = chrono::Utc::now();
+    sqlx::query(
+        "INSERT INTO user_groups (id, name, created_by, tenant_id, archived_at)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(group_id)
+    .bind(format!("archived_cross_tenant_group_{}", group_id.simple()))
+    .bind(actor_id)
+    .bind(group_tenant)
+    .bind(archived_at)
+    .execute(&pool)
+    .await
+    .expect("create archived group in another tenant");
+
+    let token = create_auth_token(&state, actor_id, actor_tenant);
+    let app = rustshare_server::routes::admin_routes().with_state(state.clone());
+    let updated_name = format!("updated_archived_group_{}", group_id.simple());
+
+    let update = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .method("PATCH")
+                .uri(format!("/api/v1/admin/groups/{group_id}"))
+                .header(axum::http::header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(axum::http::header::CONTENT_TYPE, "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({"name": updated_name}).to_string(),
+                ))
+                .expect("build archived cross-tenant update request"),
+        )
+        .await
+        .expect("archived cross-tenant update request");
+    assert_eq!(update.status(), axum::http::StatusCode::OK);
+
+    let stored: (String, Option<chrono::DateTime<chrono::Utc>>) =
+        sqlx::query_as("SELECT name, archived_at FROM user_groups WHERE id = $1")
+            .bind(group_id)
+            .fetch_one(&pool)
+            .await
+            .expect("fetch updated group");
+    assert_eq!(stored.0, updated_name);
+    assert!(
+        stored.1.is_some(),
+        "admin update must preserve the group's archived_at state"
+    );
+    let update_audit_tenant: Option<Uuid> = sqlx::query_scalar(
+        "SELECT tenant_id FROM admin_actions
+         WHERE action_type = 'group.updated' AND target_id = $1 AND actor_id = $2",
+    )
+    .bind(group_id)
+    .bind(actor_id)
+    .fetch_optional(&pool)
+    .await
+    .expect("fetch group update audit");
+    assert_eq!(
+        update_audit_tenant,
+        Some(group_tenant),
+        "group update audit must be scoped to the group's tenant, not the actor's"
+    );
+
+    let detail = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .method("GET")
+                .uri(format!("/api/v1/admin/groups/{group_id}"))
+                .header(axum::http::header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(axum::body::Body::empty())
+                .expect("build archived cross-tenant detail request"),
+        )
+        .await
+        .expect("archived cross-tenant detail request");
+    assert_eq!(
+        detail.status(),
+        axum::http::StatusCode::OK,
+        "installation-admin detail must retain legacy visibility of archived groups"
+    );
+
+    let delete = app
+        .oneshot(
+            axum::http::Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/v1/admin/groups/{group_id}"))
+                .header(axum::http::header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(axum::body::Body::empty())
+                .expect("build archived cross-tenant delete request"),
+        )
+        .await
+        .expect("archived cross-tenant delete request");
+    assert_eq!(delete.status(), axum::http::StatusCode::NO_CONTENT);
+    let delete_audit_tenant: Option<Uuid> = sqlx::query_scalar(
+        "SELECT tenant_id FROM admin_actions
+         WHERE action_type = 'group.deleted' AND target_id = $1 AND actor_id = $2",
+    )
+    .bind(group_id)
+    .bind(actor_id)
+    .fetch_optional(&pool)
+    .await
+    .expect("fetch group delete audit");
+    assert_eq!(
+        delete_audit_tenant,
+        Some(group_tenant),
+        "group deletion audit must be scoped to the group's tenant, not the actor's"
+    );
+
+    sqlx::query("DELETE FROM admin_actions WHERE actor_id = $1 OR target_id = $2")
+        .bind(actor_id)
+        .bind(group_id)
+        .execute(&pool)
+        .await
+        .ok();
+    sqlx::query("DELETE FROM user_groups WHERE id = $1")
+        .bind(group_id)
+        .execute(&pool)
+        .await
+        .ok();
+    cleanup_users(&pool, &[actor_id]).await;
+    ar03_delete_tenant(&pool, actor_tenant).await;
+    ar03_delete_tenant(&pool, group_tenant).await;
+}

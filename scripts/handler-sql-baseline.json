@@ -24,26 +24,7 @@
     "query_as:ab3dbbfa804cdef1eefa45dd1cb8da7f453b6ccf03c8014df584bc5bb7be6884",
     "query_scalar:02533f1ff2fc7281db4cb093ae8cf2d09a761f62a06f7fca782b7627f2148905"
   ],
-  "backend/server/src/handlers/admin/groups.rs": [
-    "Executor.execute:443b48ec2a3aef9de7d313b7988273637e3ee33612a27f9eeb3ebab3b38bb9af",
-    "Executor.fetch_all:a8f0fc558bfc27e505b5f6573f53d248ce6c494efe748ed9b1f3f3b51cebe093",
-    "Executor.fetch_all:a8f0fc558bfc27e505b5f6573f53d248ce6c494efe748ed9b1f3f3b51cebe093",
-    "Executor.fetch_one:078961ba422cc8bdfdb000a68a447ba1d69b84ec2c805a7614ae8ad295251aab",
-    "Executor.fetch_one:821bde5c037524ede64b9c4a2cb289e2caa301848153bcb1593a3cd1f2a7f908",
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "Executor.fetch_optional:4cc930d8a4c2ab7f6e59a859c67bb55c2fcc204de182b27b668d16bbae110052",
-    "Executor.fetch_optional:4cc930d8a4c2ab7f6e59a859c67bb55c2fcc204de182b27b668d16bbae110052",
-    "Executor.fetch_optional:4cc930d8a4c2ab7f6e59a859c67bb55c2fcc204de182b27b668d16bbae110052",
-    "query:2fbb0b1686fdab12eb23a91ba196675aa1f9145b16395ee0a0530e0933089336",
-    "query_as:3a8b1b3468bcbd6d5490354b6b61f859c753f59f410aa450314dd0c5985cdddb",
-    "query_as:791f431338c3a1a4715158495394441908382f6a80c9c359124d16baa975aae3",
-    "query_as:b428798f87257a6188110b4ee63c4e49243d3412a5f4f35040af1d791e708679",
-    "query_as:d2f56f3a8d29d5d7c23ed8b4fbcc5688d8c6dcf41acf802c58065184e909ea23",
-    "query_as:d74239449b55ee7a93fe15e2dc4fe2fa9c1ccb627e917779282bc77902992bbf",
-    "query_as:d97fbc249e825d651c286801bce4b9f7a51c723d65a694cca40143b771d83e25",
-    "query_as:d97fbc249e825d651c286801bce4b9f7a51c723d65a694cca40143b771d83e25",
-    "query_scalar:c8e49de8b32d66bd6c18c9dcb754c8dc0a5682b799d50d50398809f7d0a2862b"
-  ],
+  "backend/server/src/handlers/admin/groups.rs": [],
   "backend/server/src/handlers/admin/mod.rs": [
     "Executor.execute:f2ee7d3055cda71b06cc46d321321db3919d90a318293cfd0ff2980fa9d23453",
     "query:39ec619369f0d4a067ede2a04323ae70a1a7f6cafb64bf4c204a34810f653366"
@@ -170,20 +151,7 @@
     "query_scalar:5a68fc074279f1b0a837fabf944084679bee780e424474ecea8c069f4cce61bf"
   ],
   "backend/server/src/handlers/devices.rs": [],
-  "backend/server/src/handlers/extractors.rs": [
-    "Executor.execute:44001fdfee8bce0132d9d58976e8a6bb1fddd30110ed6b063b083257e45493a1",
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "query:32cf03ed5f19fdce0b056360b467fab320496648ef2eeff94385eb00b5b12fde",
-    "query:956d936f1cc3919e4085f0e79c550c4607a87e97248a9ca97e3e1bef09db382d",
-    "query_as:2b4e270430c1e2923da98630f1017ac6af7985bfbf2e94b3eaff52dfbaf00cca",
-    "query_as:2f4abee1961c464be5fd8dbefa3b73f7f893d4fab792e8eeaa127283cd6d181b",
-    "query_as:e1777616486d43fd9c87cd530db9d25cced4b05e09416f1d8134c9fac8f41c9c",
-    "query_as:f8d217347efa61d425e470ca1a51d7cde1bd146ef07243da2f56bf238a8845b9"
-  ],
+  "backend/server/src/handlers/extractors.rs": [],
   "backend/server/src/handlers/features.rs": [],
   "backend/server/src/handlers/files.rs": [
     "Executor.execute:44001fdfee8bce0132d9d58976e8a6bb1fddd30110ed6b063b083257e45493a1",
@@ -344,20 +312,5 @@
   "backend/server/src/handlers/validated_json.rs": [],
   "backend/server/src/handlers/vault_sync.rs": [],
   "backend/server/src/handlers/workspace_surface.rs": [],
-  "backend/server/src/handlers/ws_auth.rs": [
-    "Executor.execute:443b48ec2a3aef9de7d313b7988273637e3ee33612a27f9eeb3ebab3b38bb9af",
-    "Executor.fetch_one:078961ba422cc8bdfdb000a68a447ba1d69b84ec2c805a7614ae8ad295251aab",
-    "Executor.fetch_one:821bde5c037524ede64b9c4a2cb289e2caa301848153bcb1593a3cd1f2a7f908",
-    "Executor.fetch_one:821bde5c037524ede64b9c4a2cb289e2caa301848153bcb1593a3cd1f2a7f908",
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "Executor.fetch_optional:4cc930d8a4c2ab7f6e59a859c67bb55c2fcc204de182b27b668d16bbae110052",
-    "Executor.fetch_optional:4cc930d8a4c2ab7f6e59a859c67bb55c2fcc204de182b27b668d16bbae110052",
-    "query:ce4c24e7d394d668d26d52ec226914a9cdc466cf2ed06543d7b1321481ae58ec",
-    "query_as:1ac64a40b56556d2091874c2a6dcd54ba4fe552379e9555d837a4b0b2500d268",
-    "query_as:c13fae7ab1d4ba50c471a89fb650705c885f517a9eb91992c3a6c339c03d7028",
-    "query_as:e0b2841da898abe47291f4066c5c04993316d2f1c57b58cdf642c35e3ba2bbf9",
-    "query_scalar:89d72180bdf90ac62bd4ab9425fb72e5c102aab6d897e3374abf678b6a198ec3",
-    "query_scalar:991ac455d2d992eabaf7ffaf5565816e7550357d6d88abf7f60775396a0ff8e7",
-    "query_scalar:e4ca3638bf415fef5d81309c28533ad848bb3d95c03ff7932c2b86c9e20e726f"
-  ]
+  "backend/server/src/handlers/ws_auth.rs": []
 }

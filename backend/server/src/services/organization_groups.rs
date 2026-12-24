@@ -1,7 +1,8 @@
 //! Tenant-scoped organization group queries.
 
-use crate::services::organization_administrators::{
-    insert_scoped_admin_action, lock_and_check_active_grant,
+use crate::services::{
+    note_service::{capture_group_share_targets, GroupShareTarget},
+    organization_administrators::{insert_scoped_admin_action, lock_and_check_active_grant},
 };
 use serde_json::json;
 use sqlx::PgPool;
@@ -247,6 +248,306 @@ pub(crate) async fn remove_member(
     tx.commit().await?;
 
     Ok(RemoveMemberOutcome::Removed)
+}
+
+// ---------------------------------------------------------------------------
+// Installation-admin group lifecycle persistence
+// ---------------------------------------------------------------------------
+
+#[derive(sqlx::FromRow)]
+pub(crate) struct AdminGroupRow {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    pub(crate) description: Option<String>,
+    pub(crate) created_by: Option<Uuid>,
+    pub(crate) created_at: chrono::DateTime<chrono::Utc>,
+    pub(crate) updated_at: chrono::DateTime<chrono::Utc>,
+    pub(crate) member_count: i64,
+}
+
+#[derive(sqlx::FromRow)]
+pub(crate) struct AdminGroupDetailRow {
+    pub(crate) id: Uuid,
+    pub(crate) tenant_id: Uuid,
+    pub(crate) name: String,
+    pub(crate) description: Option<String>,
+    pub(crate) created_by: Option<Uuid>,
+    pub(crate) created_at: chrono::DateTime<chrono::Utc>,
+    pub(crate) updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(sqlx::FromRow)]
+pub(crate) struct AdminGroupMemberRow {
+    pub(crate) user_id: Uuid,
+    pub(crate) username: String,
+    pub(crate) email: String,
+    pub(crate) added_at: chrono::DateTime<chrono::Utc>,
+}
+
+pub(crate) enum AdminGroupCreateError {
+    Database(sqlx::Error),
+    NameConflict,
+}
+
+pub(crate) enum AdminGroupUpdateError {
+    Database(sqlx::Error),
+    NotFound,
+    EmptyName,
+    NameConflict,
+}
+
+pub(crate) enum AdminGroupDeleteOutcome {
+    Deleted(Vec<GroupShareTarget>),
+    NotFound,
+}
+
+fn is_group_name_conflict(error: &sqlx::Error) -> bool {
+    matches!(
+        error,
+        sqlx::Error::Database(db_error) if db_error.constraint() == Some("user_groups_name_key")
+    )
+}
+
+/// List groups for the installation-admin endpoint. Installation admins may
+/// inspect groups across organizations, matching the existing endpoint
+/// contract; archived groups are returned as before.
+pub(crate) async fn list_admin_groups(pool: &PgPool) -> Result<Vec<AdminGroupRow>, sqlx::Error> {
+    sqlx::query_as::<_, AdminGroupRow>(
+        r#"
+        SELECT
+            g.id,
+            g.name,
+            g.description,
+            g.created_by,
+            g.created_at,
+            g.updated_at,
+            COUNT(m.id) AS member_count
+        FROM user_groups g
+        LEFT JOIN group_members m ON m.group_id = g.id
+        GROUP BY g.id
+        ORDER BY g.created_at DESC
+        "#,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Create a group in the explicitly resolved organization and record the audit
+/// event in the same transaction. Audit failures roll the insert back.
+pub(crate) async fn create_admin_group(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    actor_id: Uuid,
+    name: &str,
+    description: Option<&str>,
+    correlation_id: Option<&str>,
+) -> Result<AdminGroupDetailRow, AdminGroupCreateError> {
+    let new_id = Uuid::new_v4();
+    // AR-01 (ADR-0040 D4, ADR-0043 D-D2 I1): the caller resolves the
+    // organization explicitly and it is bound on the INSERT; the nil column
+    // default is never the effective source of a new row.
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(AdminGroupCreateError::Database)?;
+    let row = sqlx::query_as::<_, AdminGroupDetailRow>(
+        r#"
+        INSERT INTO user_groups (id, name, description, created_by, tenant_id)
+        VALUES ($1, $2, $3, $4, $5)
+        RETURNING id, tenant_id, name, description, created_by, created_at, updated_at
+        "#,
+    )
+    .bind(new_id)
+    .bind(name)
+    .bind(description)
+    .bind(actor_id)
+    .bind(tenant_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|error| {
+        if is_group_name_conflict(&error) {
+            AdminGroupCreateError::NameConflict
+        } else {
+            AdminGroupCreateError::Database(error)
+        }
+    })?;
+
+    insert_scoped_admin_action(
+        &mut tx,
+        tenant_id,
+        actor_id,
+        "group.created",
+        Some("group"),
+        Some(new_id),
+        json!({"name": name}),
+        correlation_id,
+    )
+    .await
+    .map_err(AdminGroupCreateError::Database)?;
+    tx.commit().await.map_err(AdminGroupCreateError::Database)?;
+    Ok(row)
+}
+
+/// Fetch one group and its roster for the installation-admin endpoint. The
+/// legacy endpoint does not filter archived groups and does not tenant-filter
+/// the roster beyond the stored group id.
+pub(crate) async fn get_admin_group_detail(
+    pool: &PgPool,
+    group_id: Uuid,
+) -> Result<Option<(AdminGroupDetailRow, Vec<AdminGroupMemberRow>)>, sqlx::Error> {
+    let row = sqlx::query_as::<_, AdminGroupDetailRow>(
+        "SELECT id, tenant_id, name, description, created_by, created_at, updated_at
+         FROM user_groups WHERE id = $1",
+    )
+    .bind(group_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+
+    let members = sqlx::query_as::<_, AdminGroupMemberRow>(
+        r#"
+        SELECT u.id AS user_id, u.username, u.email, m.added_at
+        FROM group_members m
+        JOIN users u ON u.id = m.user_id
+        WHERE m.group_id = $1
+        ORDER BY m.added_at ASC
+        "#,
+    )
+    .bind(group_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(Some((row, members)))
+}
+
+/// Update a group and write its audit event in one transaction, binding the
+/// audit to the group's stored organization. `archived_at` is intentionally
+/// left untouched, preserving archived groups for this endpoint.
+pub(crate) async fn update_admin_group(
+    pool: &PgPool,
+    group_id: Uuid,
+    actor_id: Uuid,
+    name: Option<String>,
+    description: Option<String>,
+    correlation_id: Option<&str>,
+) -> Result<(AdminGroupDetailRow, i64), AdminGroupUpdateError> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(AdminGroupUpdateError::Database)?;
+    // Fetch current group.
+    let current = sqlx::query_as::<_, AdminGroupDetailRow>(
+        "SELECT id, tenant_id, name, description, created_by, created_at, updated_at
+         FROM user_groups WHERE id = $1",
+    )
+    .bind(group_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(AdminGroupUpdateError::Database)?
+    .ok_or(AdminGroupUpdateError::NotFound)?;
+
+    let new_name = name.as_deref().unwrap_or(&current.name).to_string();
+    if new_name.trim().is_empty() {
+        return Err(AdminGroupUpdateError::EmptyName);
+    }
+    // description: None means "keep current"; Some(None) not possible with this type,
+    // so we use Option<String>: None = keep, Some(v) = set (including clearing to empty).
+    let new_description = match &description {
+        Some(value) => Some(value.clone()),
+        None => current.description.clone(),
+    };
+
+    let updated = sqlx::query_as::<_, AdminGroupDetailRow>(
+        r#"
+        UPDATE user_groups
+        SET name = $2, description = $3, updated_at = NOW()
+        WHERE id = $1
+        RETURNING id, tenant_id, name, description, created_by, created_at, updated_at
+        "#,
+    )
+    .bind(group_id)
+    .bind(&new_name)
+    .bind(&new_description)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|error| {
+        if is_group_name_conflict(&error) {
+            AdminGroupUpdateError::NameConflict
+        } else {
+            AdminGroupUpdateError::Database(error)
+        }
+    })?
+    .ok_or(AdminGroupUpdateError::NotFound)?;
+
+    insert_scoped_admin_action(
+        &mut tx,
+        current.tenant_id,
+        actor_id,
+        "group.updated",
+        Some("group"),
+        Some(group_id),
+        json!({"name": updated.name}),
+        correlation_id,
+    )
+    .await
+    .map_err(AdminGroupUpdateError::Database)?;
+    tx.commit().await.map_err(AdminGroupUpdateError::Database)?;
+
+    let member_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM group_members WHERE group_id = $1")
+            .bind(group_id)
+            .fetch_one(pool)
+            .await
+            .map_err(AdminGroupUpdateError::Database)?;
+    Ok((updated, member_count))
+}
+
+/// Lock and delete a group, capture its share targets for a post-commit ACL
+/// refresh, and record the audit event in the same transaction. The audit is
+/// bound to the group's stored organization.
+pub(crate) async fn delete_admin_group(
+    pool: &PgPool,
+    group_id: Uuid,
+    actor_id: Uuid,
+    correlation_id: Option<&str>,
+) -> Result<AdminGroupDeleteOutcome, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    // Lock the row so the audit event and deletion describe the same group.
+    let row = sqlx::query_as::<_, AdminGroupDetailRow>(
+        "SELECT id, tenant_id, name, description, created_by, created_at, updated_at
+         FROM user_groups WHERE id = $1 FOR UPDATE",
+    )
+    .bind(group_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(row) = row else {
+        return Ok(AdminGroupDeleteOutcome::NotFound);
+    };
+
+    // AR-04: capture the refresh targets while the group row lock is held, so
+    // a concurrent share creation cannot commit a grant the capture misses.
+    // The shares themselves cascade away on the delete below.
+    let targets = capture_group_share_targets(&mut tx, group_id).await?;
+
+    // CASCADE on group_members handles membership rows.
+    sqlx::query!("DELETE FROM user_groups WHERE id = $1", group_id)
+        .execute(&mut *tx)
+        .await?;
+
+    insert_scoped_admin_action(
+        &mut tx,
+        row.tenant_id,
+        actor_id,
+        "group.deleted",
+        Some("group"),
+        Some(group_id),
+        json!({"name": row.name}),
+        correlation_id,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(AdminGroupDeleteOutcome::Deleted(targets))
 }
 
 #[derive(sqlx::FromRow)]
