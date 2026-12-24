@@ -868,7 +868,6 @@ impl NoteService {
             }
             Some(indexed_file_id) => {
                 tracing::error!(
-                    share_id,
                     %file_id,
                     %indexed_file_id,
                     "refusing to remove public share index entry owned by another note"
@@ -2679,7 +2678,6 @@ impl NoteService {
                     .await
                 {
                     tracing::error!(
-                        share_id,
                         %file_id,
                         error = %e,
                         "skipping public share index cleanup during note delete"
@@ -3342,10 +3340,8 @@ impl NoteService {
         }
 
         let storage_key = file.storage_key();
-        let content = match self.object_store.get(&storage_key).await {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).to_string(),
-            Err(_) => String::new(),
-        };
+        let content =
+            decode_public_note_content(file_id, self.object_store.get(&storage_key).await)?;
 
         Ok(PublicNote {
             title: meta.title,
@@ -3648,9 +3644,47 @@ fn generate_share_id() -> String {
         .collect()
 }
 
+fn decode_public_note_content(
+    file_id: Uuid,
+    result: anyhow::Result<Bytes>,
+) -> Result<String, NoteError> {
+    match result {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).to_string()),
+        Err(e) => {
+            tracing::error!(error = %e, file_id = %file_id, "Failed to read public note content from object store");
+            Err(NoteError::Storage("object store read failed".to_string()))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::{http::StatusCode, response::IntoResponse};
+
+    #[test]
+    fn public_note_content_decodes_successful_object_store_read() {
+        let content =
+            decode_public_note_content(Uuid::new_v4(), Ok(Bytes::from_static(b"# Title"))).unwrap();
+
+        assert_eq!(content, "# Title");
+    }
+
+    #[test]
+    fn public_note_content_returns_http_500_on_object_store_error() {
+        let note_error = decode_public_note_content(
+            Uuid::new_v4(),
+            Err(anyhow::anyhow!("simulated object store outage")),
+        )
+        .unwrap_err();
+
+        assert!(matches!(note_error, NoteError::Storage(_)));
+        let app_error = crate::handlers::AppError::from(note_error);
+        assert_eq!(
+            app_error.into_response().status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
 
     #[test]
     fn incoming_null_clears_okf_trust_metadata() {

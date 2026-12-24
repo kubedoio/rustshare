@@ -53,4 +53,21 @@ describe('ApiClient URL construction', () => {
 			expect.objectContaining({ method: 'GET' })
 		);
 	});
+
+	it('forwards custom headers on PUT alongside existing auth/CSRF headers', async () => {
+		const client = new ApiClient('/api/v1');
+
+		await client.put('/files/file-123', new FormData(), { 'If-Match': '7' });
+
+		expect(fetch).toHaveBeenCalledWith(
+			'/api/v1/files/file-123',
+			expect.objectContaining({
+				method: 'PUT',
+				headers: expect.objectContaining({ 'If-Match': '7' })
+			})
+		);
+		const init = vi.mocked(fetch).mock.calls[0][1] as RequestInit;
+		const sentHeaders = init.headers as Record<string, string>;
+		expect(sentHeaders['Content-Type']).toBeUndefined();
+	});
 });

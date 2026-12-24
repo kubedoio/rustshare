@@ -7,6 +7,11 @@ if [[ "${QUALIFICATION_ONLY}" != true && "${QUALIFICATION_ONLY}" != false ]]; th
 	echo "Invalid qualification mode: ${QUALIFICATION_ONLY}" >&2
 	exit 1
 fi
+allow_rolling_alias_updates="${ALLOW_ROLLING_ALIAS_UPDATES:-false}"
+if [[ "${allow_rolling_alias_updates}" != true && "${allow_rolling_alias_updates}" != false ]]; then
+	echo "Invalid rolling alias update mode: ${allow_rolling_alias_updates}" >&2
+	exit 1
+fi
 
 for digest in "${IMAGE_DIGEST}" "${OBSERVER_IMAGE_DIGEST}"; do
 	[[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || {
@@ -55,9 +60,12 @@ if [[ -z "${RELEASE_TAGS//[[:space:]]/}" ]]; then
 	echo "Release image tags are required before publication." >&2
 	exit 1
 fi
-backend_tags=()
-observer_tags=()
-verify_refs=()
+immutable_backend_tags=()
+immutable_observer_tags=()
+immutable_verify_refs=()
+rolling_backend_tags=()
+rolling_observer_tags=()
+rolling_verify_refs=()
 while IFS= read -r entry; do
 	[[ -n "${entry}" ]] || continue
 	[[ "${entry}" == type=raw,value=* ]] || {
@@ -67,23 +75,40 @@ while IFS= read -r entry; do
 	tag="${entry#type=raw,value=}"
 	backend_ref="${IMAGE_NAME}:${tag}"
 	observer_ref="${OBSERVER_IMAGE_NAME}:${tag}"
-	backend_tags+=(--tag "${backend_ref}")
-	observer_tags+=(--tag "${observer_ref}")
-	verify_refs+=("${backend_ref}" "${IMAGE_DIGEST}" "${observer_ref}" "${OBSERVER_IMAGE_DIGEST}")
+	if [[ "${tag}" == latest || "${tag}" =~ ^[0-9]+$ || "${tag}" =~ ^[0-9]+\.[0-9]+$ ]]; then
+		rolling_backend_tags+=(--tag "${backend_ref}")
+		rolling_observer_tags+=(--tag "${observer_ref}")
+		rolling_verify_refs+=("${backend_ref}" "${IMAGE_DIGEST}" "${observer_ref}" "${OBSERVER_IMAGE_DIGEST}")
+	else
+		immutable_backend_tags+=(--tag "${backend_ref}")
+		immutable_observer_tags+=(--tag "${observer_ref}")
+		immutable_verify_refs+=("${backend_ref}" "${IMAGE_DIGEST}" "${observer_ref}" "${OBSERVER_IMAGE_DIGEST}")
+	fi
 done <<<"${RELEASE_TAGS}"
 
 sha_tag="sha-${RELEASE_COMMIT:0:7}"
 backend_sha_ref="${IMAGE_NAME}:${sha_tag}"
 observer_sha_ref="${OBSERVER_IMAGE_NAME}:${sha_tag}"
-backend_tags+=(--tag "${backend_sha_ref}")
-observer_tags+=(--tag "${observer_sha_ref}")
-verify_refs+=("${backend_sha_ref}" "${IMAGE_DIGEST}" "${observer_sha_ref}" "${OBSERVER_IMAGE_DIGEST}")
+immutable_backend_tags+=(--tag "${backend_sha_ref}")
+immutable_observer_tags+=(--tag "${observer_sha_ref}")
+immutable_verify_refs+=("${backend_sha_ref}" "${IMAGE_DIGEST}" "${observer_sha_ref}" "${OBSERVER_IMAGE_DIGEST}")
 
-# Check every target before mutating either repository's release tags.
-for ((index = 0; index < ${#verify_refs[@]}; index += 2)); do
-	ensure_tag_absent "${verify_refs[index]}"
+# Check every immutable target before mutating either repository's release tags.
+for ((index = 0; index < ${#immutable_verify_refs[@]}; index += 2)); do
+	ensure_tag_absent "${immutable_verify_refs[index]}"
 done
+if [[ "${allow_rolling_alias_updates}" != true ]]; then
+	for ((index = 0; index < ${#rolling_verify_refs[@]}; index += 2)); do
+		ensure_tag_absent "${rolling_verify_refs[index]}"
+	done
+fi
 
-docker buildx imagetools create "${backend_tags[@]}" "${IMAGE_NAME}@${IMAGE_DIGEST}"
-docker buildx imagetools create "${observer_tags[@]}" "${OBSERVER_IMAGE_NAME}@${OBSERVER_IMAGE_DIGEST}"
-"${ROOT}/scripts/resolve-qualified-image-digests.sh" --verify "${verify_refs[@]}"
+docker buildx imagetools create "${immutable_backend_tags[@]}" "${IMAGE_NAME}@${IMAGE_DIGEST}"
+docker buildx imagetools create "${immutable_observer_tags[@]}" "${OBSERVER_IMAGE_NAME}@${OBSERVER_IMAGE_DIGEST}"
+"${ROOT}/scripts/resolve-qualified-image-digests.sh" --verify "${immutable_verify_refs[@]}"
+
+if (( ${#rolling_backend_tags[@]} > 0 )); then
+	docker buildx imagetools create "${rolling_backend_tags[@]}" "${IMAGE_NAME}@${IMAGE_DIGEST}"
+	docker buildx imagetools create "${rolling_observer_tags[@]}" "${OBSERVER_IMAGE_NAME}@${OBSERVER_IMAGE_DIGEST}"
+	"${ROOT}/scripts/resolve-qualified-image-digests.sh" --verify "${rolling_verify_refs[@]}"
+fi

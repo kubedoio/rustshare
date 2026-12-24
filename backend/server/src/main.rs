@@ -174,7 +174,7 @@ async fn main() -> Result<()> {
             middleware::rate_limit_middleware,
         ))
         // Tracing
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(middleware::http_trace_span))
         .layer(axum::middleware::from_fn(middleware::metrics_middleware))
         .layer(axum::middleware::from_fn(
             middleware::security_headers_middleware,

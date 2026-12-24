@@ -358,6 +358,19 @@ async fn resolve_share_for_public_session(
     Ok((share, effective_tenant))
 }
 
+fn normalize_uploader_name(text: &str) -> Result<Option<String>, AppError> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        Ok(None)
+    } else if trimmed.len() > 120 {
+        Err(AppError::bad_request(
+            "Uploader name must be 120 characters or fewer",
+        ))
+    } else {
+        Ok(Some(trimmed.to_string()))
+    }
+}
+
 async fn parse_upload_multipart(
     mut multipart: Multipart,
 ) -> Result<
@@ -400,14 +413,12 @@ async fn parse_upload_multipart(
                 );
             }
             "name" => {
-                file_name = Some(field.text().await.map_err(|e| {
-                    AppError::internal(format!("Failed to read name field: {}", e))
-                })?);
+                file_name =
+                    Some(super::read_bounded_multipart_text(&mut field, 255, "name").await?);
             }
             "parent_folder_id" => {
-                let text = field.text().await.map_err(|e| {
-                    AppError::internal(format!("Failed to read parent_folder_id field: {}", e))
-                })?;
+                let text =
+                    super::read_bounded_multipart_text(&mut field, 64, "parent_folder_id").await?;
 
                 if !text.is_empty() {
                     parent_folder_id = Some(
@@ -417,19 +428,9 @@ async fn parse_upload_multipart(
                 }
             }
             "uploader_name" => {
-                let text = field.text().await.map_err(|e| {
-                    AppError::internal(format!("Failed to read uploader_name field: {}", e))
-                })?;
-
-                let trimmed = text.trim();
-                if !trimmed.is_empty() {
-                    if trimmed.len() > 120 {
-                        return Err(AppError::bad_request(
-                            "Uploader name must be 120 characters or fewer",
-                        ));
-                    }
-                    uploader_name = Some(trimmed.to_string());
-                }
+                let text =
+                    super::read_bounded_multipart_text(&mut field, 512, "uploader_name").await?;
+                uploader_name = normalize_uploader_name(&text)?;
             }
             _ => {}
         }
@@ -917,6 +918,32 @@ mod tests {
     use super::*;
 
     const TEST_SESSION_TOKEN: &str = "test-session-token";
+
+    #[test]
+    fn normalize_uploader_name_trims_within_bounded_raw_field() {
+        let raw = format!("{}{}", "a".repeat(110), " ".repeat(15));
+        assert_eq!(raw.len(), 125);
+
+        let normalized = normalize_uploader_name(&raw).unwrap();
+
+        assert_eq!(normalized, Some("a".repeat(110)));
+    }
+
+    #[test]
+    fn normalize_uploader_name_rejects_more_than_120_trimmed_bytes() {
+        let error = normalize_uploader_name(&"a".repeat(121)).unwrap_err();
+
+        assert!(error.into_response().status().is_client_error());
+    }
+
+    #[test]
+    fn normalize_uploader_name_handles_empty_and_surrounding_whitespace() {
+        assert_eq!(normalize_uploader_name(" \t\n ").unwrap(), None);
+        assert_eq!(
+            normalize_uploader_name(" Bob ").unwrap(),
+            Some("Bob".to_string())
+        );
+    }
 
     #[test]
     fn test_create_session_request_deserialization() {

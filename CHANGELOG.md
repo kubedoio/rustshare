@@ -8,6 +8,15 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Redact public-share, public-note, invite, and share-page bearer tokens from backend request span and rate-limit warning logs.
+- Return a server error for public notes when object storage cannot read content, instead of serving an empty note.
+- Stream folder ZIP downloads with bounded memory and fail the download when an object cannot be fetched or verified instead of silently omitting it.
+- Bound multipart metadata text fields on file and public-folder uploads before buffering to prevent memory exhaustion.
+- Fix web "Replace File" failing with HTTP 400 by sending the `If-Match` version header.
+- Override transitive `es-toolkit` to `>=1.53.1` to clear GHSA-mc5p-3gj7-h877 (resolves to 1.54.0).
+- Add opt-in `ELEMBRA_BACKUP_WITH_CHAT=false` core-only mode to encrypted off-host backups while keeping `--with-chat` fail-closed default behavior.
+- Allow verified stable releases to update rolling image aliases (`X.Y`, `X`, `latest`) after exact version and SHA tags are published and verified immutably.
+- Publish Pilot exact-image Trivy policy SARIF to code scanning even when the vulnerability policy gate fails.
 - Show public-share expiry times in local date and time, and label relative dates as past or future correctly.
 - Keep public share tokens out of Nginx access logs and browser referrers.
 - Unlock password-protected public shares before loading resource details, keeping their metadata hidden until a valid share session exists.

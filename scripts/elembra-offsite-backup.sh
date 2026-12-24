@@ -3,6 +3,12 @@
 set -Eeuo pipefail
 umask 077
 
+include_chat="${ELEMBRA_BACKUP_WITH_CHAT:-true}"
+if [[ "${include_chat}" != true && "${include_chat}" != false ]]; then
+	printf 'ELEMBRA_BACKUP_WITH_CHAT must be true or false.\n' >&2
+	exit 2
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 WORK_DIR=""
@@ -61,7 +67,15 @@ case "${HEARTBEAT_URL}" in
 	*) echo 'Backup heartbeat URL must use HTTPS.' >&2; exit 2 ;;
 esac
 
-for file in .env config/buzz-compatibility.env .elembra/chat.env; do
+secret_files=(.env)
+backup_args=()
+backup_kind='Elembra core'
+if [[ "${include_chat}" == true ]]; then
+	secret_files+=(config/buzz-compatibility.env .elembra/chat.env)
+	backup_args=(--with-chat)
+	backup_kind='Elembra/Buzz'
+fi
+for file in "${secret_files[@]}"; do
 	[[ -f "${PROJECT_ROOT}/${file}" ]] || { printf 'Required deployment file is missing: %s\n' "${file}" >&2; exit 2; }
 done
 
@@ -74,7 +88,7 @@ chmod 700 "${WORK_DIR}"
 
 bundle_root="${WORK_DIR}/bundle"
 mkdir -m 700 "${bundle_root}"
-"${PROJECT_ROOT}/scripts/backup-stack.sh" --with-chat "${bundle_root}"
+"${PROJECT_ROOT}/scripts/backup-stack.sh" "${backup_args[@]}" "${bundle_root}"
 bundle_dir="$(find "${bundle_root}" -mindepth 1 -maxdepth 1 -type d -print -quit)"
 [[ -n "${bundle_dir}" ]]
 "${PROJECT_ROOT}/scripts/verify-backup-bundle.sh" "${bundle_dir}"
@@ -82,11 +96,10 @@ bundle_dir="$(find "${bundle_root}" -mindepth 1 -maxdepth 1 -type d -print -quit
 timestamp="$(basename "${bundle_dir}")"
 [[ "${timestamp}" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]
 encrypted="${WORK_DIR}/${timestamp}.tar.gz.age"
-secret_files=(.env config/buzz-compatibility.env .elembra/chat.env)
 if [[ -f "${PROJECT_ROOT}/.elembra/rustfs-kms.override.yml" ]]; then
 	secret_files+=(.elembra/rustfs-kms.override.yml)
 fi
-tar -czf - \
+tar --mode='go-rwx' -czf - \
 	-C "${bundle_root}" "${timestamp}" \
 	-C "${PROJECT_ROOT}" "${secret_files[@]}" \
 	| age --recipient "${ELEMBRA_BACKUP_AGE_RECIPIENT}" >"${encrypted}"
@@ -103,6 +116,6 @@ aws --endpoint-url "${endpoint}" --region "${region}" s3 cp \
 	"${WORK_DIR}/${timestamp}.sha256" "s3://${ELEMBRA_BACKUP_S3_BUCKET}/${key}.sha256" \
 	--checksum-algorithm SHA256 --only-show-errors
 
-printf 'Encrypted Elembra/Buzz backup uploaded: s3://%s/%s (%s bytes, sha256 %s)\n' \
-	"${ELEMBRA_BACKUP_S3_BUCKET}" "${key}" "${size}" "${checksum}"
+printf 'Encrypted %s backup uploaded: s3://%s/%s (%s bytes, sha256 %s)\n' \
+	"${backup_kind}" "${ELEMBRA_BACKUP_S3_BUCKET}" "${key}" "${size}" "${checksum}"
 ping_monitor "${HEARTBEAT_URL%/}"
