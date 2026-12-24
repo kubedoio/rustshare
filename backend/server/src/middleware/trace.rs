@@ -8,6 +8,14 @@ pub const REQUEST_ID_HEADER: &str = "x-request-id";
 /// Maximum length allowed for a client-provided request ID.
 const MAX_REQUEST_ID_LEN: usize = 64;
 
+pub fn http_trace_span(request: &Request) -> tracing::Span {
+    tracing::debug_span!(
+        "http_request",
+        method = %request.method(),
+        path = %super::log_redaction::sanitize_log_path(request.uri().path()),
+    )
+}
+
 /// Request-scoped tracing middleware that assigns a correlation ID to every request.
 ///
 /// Behavior:
@@ -63,7 +71,59 @@ fn is_valid_request_id(value: &str) -> bool {
 mod tests {
     use super::*;
     use axum::{body::Body, http::StatusCode, routing::get, Router};
+    use std::sync::{Arc, Mutex};
     use tower::ServiceExt;
+
+    #[derive(Clone, Default)]
+    struct SharedBuf(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for SharedBuf {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn http_trace_span_omits_sensitive_uri_components() {
+        let output = SharedBuf::default();
+        let writer = output.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_span_events(tracing_subscriber::fmt::format::FmtSpan::ENTER)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+
+        tracing::subscriber::with_default(subscriber, || {
+            for uri in [
+                "/api/v1/public/share/super-secret-share-token/info?token=jwt-in-query-secret",
+                "/api/ws?token=ws-jwt-secret",
+                "/api/v1/auth/oidc/callback?code=oidc-code-secret&state=oidc-state-secret",
+            ] {
+                let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
+                let span = http_trace_span(&request);
+                let _guard = span.enter();
+                tracing::debug!("request span entered");
+            }
+        });
+
+        let captured = String::from_utf8(output.0.lock().unwrap().to_vec()).unwrap();
+        for secret in [
+            "super-secret-share-token",
+            "jwt-in-query-secret",
+            "ws-jwt-secret",
+            "oidc-code-secret",
+            "oidc-state-secret",
+        ] {
+            assert!(!captured.contains(secret), "trace contained {secret}");
+        }
+        assert!(captured.contains("http_request"));
+    }
 
     fn test_app() -> Router {
         Router::new()
