@@ -823,6 +823,32 @@ fn sanitize_zip_path(path: &str) -> Option<String> {
     }
 }
 
+async fn write_zip_entry_from_stream<W, S>(
+    zip: &mut zip::ZipWriter<W>,
+    zip_path: &str,
+    options: zip::write::SimpleFileOptions,
+    stream: S,
+) -> Result<(), AppError>
+where
+    W: std::io::Write + std::io::Seek,
+    S: futures_util::Stream<Item = std::io::Result<Bytes>>,
+{
+    use futures_util::StreamExt;
+
+    zip.start_file(zip_path, options)
+        .map_err(|e| AppError::internal(format!("Failed to start zip entry {zip_path}: {e}")))?;
+    tokio::pin!(stream);
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| {
+            AppError::internal(format!("Failed to stream zip entry {zip_path}: {e}"))
+        })?;
+        std::io::Write::write_all(zip, &chunk).map_err(|e| {
+            AppError::internal(format!("Failed to write zip entry {zip_path}: {e}"))
+        })?;
+    }
+    Ok(())
+}
+
 /// Download a folder and all its contents as a zip archive.
 ///
 /// GET /api/v1/folders/{id}/download
@@ -876,10 +902,10 @@ pub async fn download_folder(
         )));
     }
 
-    // 5. Pre-fetch file contents before entering spawn_blocking
+    // 5. Collect object keys before entering spawn_blocking
     let folder_name = folder.name.clone();
     let folder_path = folder.path.clone();
-    let mut file_contents: Vec<(String, Bytes)> = Vec::new();
+    let mut entries: Vec<(String, String)> = Vec::new();
 
     for file in &files {
         let relative_path = file
@@ -898,19 +924,13 @@ pub async fn download_folder(
 
         let zip_path = format!("{}/{}", folder_name, sanitized);
         let storage_key = format!("blobs/{}", file.content_hash);
-
-        match state.object_store.get(&storage_key).await {
-            Ok(bytes) => {
-                file_contents.push((zip_path, bytes));
-            }
-            Err(e) => {
-                tracing::warn!(file = %file.name, error = %e, "Failed to fetch file from object store");
-            }
-        }
+        entries.push((zip_path, storage_key));
     }
 
     // 6. Build zip in a blocking task
-    let folder_name_for_zip = folder_name.clone();
+    let zip_root_name = folder_name.clone();
+    let object_store = state.object_store.clone();
+    let runtime_handle = tokio::runtime::Handle::current();
 
     let temp_file = tokio::task::spawn_blocking(move || -> Result<tempfile::NamedTempFile, AppError> {
         let mut temp = tempfile::NamedTempFile::new()
@@ -921,40 +941,40 @@ pub async fn download_folder(
             let options = zip::write::SimpleFileOptions::default()
                 .compression_method(zip::CompressionMethod::Deflated);
 
-            // Add empty folders as directory entries
-            for f in &all_folders {
-                let relative_path = f
-                    .path
-                    .strip_prefix(&folder_path)
-                    .unwrap_or(&f.path)
-                    .trim_start_matches('/');
-                if relative_path.is_empty() {
-                    continue;
+            runtime_handle.block_on(async move {
+                // Add empty folders as directory entries
+                for f in &all_folders {
+                    let relative_path = f
+                        .path
+                        .strip_prefix(&folder_path)
+                        .unwrap_or(&f.path)
+                        .trim_start_matches('/');
+                    if relative_path.is_empty() {
+                        continue;
+                    }
+                    let Some(sanitized) = sanitize_zip_path(relative_path) else {
+                        tracing::warn!(path = %relative_path, "Skipping folder with invalid path containing ..");
+                        continue;
+                    };
+                    let dir_path = format!("{}/{}/", zip_root_name, sanitized);
+                    zip.add_directory(&dir_path, options).map_err(|e| {
+                        AppError::internal(format!("Failed to add zip directory {dir_path}: {e}"))
+                    })?;
                 }
-                let Some(sanitized) = sanitize_zip_path(relative_path) else {
-                    tracing::warn!(path = %relative_path, "Skipping folder with invalid path containing ..");
-                    continue;
-                };
-                let dir_path = format!("{}/{}/", folder_name_for_zip, sanitized);
-                if let Err(e) = zip.add_directory(&dir_path, options) {
-                    tracing::warn!(error = %e, path = %dir_path, "Failed to add directory to zip");
-                }
-            }
 
-            // Add files
-            for (zip_path, bytes) in file_contents {
-                if let Err(e) = zip.start_file(&zip_path, options) {
-                    tracing::warn!(path = %zip_path, error = %e, "Failed to start zip file");
-                    continue;
+                for (zip_path, storage_key) in entries {
+                    let (_, _, stream) = object_store.get_stream(&storage_key).await.map_err(|e| {
+                        AppError::internal(format!(
+                            "Failed to read zip entry {zip_path} from object store: {e}"
+                        ))
+                    })?;
+                    write_zip_entry_from_stream(&mut zip, &zip_path, options, stream).await?;
                 }
-                if let Err(e) = std::io::Write::write_all(&mut zip, &bytes) {
-                    tracing::warn!(path = %zip_path, error = %e, "Failed to write file to zip");
-                    continue;
-                }
-            }
 
-            zip.finish()
-                .map_err(|e| AppError::internal(format!("Failed to finalize zip: {e}")))?;
+                zip.finish()
+                    .map_err(|e| AppError::internal(format!("Failed to finalize zip: {e}")))?;
+                Ok::<(), AppError>(())
+            })?;
         }
 
         Ok(temp)
@@ -1002,4 +1022,44 @@ pub async fn download_folder(
         axum::body::Body::from_stream(stream),
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod zip_download_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn writes_all_stream_chunks_to_zip_entry() {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        let stream = futures_util::stream::iter(vec![
+            Ok::<Bytes, std::io::Error>(Bytes::from_static(b"hello ")),
+            Ok(Bytes::from_static(b"world")),
+        ]);
+
+        write_zip_entry_from_stream(&mut zip, "root/a.txt", options, stream)
+            .await
+            .unwrap();
+
+        let cursor = zip.finish().unwrap();
+        let mut archive = zip::ZipArchive::new(cursor).unwrap();
+        let mut entry = archive.by_name("root/a.txt").unwrap();
+        let mut content = String::new();
+        std::io::Read::read_to_string(&mut entry, &mut content).unwrap();
+        assert_eq!(content, "hello world");
+    }
+
+    #[tokio::test]
+    async fn fails_when_stream_chunk_is_an_error() {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        let stream = futures_util::stream::iter(vec![
+            Ok(Bytes::from_static(b"partial")),
+            Err(std::io::Error::other("simulated object store failure")),
+        ]);
+
+        let result = write_zip_entry_from_stream(&mut zip, "root/a.txt", options, stream).await;
+
+        assert!(result.is_err());
+    }
 }
