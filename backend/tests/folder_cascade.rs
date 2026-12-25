@@ -11,13 +11,13 @@
 
 use bytes::Bytes;
 use rustshare_core::domain::User;
+use rustshare_core::events::EventBroadcaster;
+use rustshare_core::services::PermissionResolver;
 use rustshare_core::services::{FileService, FolderService};
+use rustshare_infrastructure::repositories::PermissionResolverRepository;
 use rustshare_storage::{EventStore, MetadataStore, ObjectStore};
 use sqlx::PgPool;
 use std::sync::Arc;
-use rustshare_core::events::EventBroadcaster;
-use rustshare_core::services::PermissionResolver;
-use rustshare_infrastructure::repositories::PermissionResolverRepository;
 use uuid::Uuid;
 
 /// Setup test environment with database and S3 connections
@@ -63,7 +63,6 @@ async fn setup_test_env() -> (
 
     (pool, event_store, metadata_store, object_store)
 }
-
 
 fn create_file_service(
     event_store: Arc<EventStore>,
@@ -155,8 +154,13 @@ async fn test_folder_cascade_delete() {
     let user = create_test_user(&metadata_store, "cascade_user", tenant_id).await;
 
     // Create services
-    let folder_service = FolderService::new(event_store.clone(), metadata_store.clone());
-    let file_service = create_file_service(event_store.clone(), metadata_store.clone(), object_store.clone(), &pool);
+    let folder_service = create_folder_service(event_store.clone(), metadata_store.clone(), &pool);
+    let file_service = create_file_service(
+        event_store.clone(),
+        metadata_store.clone(),
+        object_store.clone(),
+        &pool,
+    );
 
     // Step 1: Create folder hierarchy: Root → Docs → Work → Projects
     let root = folder_service
@@ -232,12 +236,27 @@ async fn test_folder_cascade_delete() {
     assert!(folder_service.get_folder(root.id, user.id).await.is_ok());
     assert!(folder_service.get_folder(docs.id, user.id).await.is_ok());
     assert!(folder_service.get_folder(work.id, user.id).await.is_ok());
-    assert!(folder_service.get_folder(projects.id, user.id).await.is_ok());
+    assert!(folder_service
+        .get_folder(projects.id, user.id)
+        .await
+        .is_ok());
 
-    assert!(file_service.get_file(file_in_root.id, user.id).await.is_ok());
-    assert!(file_service.get_file(file_in_docs.id, user.id).await.is_ok());
-    assert!(file_service.get_file(file_in_work.id, user.id).await.is_ok());
-    assert!(file_service.get_file(file_in_projects.id, user.id).await.is_ok());
+    assert!(file_service
+        .get_file(file_in_root.id, user.id)
+        .await
+        .is_ok());
+    assert!(file_service
+        .get_file(file_in_docs.id, user.id)
+        .await
+        .is_ok());
+    assert!(file_service
+        .get_file(file_in_work.id, user.id)
+        .await
+        .is_ok());
+    assert!(file_service
+        .get_file(file_in_projects.id, user.id)
+        .await
+        .is_ok());
 
     // Step 3: Delete "Docs" folder (cascade should delete Work, Projects, and all their files)
     folder_service
@@ -253,7 +272,10 @@ async fn test_folder_cascade_delete() {
         "Root folder should still exist"
     );
     assert!(
-        file_service.get_file(file_in_root.id, user.id).await.is_ok(),
+        file_service
+            .get_file(file_in_root.id, user.id)
+            .await
+            .is_ok(),
         "File in root should still exist"
     );
 
@@ -267,21 +289,33 @@ async fn test_folder_cascade_delete() {
         "Work folder should be deleted (cascade)"
     );
     assert!(
-        folder_service.get_folder(projects.id, user.id).await.is_err(),
+        folder_service
+            .get_folder(projects.id, user.id)
+            .await
+            .is_err(),
         "Projects folder should be deleted (cascade)"
     );
 
     // Files in deleted folders should also be deleted
     assert!(
-        file_service.get_file(file_in_docs.id, user.id).await.is_err(),
+        file_service
+            .get_file(file_in_docs.id, user.id)
+            .await
+            .is_err(),
         "File in docs should be deleted"
     );
     assert!(
-        file_service.get_file(file_in_work.id, user.id).await.is_err(),
+        file_service
+            .get_file(file_in_work.id, user.id)
+            .await
+            .is_err(),
         "File in work should be deleted (cascade)"
     );
     assert!(
-        file_service.get_file(file_in_projects.id, user.id).await.is_err(),
+        file_service
+            .get_file(file_in_projects.id, user.id)
+            .await
+            .is_err(),
         "File in projects should be deleted (cascade)"
     );
 
@@ -308,8 +342,13 @@ async fn test_deep_hierarchy_cascade_delete() {
     let user = create_test_user(&metadata_store, "deep_cascade_user", tenant_id).await;
 
     // Create services
-    let folder_service = FolderService::new(event_store.clone(), metadata_store.clone());
-    let file_service = create_file_service(event_store.clone(), metadata_store.clone(), object_store.clone(), &pool);
+    let folder_service = create_folder_service(event_store.clone(), metadata_store.clone(), &pool);
+    let file_service = create_file_service(
+        event_store.clone(),
+        metadata_store.clone(),
+        object_store.clone(),
+        &pool,
+    );
 
     // Create a deeper hierarchy: Root → L1 → L2 → L3 → L4 → L5
     let root = folder_service
@@ -324,7 +363,7 @@ async fn test_deep_hierarchy_cascade_delete() {
         let folder = folder_service
             .create_folder(format!("Level{}", i), Some(parent_id), user.id, tenant_id)
             .await
-            .expect(&format!("Failed to create level {} folder", i));
+            .unwrap_or_else(|_| panic!("Failed to create level {} folder", i));
 
         folder_ids.push(folder.id);
         parent_id = folder.id;
@@ -337,10 +376,10 @@ async fn test_deep_hierarchy_cascade_delete() {
                 Some(folder.id),
                 Bytes::from(format!("Content at level {}", i)),
                 "text/plain".to_string(),
-            tenant_id,
+                tenant_id,
             )
             .await
-            .expect(&format!("Failed to upload file to level {}", i));
+            .unwrap_or_else(|_| panic!("Failed to upload file to level {}", i));
     }
 
     // Delete the second level (Level1)
@@ -357,11 +396,14 @@ async fn test_deep_hierarchy_cascade_delete() {
     );
 
     // All other levels should be deleted
-    for i in 1..=5 {
-        let folder_id = folder_ids[i];
+    for (i, folder_id) in folder_ids.iter().enumerate().skip(1) {
         assert!(
-            folder_service.get_folder(folder_id, user.id).await.is_err(),
-            "Level{} should be deleted", i
+            folder_service
+                .get_folder(*folder_id, user.id)
+                .await
+                .is_err(),
+            "Level{} should be deleted",
+            i
         );
     }
 
@@ -377,14 +419,14 @@ async fn test_deep_hierarchy_cascade_delete() {
 #[tokio::test]
 #[ignore] // Requires database and S3
 async fn test_cascade_delete_with_siblings() {
-    let (pool, event_store, metadata_store, object_store) = setup_test_env().await;
+    let (pool, event_store, metadata_store, _object_store) = setup_test_env().await;
 
     // Create test user
     let tenant_id = Uuid::new_v4();
     let user = create_test_user(&metadata_store, "siblings_cascade_user", tenant_id).await;
 
     // Create services
-    let folder_service = FolderService::new(event_store.clone(), metadata_store.clone());
+    let folder_service = create_folder_service(event_store.clone(), metadata_store.clone(), &pool);
 
     // Create hierarchy with siblings:
     //   Root
@@ -438,15 +480,24 @@ async fn test_cascade_delete_with_siblings() {
 
     // Verify FolderA and its children are deleted
     assert!(
-        folder_service.get_folder(folder_a.id, user.id).await.is_err(),
+        folder_service
+            .get_folder(folder_a.id, user.id)
+            .await
+            .is_err(),
         "FolderA should be deleted"
     );
     assert!(
-        folder_service.get_folder(child_a1.id, user.id).await.is_err(),
+        folder_service
+            .get_folder(child_a1.id, user.id)
+            .await
+            .is_err(),
         "ChildA1 should be deleted"
     );
     assert!(
-        folder_service.get_folder(child_a2.id, user.id).await.is_err(),
+        folder_service
+            .get_folder(child_a2.id, user.id)
+            .await
+            .is_err(),
         "ChildA2 should be deleted"
     );
 
@@ -456,15 +507,24 @@ async fn test_cascade_delete_with_siblings() {
         "Root should still exist"
     );
     assert!(
-        folder_service.get_folder(folder_b.id, user.id).await.is_ok(),
+        folder_service
+            .get_folder(folder_b.id, user.id)
+            .await
+            .is_ok(),
         "FolderB should still exist"
     );
     assert!(
-        folder_service.get_folder(child_b1.id, user.id).await.is_ok(),
+        folder_service
+            .get_folder(child_b1.id, user.id)
+            .await
+            .is_ok(),
         "ChildB1 should still exist"
     );
     assert!(
-        folder_service.get_folder(child_b2.id, user.id).await.is_ok(),
+        folder_service
+            .get_folder(child_b2.id, user.id)
+            .await
+            .is_ok(),
         "ChildB2 should still exist"
     );
 
@@ -491,8 +551,13 @@ async fn test_leaf_folder_delete() {
     let user = create_test_user(&metadata_store, "leaf_delete_user", tenant_id).await;
 
     // Create services
-    let folder_service = FolderService::new(event_store.clone(), metadata_store.clone());
-    let file_service = create_file_service(event_store.clone(), metadata_store.clone(), object_store.clone(), &pool);
+    let folder_service = create_folder_service(event_store.clone(), metadata_store.clone(), &pool);
+    let file_service = create_file_service(
+        event_store.clone(),
+        metadata_store.clone(),
+        object_store.clone(),
+        &pool,
+    );
 
     // Create simple hierarchy: Root → Parent → Leaf
     let root = folder_service
@@ -535,7 +600,10 @@ async fn test_leaf_folder_delete() {
         "Leaf should be deleted"
     );
     assert!(
-        file_service.get_file(file_in_leaf.id, user.id).await.is_err(),
+        file_service
+            .get_file(file_in_leaf.id, user.id)
+            .await
+            .is_err(),
         "File in leaf should be deleted"
     );
 
