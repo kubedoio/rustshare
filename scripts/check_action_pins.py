@@ -98,7 +98,13 @@ def parse_scalar(value):
 
 def parse_input_value(value):
     raw = strip_comments(value).strip()
-    if raw.startswith(("{", "[", "*", "|", ">")):
+    if raw.startswith(("{", "[", "*", "|", ">")) or "\n" in raw:
+        return ""
+    if raw.startswith('"') and (
+        "\\" in raw or not re.fullmatch(r'"(?:[^"\\]|\\.)*"', raw, re.DOTALL)
+    ):
+        return ""
+    if raw.startswith("'") and not re.fullmatch(r"'(?:[^']|'')*'", raw):
         return ""
     parsed = parse_scalar(raw)
     return "" if parsed in NULL_VALUES else parsed
@@ -343,14 +349,48 @@ def merge_key_lines(text):
     return sorted(result)
 
 
+def unsupported_key_lines(text):
+    lines = text.splitlines()
+    code_lines = dict(iter_code_lines(lines))
+    result = set()
+    for index, line in code_lines.items():
+        stripped = line.lstrip()
+        body = re.sub(r"^-\s+", "", stripped)
+        if (
+            body.startswith("?") and (len(body) == 1 or body[1] in " \t")
+            or body.startswith("!")
+            or re.match(r'^"[^"\n]*\\[^"\n]*"\s*:', body)
+        ):
+            result.add(index + 1)
+    masked_text = "\n".join(code_lines.get(i, "") for i in range(len(lines)))
+    for start, _, raw in flow_mappings(masked_text):
+        for entry in split_top_level(strip_comments(raw[1:-1]), ","):
+            pair = split_top_level(entry, ":", maxsplit=1)
+            if len(pair) != 2:
+                continue
+            key_part = pair[0].strip()
+            if (
+                key_part.startswith(("?", "!"))
+                or (key_part.startswith('"') and "\\" in key_part)
+            ):
+                line = masked_text.count("\n", 0, start) + 1 + raw[: raw.find(entry)].count("\n")
+                result.add(line)
+    return sorted(result)
+
+
 def check_files(paths):
     errors = []
     for path in sorted(paths):
         text = path.read_text()
         for line in merge_key_lines(text):
             errors.append(f"{path}:{line} YAML merge key '<<' is not allowed")
+        for line in unsupported_key_lines(text):
+            errors.append(f"{path}:{line} unsupported YAML mapping key syntax")
         for index, value, values in iter_uses(text):
             if value.startswith("./") or value.startswith("docker://"):
+                continue
+            if "\\" in value or "\n" in value:
+                errors.append(f"{path}:{index + 1} unsupported escaped uses value")
                 continue
             action, separator, ref = value.partition("@")
             location = f"{path}:{index + 1}"
@@ -483,6 +523,48 @@ def guard_cases():
             "      - { <<: *base, with: {} }\n",
             1,
             "merge key '<<'",
+        ),
+        (
+            "escaped uses mapping key rejected",
+            '      - "\\u0075ses": actions/checkout@v7\n',
+            1,
+            "unsupported YAML mapping key syntax",
+        ),
+        (
+            "flow escaped uses mapping key rejected",
+            '      - { "\\u0075ses": actions/checkout@v7 }\n',
+            1,
+            "unsupported YAML mapping key syntax",
+        ),
+        (
+            "explicit mapping key rejected",
+            "      - ? uses\n"
+            "        : actions/checkout@v7\n",
+            1,
+            "unsupported YAML mapping key syntax",
+        ),
+        (
+            "tagged mapping key rejected",
+            "      - !!str uses: actions/checkout@v7\n",
+            1,
+            "unsupported YAML mapping key syntax",
+        ),
+        (
+            "escaped whitespace toolchain rejected",
+            f'      - uses: dtolnay/rust-toolchain@{sha}\n'
+            '        with:\n'
+            '          toolchain: "\\u0020"\n',
+            1,
+            "requires with.toolchain",
+        ),
+        (
+            "multiline quoted whitespace toolchain rejected",
+            f'      - uses: dtolnay/rust-toolchain@{sha}\n'
+            "        with:\n"
+            '          toolchain: "\n'
+            '              "\n',
+            1,
+            "requires with.toolchain",
         ),
     ]
 

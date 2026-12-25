@@ -251,7 +251,8 @@ async fn check_auth_health(state: &AppState) -> ComponentHealth {
     // Verify the session table is queryable.
     match within_deadline(
         READINESS_DEPENDENCY_TIMEOUT,
-        sqlx::query("SELECT 1 FROM user_sessions LIMIT 1").fetch_one(state.metadata_store.pool()),
+        sqlx::query("SELECT 1 FROM user_sessions LIMIT 1")
+            .fetch_optional(state.metadata_store.pool()),
     )
     .await
     {

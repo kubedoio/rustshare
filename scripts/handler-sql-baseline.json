@@ -92,11 +92,11 @@
   "backend/server/src/handlers/groups.rs": [],
   "backend/server/src/handlers/health.rs": [
     "Executor.fetch_one:75d28dbfdbfb6b1fb5236524149939b7f3fb9149df3a6828d81555e64bca19d4",
-    "Executor.fetch_one:75d28dbfdbfb6b1fb5236524149939b7f3fb9149df3a6828d81555e64bca19d4",
     "Executor.fetch_one:c287d701b8ff812a283621f1496a16e6817361528b59a04cf0262e1f9320f130",
+    "Executor.fetch_optional:230c00be1038e57baeec6db3d1b822dc39340490d1313332c2c3f470a205ca45",
     "query:181d331ff2fc65e4c667cf01a7861157b375b0e60bac668a6c399cbff2162a80",
     "query:181d331ff2fc65e4c667cf01a7861157b375b0e60bac668a6c399cbff2162a80",
-    "query:fcd5de0f43e3d1bd6cd3b5a8aa6093bb90d98c51e17d2a99c289097ab32ae339"
+    "query:328af733fa0c74565e5eda17bed050fe83160f2a4da38185a2914ecb72ceeaa9"
   ],
   "backend/server/src/handlers/invites.rs": [],
   "backend/server/src/handlers/kanban.rs": [],
