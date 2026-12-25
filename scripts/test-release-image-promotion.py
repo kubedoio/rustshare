@@ -247,7 +247,7 @@ class ImagePromotionTest(unittest.TestCase):
     def test_workflow_checks_out_validated_commit_before_running_helper(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
         job = workflow.split("  promote-verified-images:", 1)[1].split("\n  create-release:", 1)[0]
-        checkout = job.index("actions/checkout@v7")
+        checkout = job.index("uses: actions/checkout@")
         source_ref = job.index("ref: ${{ needs.validate-tag.outputs.commit }}")
         helper = job.index("scripts/promote-release-images.sh")
         self.assertLess(checkout, source_ref)

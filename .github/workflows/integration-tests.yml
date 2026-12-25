@@ -333,6 +333,9 @@ jobs:
           RUSTSHARE_SCIM_BEARER_TOKEN="$(openssl rand -hex 32)" \
             cargo test --workspace --all-features -j 1 -- --ignored --skip upstream_buzz_transport::disposable_service_tests --skip upstream_identity_provisioning::tests::live_ --skip independent_worker_imports_retries_recovers_and_stops_after_revocation --skip admin_recovery_increments_credential_version --test-threads=1
 
+      - name: Install zsh for shell hook tests
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
+
       - name: Run ordinary non-ignored workspace tests
         env:
           SQLX_OFFLINE: "true"

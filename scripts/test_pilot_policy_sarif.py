@@ -122,7 +122,8 @@ class PilotPolicySarifTest(unittest.TestCase):
         self.assertIn(upload_marker, self.job)
         upload_step = self.job.split(upload_marker, 1)[1].split("\n      - name:", 1)[0]
         self.assertIn("if: always() && steps.scan-policy.outputs.sarif_ready == 'true'", upload_step)
-        self.assertIn("uses: github/codeql-action/upload-sarif@v4.39.5", upload_step)
+        self.assertIn("uses: github/codeql-action/upload-sarif@", upload_step)
+        self.assertIn("# v4.39.5", upload_step)
         self.assertIn("sarif_file: ${{ runner.temp }}/trivy-policy.sarif", upload_step)
         self.assertIn("category: pilot-policy", upload_step)
 

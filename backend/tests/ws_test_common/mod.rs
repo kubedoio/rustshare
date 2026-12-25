@@ -28,7 +28,8 @@ impl Drop for TestServer {
 }
 
 pub async fn setup_test_server() -> TestServer {
-    crate::support::calendar_harness::assert_local_database();
+    rustshare_server::test_guard::disposable_database_url_from_env()
+        .expect("disposable DATABASE_URL is required");
     assert_eq!(
         std::env::var("RUSTSHARE_TEST_DISPOSABLE_DB")
             .ok()
@@ -43,25 +44,10 @@ pub async fn setup_test_server() -> TestServer {
     );
 
     let state = crate::support::calendar_harness::setup_test_env().await;
-    let pool = state.db_pool.clone();
-    let tenant_id = Uuid::new_v4();
-    sqlx::query("INSERT INTO tenants (id,name,created_at,updated_at) VALUES ($1,$2,NOW(),NOW())")
-        .bind(tenant_id)
-        .bind(format!("WebSocket Test Tenant {tenant_id}"))
-        .execute(&pool)
+    let tenant_id = crate::support::calendar_harness::create_test_tenant(&state.db_pool).await;
+    let user_id = crate::support::calendar_harness::create_test_user(&state, "ws", tenant_id)
         .await
-        .expect("create WebSocket test tenant");
-
-    let user_id = Uuid::new_v4();
-    let username = format!("ws_{}", user_id.simple());
-    sqlx::query("INSERT INTO users (id,tenant_id,username,email,password_hash,display_name,is_admin,storage_quota) VALUES ($1,$2,$3,$4,'test-hash',$3,false,10737418240)")
-        .bind(user_id)
-        .bind(tenant_id)
-        .bind(&username)
-        .bind(format!("{username}@test.local"))
-        .execute(&pool)
-        .await
-        .expect("create WebSocket test user");
+        .id;
     let token = crate::support::calendar_harness::create_auth_token(&state, user_id, tenant_id);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

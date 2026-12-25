@@ -1,8 +1,8 @@
 use uuid::Uuid;
 
 async fn test_pool() -> sqlx::PgPool {
-    let url = std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://rustshare:changeme@localhost:5432/rustshare".to_string());
+    let url = rustshare_server::test_guard::disposable_database_url_from_env()
+        .expect("disposable DATABASE_URL is required for invite tests");
     sqlx::PgPool::connect(&url)
         .await
         .expect("DB connect failed")

@@ -49,6 +49,16 @@ class ActionPinGuardTests(unittest.TestCase):
             f"    steps: [{{{mapping}}}]\n"
         )
 
+    def test_shared_guard_cases_match_in_process_results(self):
+        for name, body, expected_code, expected_error in guard.guard_cases():
+            with self.subTest(name=name):
+                errors = self.check_workflow(guard.WORKFLOW_PREFIX + body)
+                self.assertEqual(bool(errors), bool(expected_code), errors)
+                if expected_error:
+                    self.assertTrue(
+                        any(expected_error in error for error in errors), errors
+                    )
+
     def test_guard_self_test_passes(self):
         result = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "check_action_pins.py"), "--self-test"],

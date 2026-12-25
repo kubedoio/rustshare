@@ -12,12 +12,15 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 USES_RE = re.compile(r"^\s*(?:-\s+)?[\"']?uses[\"']?\s*:\s*(.*)$")
 STEPS_RE = re.compile(r"^([ \t]*)[\"']?steps[\"']?:[ \t]*(?:#.*)?$")
 STEP_DASH_RE = re.compile(r"^([ \t]*)-(?:[ \t]+|$)")
+STEP_KEY_PREFIX_RE = re.compile(r"^([ \t]*(?:-[ \t]+)?)")
 WITH_RE = re.compile(r"^([ \t]*)[\"']?with[\"']?:[ \t]*(.*)$")
 KEY_RE = re.compile(r"^([ \t]*)[\"']?([A-Za-z_][A-Za-z0-9_-]*)[\"']?:[ \t]*(.*)$")
+MERGE_KEY_RE = re.compile(r"^[ \t]*(?:-[ \t]+)?[\"']?<<[\"']?:")
 BLOCK_SCALAR_RE = re.compile(
     r"^([ \t]*)(?:- )?[\"']?([A-Za-z0-9_-]+)[\"']?:[ \t]*[|>](?:[1-9][+-]?|[+-][1-9]?)?"
     r"(?:[ \t]+#.*)?[ \t]*$"
 )
+NULL_VALUES = {"null", "Null", "NULL", "~"}
 
 
 @dataclass
@@ -28,15 +31,23 @@ class Step:
 
 def iter_code_lines(lines):
     block_indent = None
+    scalar_indent = None
     for index, line in enumerate(lines):
         indent = len(line) - len(line.lstrip())
         if block_indent is not None:
-            if not line.strip() or indent > block_indent:
+            if not line.strip():
                 continue
+            if indent > block_indent:
+                if scalar_indent is None:
+                    scalar_indent = indent
+                if indent >= scalar_indent:
+                    continue
             block_indent = None
+            scalar_indent = None
         match = BLOCK_SCALAR_RE.match(line)
         if match:
-            block_indent = len(match.group(1))
+            block_indent = match.start(2)
+            scalar_indent = None
         yield index, line
 
 
@@ -83,6 +94,14 @@ def parse_scalar(value):
     if re.fullmatch(r'"(?:[^"\\]|\\.)*"', value, re.DOTALL):
         return value[1:-1].strip()
     return value
+
+
+def parse_input_value(value):
+    raw = strip_comments(value).strip()
+    if raw.startswith(("{", "[", "*", "|", ">")):
+        return ""
+    parsed = parse_scalar(raw)
+    return "" if parsed in NULL_VALUES else parsed
 
 
 def split_top_level(text, delimiter, maxsplit=None):
@@ -134,10 +153,7 @@ def flow_entries(raw):
 
 
 def flow_input_values(raw):
-    return {
-        key: "" if value.startswith(("{", "[")) else parse_scalar(value)
-        for key, value in flow_entries(raw).items()
-    }
+    return {key: parse_input_value(value) for key, value in flow_entries(raw).items()}
 
 
 def flow_mappings(text):
@@ -221,24 +237,35 @@ def split_steps(text):
     return steps
 
 
+def step_key_indent(lines):
+    indents = []
+    for _, line in iter_code_lines(lines):
+        if not line.strip() or line.strip() == "-" or line.lstrip().startswith("#"):
+            continue
+        prefix = STEP_KEY_PREFIX_RE.match(line)
+        if prefix:
+            indents.append(len(prefix.group(1)))
+    return min(indents) if indents else 0
+
+
 def with_values(step_text):
     lines = step_text.splitlines()
+    key_indent = step_key_indent(lines)
     for i, line in iter_code_lines(lines):
         match = WITH_RE.match(line)
-        if not match:
+        if not match or len(match.group(1)) != key_indent:
             continue
         value = strip_comments(match.group(2)).strip()
         if value.startswith("{") and value.endswith("}"):
             return flow_input_values(value)
-        if parse_scalar(value):
+        if value:
             return {}
-        with_indent = len(match.group(1))
         entries = []
         for _, child in iter_code_lines(lines[i + 1 :]):
             if not child.strip() or child.lstrip().startswith("#"):
                 continue
             indent = len(child) - len(child.lstrip(" \t"))
-            if indent <= with_indent:
+            if indent <= key_indent:
                 break
             key = KEY_RE.match(child)
             if key:
@@ -247,7 +274,7 @@ def with_values(step_text):
             return {}
         child_indent = min(entry[0] for entry in entries)
         return {
-            key: parse_scalar(value)
+            key: parse_input_value(value)
             for indent, key, value in entries
             if indent == child_indent
         }
@@ -303,27 +330,37 @@ def iter_uses(text):
     yield from sorted(found, key=lambda item: item[0])
 
 
+def merge_key_lines(text):
+    lines = text.splitlines()
+    result = {
+        index + 1 for index, line in iter_code_lines(lines) if MERGE_KEY_RE.match(line)
+    }
+    code_lines = dict(iter_code_lines(lines))
+    masked_text = "\n".join(code_lines.get(i, "") for i in range(len(lines)))
+    for start, _, raw in flow_mappings(masked_text):
+        if "<<" in flow_entries(raw):
+            result.add(masked_text.count("\n", 0, start) + 1)
+    return sorted(result)
+
+
 def check_files(paths):
     errors = []
     for path in sorted(paths):
-        for index, value, values in iter_uses(path.read_text()):
+        text = path.read_text()
+        for line in merge_key_lines(text):
+            errors.append(f"{path}:{line} YAML merge key '<<' is not allowed")
+        for index, value, values in iter_uses(text):
             if value.startswith("./") or value.startswith("docker://"):
                 continue
             action, separator, ref = value.partition("@")
             location = f"{path}:{index + 1}"
             if not separator or not SHA_RE.fullmatch(ref):
                 errors.append(f"{location} non-SHA uses: {value}")
-            if (
-                values is not None
-                and action.startswith("dtolnay/rust-toolchain")
-                and not values.get("toolchain")
-            ):
+            action_lower = action.casefold()
+            inputs = values or {}
+            if action_lower == "dtolnay/rust-toolchain" and not inputs.get("toolchain"):
                 errors.append(f"{location} dtolnay/rust-toolchain requires with.toolchain")
-            if (
-                values is not None
-                and action.startswith("taiki-e/install-action")
-                and not values.get("tool")
-            ):
+            if action_lower == "taiki-e/install-action" and not inputs.get("tool"):
                 errors.append(f"{location} taiki-e/install-action requires with.tool")
     return errors
 
@@ -333,17 +370,19 @@ def check_root(root):
     return check_files([*workflows.glob("*.yml"), *workflows.glob("*.yaml")])
 
 
-def self_test():
+WORKFLOW_PREFIX = (
+    "name: test\n"
+    "on: push\n"
+    "jobs:\n"
+    "  test:\n"
+    "    runs-on: ubuntu-latest\n"
+    "    steps:\n"
+)
+
+
+def guard_cases():
     sha = "a" * 40
-    prefix = (
-        "name: test\n"
-        "on: push\n"
-        "jobs:\n"
-        "  test:\n"
-        "    runs-on: ubuntu-latest\n"
-        "    steps:\n"
-    )
-    cases = [
+    return [
         (
             "valid required inputs and local action",
             f"      - uses: dtolnay/rust-toolchain@{sha}\n"
@@ -383,13 +422,79 @@ def self_test():
             0,
             None,
         ),
+        (
+            "block scalar header indentation must not hide sibling uses",
+            "      - name: |\n"
+            "            Checkout source\n"
+            "        uses: actions/checkout@v7\n",
+            1,
+            "non-SHA uses: actions/checkout@v7",
+        ),
+        (
+            "nested env.with decoy must not satisfy toolchain",
+            f"      - uses: dtolnay/rust-toolchain@{sha}\n"
+            "        env:\n"
+            "          with:\n"
+            "            toolchain: 1.97.1\n",
+            1,
+            "requires with.toolchain",
+        ),
+        (
+            "null toolchain rejected",
+            f"      - uses: dtolnay/rust-toolchain@{sha}\n"
+            "        with:\n"
+            "          toolchain: null\n",
+            1,
+            "requires with.toolchain",
+        ),
+        (
+            "sequence toolchain rejected",
+            f"      - uses: dtolnay/rust-toolchain@{sha}\n"
+            "        with:\n"
+            "          toolchain: [1.97.1]\n",
+            1,
+            "requires with.toolchain",
+        ),
+        (
+            "uppercase action repository still requires toolchain",
+            f"      - uses: DTOLNAY/RUST-TOOLCHAIN@{sha}\n",
+            1,
+            "requires with.toolchain",
+        ),
+        (
+            "uppercase taiki action still requires tool",
+            f"      - uses: TAIKI-E/INSTALL-ACTION@{sha}\n",
+            1,
+            "requires with.tool",
+        ),
+        (
+            "merge alias hiding uses is rejected",
+            f"      - &base\n"
+            f"        uses: dtolnay/rust-toolchain@{sha}\n"
+            "        with: { toolchain: 1.97.1 }\n"
+            "      - <<: *base\n"
+            "        with: {}\n",
+            1,
+            "merge key '<<'",
+        ),
+        (
+            "flow step merge override rejected",
+            f"      - {{ uses: dtolnay/rust-toolchain@{sha}, with: {{ toolchain: 1.97.1 }} }}\n"
+            "      - { <<: *base, with: {} }\n",
+            1,
+            "merge key '<<'",
+        ),
     ]
+
+
+def self_test():
+    cases = guard_cases()
     with tempfile.TemporaryDirectory() as tmp:
         for index, (name, body, expected_code, expected_error) in enumerate(cases):
             root = Path(tmp) / str(index)
             workflows = root / ".github" / "workflows"
             workflows.mkdir(parents=True)
-            (workflows / "workflow.yml").write_text(prefix + body)
+            (workflows / "workflow.yml").write_text(WORKFLOW_PREFIX + body)
             result = subprocess.run(
                 [sys.executable, __file__, "--root", str(root)],
                 capture_output=True,

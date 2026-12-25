@@ -11,4 +11,5 @@
 
 pub mod calendar_harness;
 pub mod env_guard;
+pub mod file_harness;
 pub mod mock_provider;

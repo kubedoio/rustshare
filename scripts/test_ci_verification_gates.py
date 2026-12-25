@@ -90,6 +90,10 @@ class CiVerificationGates(unittest.TestCase):
             self.assertTrue(job_allows_pull_request(condition), job_name)
 
     def test_integration_runs_non_ignored_and_isolated_sole_admin_steps(self):
+        self.assertIn(
+            "sudo apt-get install -y -qq zsh",
+            self.named_step("integration-tests", "Install zsh for shell hook tests"),
+        )
         ordinary_run = self.named_step(
             "integration-tests", "Run ordinary non-ignored workspace tests"
         )
@@ -122,6 +126,35 @@ class CiVerificationGates(unittest.TestCase):
 
         self.assertIn("-- --ignored", all_integration_run)
         self.assertIn("--skip admin_recovery_increments_credential_version", all_integration_run)
+
+    def test_required_branch_checks_run_on_pull_request_and_merge_group(self):
+        required_jobs = (
+            ("ci.yml", "production-compose-contract"),
+            ("ci.yml", "fmt"),
+            ("ci.yml", "clippy"),
+            ("ci.yml", "cargo-deny"),
+            ("integration-tests.yml", "integration-tests"),
+            ("integration-tests.yml", "buzz-conformance"),
+            ("integration-tests.yml", "chat-product-acceptance"),
+            ("dco.yml", "dco-check"),
+            ("vault-sync-compliance.yml", "terminology-scan"),
+            ("vault-sync-compliance.yml", "plugin-tests"),
+            ("frontend-ci.yml", "frontend"),
+            ("integration-tests.yml", "buzz-identity-replacement-e2e"),
+        )
+        for workflow_name, job_name in required_jobs:
+            with self.subTest(workflow=workflow_name, job=job_name):
+                on_block = self.workflow_text(workflow_name).split("\njobs:", 1)[0]
+                for trigger in ("pull_request", "merge_group"):
+                    self.assertRegex(
+                        on_block,
+                        rf"(?m)^  {trigger}:",
+                        f"{workflow_name} missing {trigger} trigger",
+                    )
+                block = self.job_text(workflow_name, job_name)
+                match = re.search(r"(?m)^    if:\s*(.*)$", block)
+                condition = match.group(1) if match else None
+                self.assertTrue(job_allows_pull_request(condition), block[:200])
 
     def test_format_job_runs_new_guards(self):
         run_text = self.job_text("ci.yml", "fmt")
