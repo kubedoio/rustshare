@@ -122,6 +122,44 @@ class ActionPinGuardTests(unittest.TestCase):
                 )
                 self.assertTrue(any("toolchain" in error for error in errors), errors)
 
+    def test_full_block_scalar_header_grammar_matches_pyyaml(self):
+        for header in ("|", ">-", "|2", "|-2", "|2-", ">2", ">+2", ">2+"):
+            with self.subTest(header=header):
+                body = (
+                    f"      - run: {header}\n"
+                    "          uses: fake/action@tag\n"
+                    "          - name: fake\n"
+                    f"      - uses: actions/checkout@{SHA}\n"
+                )
+                self.assertEqual(self.check_fixture(body), [])
+                self.assertEqual(len(guard.split_steps(workflow(body))), 2)
+                if yaml is not None:
+                    steps = yaml.safe_load(workflow(body))["jobs"]["test"]["steps"]
+                    self.assertEqual(len(steps), 2)
+                    self.assertIsInstance(steps[0]["run"], str)
+                    self.assertIn("uses: fake/action@tag", steps[0]["run"])
+                    self.assertIn("- name: fake", steps[0]["run"])
+
+    def test_block_header_boundaries_match_pyyaml(self):
+        for header in ("|0", "|10"):
+            with self.subTest(invalid_header=header):
+                self.assertIsNone(guard.BLOCK_SCALAR_RE.match(f"        run: {header}"))
+                if yaml is not None:
+                    with self.assertRaises(yaml.YAMLError):
+                        yaml.safe_load(workflow(f"      - run: {header}\n          echo hi\n"))
+
+        for run_value in ('"echo hi"', "some | text"):
+            with self.subTest(run_value=run_value):
+                self.assertIsNone(
+                    guard.BLOCK_SCALAR_RE.match(f"        run: {run_value}")
+                )
+                errors = self.check_fixture(
+                    "      - name: Plain\n"
+                    f"        run: {run_value}\n"
+                    "        uses: fake/action@tag\n"
+                )
+                self.assertTrue(any("non-SHA uses" in error for error in errors), errors)
+
     def test_required_inputs_reject_quoted_empty_values(self):
         for key, action, value in (
             ("toolchain", "dtolnay/rust-toolchain", "''"),

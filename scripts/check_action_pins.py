@@ -14,7 +14,8 @@ STEPS_RE = re.compile(r"^([ \t]*)steps:[ \t]*(?:#.*)?$")
 WITH_RE = re.compile(r"^([ \t]*)with:[ \t]*(?:#.*)?$")
 KEY_RE = re.compile(r"^([ \t]*)([A-Za-z_][A-Za-z0-9_-]*):[ \t]*(.*)$")
 BLOCK_SCALAR_RE = re.compile(
-    r"^([ \t]*)([A-Za-z0-9_-]+):[ \t]*([|>][+-]?)(?:[ \t]+#.*)?[ \t]*$"
+    r"^([ \t]*)(?:- )?([A-Za-z0-9_-]+):[ \t]*[|>](?:[1-9][+-]?|[+-][1-9]?)?"
+    r"(?:[ \t]+#.*)?[ \t]*$"
 )
 
 
