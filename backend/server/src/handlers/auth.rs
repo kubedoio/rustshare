@@ -737,7 +737,7 @@ pub(crate) mod tests {
         let non_existent_email = format!("timing_{}@example.com", uuid::Uuid::new_v4());
 
         // Warm up Argon2 to reduce cold-start variance.
-        let _ = PasswordHasher::verify("warmup", &hash);
+        let _ = PasswordHasher::verify(&uuid::Uuid::new_v4().to_string(), &hash);
 
         // Measure non-existent email branch.
         let mut non_existent_times = Vec::with_capacity(10);
