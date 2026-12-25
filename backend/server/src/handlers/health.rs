@@ -10,6 +10,15 @@ use uuid::Uuid;
 
 use crate::state::AppState;
 
+const READINESS_DEPENDENCY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+async fn within_deadline<F, T>(duration: std::time::Duration, future: F) -> Option<T>
+where
+    F: std::future::Future<Output = T>,
+{
+    tokio::time::timeout(duration, future).await.ok()
+}
+
 /// Health of an individual system component.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ComponentHealth {
@@ -81,14 +90,24 @@ pub async fn readiness_check(
     // ------------------------------------------------------------------
     // Database (metadata projection)
     // ------------------------------------------------------------------
-    let db_health = match sqlx::query("SELECT 1")
-        .fetch_one(state.metadata_store.pool())
-        .await
+    let db_health = match within_deadline(
+        READINESS_DEPENDENCY_TIMEOUT,
+        sqlx::query("SELECT 1").fetch_one(state.metadata_store.pool()),
+    )
+    .await
     {
-        Ok(_) => ComponentHealth::healthy(),
-        Err(e) => {
+        Some(Ok(_)) => ComponentHealth::healthy(),
+        Some(Err(e)) => {
             tracing::error!(error = %e, "Readiness probe: database connectivity failed");
             ComponentHealth::unhealthy("database connectivity failed")
+        }
+        None => {
+            tracing::warn!(
+                component = "database",
+                timeout_secs = READINESS_DEPENDENCY_TIMEOUT.as_secs(),
+                "Readiness probe timed out"
+            );
+            ComponentHealth::unhealthy("database readiness check timed out")
         }
     };
     components.insert("database".to_string(), db_health);
@@ -96,11 +115,24 @@ pub async fn readiness_check(
     // ------------------------------------------------------------------
     // Object storage
     // ------------------------------------------------------------------
-    let storage_health = match state.object_store.health_check().await {
-        Ok(_) => ComponentHealth::healthy(),
-        Err(e) => {
+    let storage_health = match within_deadline(
+        READINESS_DEPENDENCY_TIMEOUT,
+        state.object_store.health_check(),
+    )
+    .await
+    {
+        Some(Ok(_)) => ComponentHealth::healthy(),
+        Some(Err(e)) => {
             tracing::error!(error = %e, "Readiness probe: object storage check failed");
             ComponentHealth::unhealthy("object storage check failed")
+        }
+        None => {
+            tracing::warn!(
+                component = "object_storage",
+                timeout_secs = READINESS_DEPENDENCY_TIMEOUT.as_secs(),
+                "Readiness probe timed out"
+            );
+            ComponentHealth::unhealthy("object storage readiness check timed out")
         }
     };
     components.insert("object_storage".to_string(), storage_health);
@@ -108,10 +140,14 @@ pub async fn readiness_check(
     // ------------------------------------------------------------------
     // Event delivery (event store DB + broadcaster channel)
     // ------------------------------------------------------------------
-    let event_db_ok = sqlx::query("SELECT 1")
-        .fetch_one(state.event_store.pool())
-        .await
-        .is_ok();
+    let event_db_ok = matches!(
+        within_deadline(
+            READINESS_DEPENDENCY_TIMEOUT,
+            sqlx::query("SELECT 1").fetch_one(state.event_store.pool()),
+        )
+        .await,
+        Some(Ok(_))
+    );
     let broadcaster_ok = state.broadcaster.is_healthy();
 
     let event_health = if !event_db_ok {
@@ -201,14 +237,25 @@ async fn check_auth_health(state: &AppState) -> ComponentHealth {
     }
 
     // Verify the session table is queryable.
-    match sqlx::query("SELECT COUNT(*) FROM user_sessions LIMIT 1")
-        .fetch_one(state.metadata_store.pool())
-        .await
+    match within_deadline(
+        READINESS_DEPENDENCY_TIMEOUT,
+        sqlx::query("SELECT COUNT(*) FROM user_sessions LIMIT 1")
+            .fetch_one(state.metadata_store.pool()),
+    )
+    .await
     {
-        Ok(_) => {}
-        Err(e) => {
+        Some(Ok(_)) => {}
+        Some(Err(e)) => {
             tracing::error!(error = %e, "Readiness probe: session table query failed");
             return ComponentHealth::unhealthy("session table query failed");
+        }
+        None => {
+            tracing::warn!(
+                component = "auth_session",
+                timeout_secs = READINESS_DEPENDENCY_TIMEOUT.as_secs(),
+                "Readiness probe timed out"
+            );
+            return ComponentHealth::unhealthy("session table readiness check timed out");
         }
     }
 
@@ -255,6 +302,24 @@ pub fn evaluate_readiness(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn within_deadline_returns_value_when_future_finishes_in_time() {
+        let got = within_deadline(std::time::Duration::from_millis(200), async { 42 }).await;
+        assert_eq!(got, Some(42));
+    }
+
+    #[tokio::test]
+    async fn within_deadline_expires_slow_future() {
+        let started = std::time::Instant::now();
+        let got = within_deadline(std::time::Duration::from_millis(20), async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            42
+        })
+        .await;
+        assert_eq!(got, None);
+        assert!(started.elapsed() < std::time::Duration::from_millis(180));
+    }
 
     #[test]
     fn test_component_health_variants_serialize() {
