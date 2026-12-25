@@ -28,7 +28,7 @@ jobs:
     name: Release Digest Contract
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Resolve approved qualified image digests without rebuilding
         run: bash scripts/test-release-qualified-image-digests.sh
       - name: Preserve qualification-to-publication image identity
@@ -48,7 +48,7 @@ jobs:
     name: Restore Compose Contract
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Preserve the Chat Compose overlay during restore
         run: scripts/test-restore-stack-compose.sh
       - name: Verify recovery drill evidence ownership and cleanup failures
@@ -77,7 +77,7 @@ jobs:
     name: Production Compose Contract
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Verify pilot image publication is manually gated
         run: python3 scripts/test_redact_pilot_logs.py
       - name: Test Kanban E2E fixture cleanup contract
@@ -150,7 +150,7 @@ jobs:
     name: Monitoring Compose Contract
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Validate monitoring stack configuration
         env:
           # Placeholder values for interpolation only; nothing is deployed.
@@ -193,7 +193,7 @@ jobs:
     name: Format
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Check compiler selections and negative fixtures
         run: |
           python3 scripts/check_rust_toolchain.py
@@ -211,8 +211,12 @@ jobs:
           python3 scripts/check_registered_tests.py
           python3 scripts/check_registered_tests.py --self-test
           python3 -m unittest discover -s scripts -p 'test_ci_verification_gates.py'
-      - uses: dtolnay/rust-toolchain@1.97.1
+          python3 scripts/check_action_pins.py
+          python3 scripts/check_action_pins.py --self-test
+          python3 -m unittest discover -s scripts -p 'test_check_action_pins.py'
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
         with:
+          toolchain: 1.97.1
           components: rustfmt
       - run: cargo fmt --all --check
 
@@ -222,11 +226,12 @@ jobs:
     env:
       SQLX_OFFLINE: true
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
         with:
+          toolchain: 1.97.1
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Test crypto without workspace feature unification
         run: cargo test --locked -p rustshare-crypto --lib
       - name: Test infrastructure EML parser regressions
@@ -241,9 +246,11 @@ jobs:
     env:
       SQLX_OFFLINE: true
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.97.1
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          toolchain: 1.97.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Verify generated OpenAPI spec is fresh
         run: cargo test -p rustshare-server --test openapi_export_test
 
@@ -270,9 +277,11 @@ jobs:
       POSTGRES_PASSWORD: ${{ needs.generate-secrets.outputs.pg_password }}
       DATABASE_URL: postgres://postgres:${{ needs.generate-secrets.outputs.pg_password }}@localhost:5432/postgres
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.97.1
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          toolchain: 1.97.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Install sqlx-cli
         run: cargo install sqlx-cli --version 0.8.6 --features postgres --locked
       - name: Run migrations
@@ -301,11 +310,13 @@ jobs:
       DATABASE_URL: postgres://postgres:${{ needs.generate-secrets.outputs.pg_password }}@localhost:5432/postgres
       BASE_MIGRATION_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@1.97.1
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          toolchain: 1.97.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Install sqlx-cli
         run: cargo install sqlx-cli --version 0.8.6 --features postgres --locked
       - name: Apply the baseline to an empty database
@@ -343,17 +354,21 @@ jobs:
     env:
       SQLX_OFFLINE: true
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.97.1
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          toolchain: 1.97.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --workspace --release --all-features
 
   cargo-deny:
     name: Cargo Deny
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          toolchain: 1.97.1
       - run: cargo install cargo-deny --version 0.22.3 --locked
       - run: cargo deny --manifest-path Cargo.toml --all-features check
 
@@ -379,9 +394,11 @@ jobs:
       POSTGRES_PASSWORD: ${{ needs.generate-secrets.outputs.pg_password }}
       DATABASE_URL: postgres://postgres:${{ needs.generate-secrets.outputs.pg_password }}@localhost:5432/postgres
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.97.1
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          toolchain: 1.97.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Install sqlx-cli
         run: cargo install sqlx-cli --version 0.8.6 --features postgres --locked
       - name: Run migrations
@@ -415,12 +432,16 @@ jobs:
       POSTGRES_PASSWORD: ${{ needs.generate-secrets.outputs.pg_password }}
       DATABASE_URL: postgres://postgres:${{ needs.generate-secrets.outputs.pg_password }}@localhost:5432/postgres
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.97.1
-      - uses: Swatinem/rust-cache@v2
+        uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          toolchain: 1.97.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cargo-llvm-cov
+        uses: taiki-e/install-action@5683bd45fdac4538ff45e32e352f469334b5c07c # cargo-llvm-cov
+        with:
+          tool: cargo-llvm-cov
       - name: Install sqlx-cli
         run: cargo install sqlx-cli --version 0.8.6 --features postgres --locked
       - name: Run migrations
@@ -430,12 +451,12 @@ jobs:
         # The timing-attack test needs the local Postgres service started above.
         run: cargo llvm-cov --all-features --workspace --lib --lcov --output-path lcov.info
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v7
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7
         with:
           files: lcov.info
           fail_ci_if_error: false
       - name: Upload coverage artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: coverage-report
           path: lcov.info
