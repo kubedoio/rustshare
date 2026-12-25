@@ -29,6 +29,10 @@ All notable changes to this project will be documented in this file.
 - Tighten `scripts/pre-flight.sh` secret handling: `.env` is created and re-tightened to mode 0600 after every generated write, and `.env.backup.*` copies are chmod 600 as well, so deployment secrets are never left world-readable.
 - Add a DB-backed integration test asserting that failed-login lockout engages through a trusted proxy, pinning the #643 rate-limit/lockout behavior against regressions.
 - Fix public folder shares failing to load contents with the default relative API base URL.
+- Bound readiness dependency probes with concurrent 1.5s timeouts so `/health/ready` completes within the native healthcheck client budget even when dependencies stall.
+- Register and run previously orphaned conflict-detection, folder-cascade, version-restore, and WebSocket integration test suites in CI, and run ordinary non-ignored workspace tests plus isolated sole-admin recovery tests.
+- Align CI `sqlx-cli` with the workspace `sqlx` 0.8.6 version, digest-pin the CI PostgreSQL service, run `Test` and `SQLx Prepare Check` on pull requests, and guard against CI jobs skipping pull requests.
+- Pin all third-party GitHub Actions references to commit SHAs and enforce pinning and required `rust-toolchain` / `cargo-llvm-cov` inputs in the `Format` check.
 
 - Bump `serde_json` to 1.0.157 to address RUSTSEC-2026-0649 (deserializing `RawValue` from a `Map` could produce content that is not a single valid JSON value) and RUSTSEC-2026-0650 (crafted `RawValue` input could bypass the nesting limit and overflow the stack).
 - Enforce prerelease status for alpha publications across both the tag-driven release workflow and the one-shot alpha publication workflow, re-asserting non-latest publication and verifying `isPrerelease` afterwards.
