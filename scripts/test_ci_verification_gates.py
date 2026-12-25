@@ -144,8 +144,9 @@ class CiVerificationGates(unittest.TestCase):
         for expected in (
             "rustshare_test_sole_admin_recovery",
             "sqlx migrate run --source backend/migrations",
-            "cargo test -p rustshare-storage --lib admin_recovery_increments_credential_version",
+            "cargo test -p rustshare-storage --lib metadata::tests::admin_recovery_increments_credential_version",
             "--ignored",
+            "--exact",
             "isolated_url",
         ):
             self.assertIn(expected, isolated_run)

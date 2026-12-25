@@ -354,7 +354,7 @@ jobs:
           isolated_url="${DATABASE_URL%/*}/${isolated_db}"
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS ${isolated_db}" -c "CREATE DATABASE ${isolated_db}"
           DATABASE_URL="$isolated_url" sqlx migrate run --source backend/migrations
-          DATABASE_URL="$isolated_url" cargo test -p rustshare-storage --lib admin_recovery_increments_credential_version -- --ignored --exact --test-threads=1
+          DATABASE_URL="$isolated_url" cargo test -p rustshare-storage --lib metadata::tests::admin_recovery_increments_credential_version -- --ignored --exact --test-threads=1
 
       - name: Memory source audit integration tests (default features)
         env:
