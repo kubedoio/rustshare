@@ -82,10 +82,9 @@ def check(root: Path) -> list[str]:
     ).decode().split("\0")
     # shortcut: explicit selectors only, extend checks/fixtures for new build syntax.
     action_selector = r"dtolnay/rust-toolchain@([^\s#\"'{}\[\],]+)"
-    toolchain_selector = r"\btoolchain[\"']?\s*:\s*[\"']?([^\s#\"'{}\[\],]+)"
     selectors = (
         action_selector,
-        toolchain_selector,
+        r"\btoolchain[\"']?\s*:\s*[\"']?([^\s#\"'{}\[\],]+)",
         r"\b(?:cargo|cross|rustc|rustfmt|clippy-driver)\s+\+([^\s;\\]+)",
         r"\b(?:RUSTUP_TOOLCHAIN|RUST_TOOLCHAIN|RUST_VERSION)(?:[\"']?\s*[:=]\s*|\s+)([^\s;\\]+)",
         r"\brustup\s+(?:toolchain\s+(?:install|link)|default|override\s+set|run)\s+([^\s;\\]+)",
@@ -103,8 +102,7 @@ def check(root: Path) -> list[str]:
             continue
         continued_image = False
         untagged_rust = r"(?:(?:docker.io|index.docker.io)/)?(?:library/)?rust(?=[\s\"'@},\]]|$)"
-        lines = list(logical_lines((root / path).read_text()))
-        for number, line in lines:
+        for number, line in logical_lines((root / path).read_text()):
             if workflow:
                 for flags in re.findall(
                     r"\bcargo(?:\s+\+[^\s]+)?\s+install\b([^;&|]*)",

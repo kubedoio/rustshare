@@ -8,7 +8,6 @@ from pathlib import Path
 
 
 SCRIPT = Path(__file__).with_name("check_rust_toolchain.py")
-ACTION_PINS_SCRIPT = Path(__file__).with_name("check_action_pins.py")
 BASE = {
     "rust-toolchain.toml": '[toolchain]\nchannel = "1.97.1"\n',
     "Cargo.toml": '[workspace.package]\nrust-version = "1.95.0"\n',
@@ -19,9 +18,7 @@ BASE = {
 
 
 class ToolchainPolicyTests(unittest.TestCase):
-    def run_fixture(
-        self, replacements: dict[str, str], script: Path = SCRIPT
-    ) -> subprocess.CompletedProcess:
+    def run_fixture(self, replacements: dict[str, str]) -> subprocess.CompletedProcess:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             subprocess.run(["git", "init", "-q", directory], check=True)
@@ -30,7 +27,7 @@ class ToolchainPolicyTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content)
             return subprocess.run(
-                ["python3", str(script), "--root", directory],
+                ["python3", str(SCRIPT), "--root", directory],
                 text=True,
                 capture_output=True,
                 check=False,
@@ -62,22 +59,6 @@ class ToolchainPolicyTests(unittest.TestCase):
             with self.subTest(fixture=label):
                 result = self.run_fixture({name: content})
                 self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_missing_toolchain_is_rejected_by_combined_guards(self) -> None:
-        sha = "0" * 40
-        fixtures = {
-            "missing compiler": f"steps:\n  - uses: dtolnay/rust-toolchain@{sha}\n",
-            "block scalar decoy": f"steps:\n  - uses: dtolnay/rust-toolchain@{sha}\n    run: |\n      echo toolchain: 1.97.1\n",
-            "following step decoy": f"steps:\n  - uses: dtolnay/rust-toolchain@{sha}\n  - id: next\n    with:\n      toolchain: 1.97.1\n",
-        }
-        for label, workflow in fixtures.items():
-            with self.subTest(fixture=label):
-                replacement = {".github/workflows/build.yml": workflow}
-                version_result = self.run_fixture(replacement)
-                self.assertEqual(version_result.returncode, 0, version_result.stderr)
-                pins_result = self.run_fixture(replacement, ACTION_PINS_SCRIPT)
-                self.assertNotEqual(pins_result.returncode, 0, pins_result.stdout)
-                self.assertIn("requires with.toolchain", pins_result.stderr)
 
     def test_negative_selector_fixtures_fail(self) -> None:
         fixtures = {

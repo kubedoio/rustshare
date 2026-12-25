@@ -29,13 +29,25 @@ def workflow(step_body):
 
 
 class ActionPinGuardTests(unittest.TestCase):
-    def check_fixture(self, step_body):
+    def check_workflow(self, text):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             workflows = root / ".github" / "workflows"
             workflows.mkdir(parents=True)
-            (workflows / "workflow.yml").write_text(workflow(step_body))
+            (workflows / "workflow.yml").write_text(text)
             return guard.check_root(root)
+
+    def check_fixture(self, step_body):
+        return self.check_workflow(workflow(step_body))
+
+    def check_flow(self, mapping):
+        return self.check_workflow(
+            "name: test\n"
+            "on: push\n"
+            "jobs:\n"
+            "  test:\n"
+            f"    steps: [{{{mapping}}}]\n"
+        )
 
     def test_guard_self_test_passes(self):
         result = subprocess.run(
@@ -63,6 +75,14 @@ class ActionPinGuardTests(unittest.TestCase):
         )
         self.assertTrue(any("toolchain" in error for error in errors), errors)
 
+        errors = self.check_fixture(
+            f"      - uses: dtolnay/rust-toolchain@{SHA}\n"
+            "      - id: next\n"
+            "        with:\n"
+            "          toolchain: 1.97.1\n"
+        )
+        self.assertTrue(any("toolchain" in error for error in errors), errors)
+
         errors = self.check_fixture(f"      - uses: taiki-e/install-action@{SHA}\n")
         self.assertTrue(any("with.tool" in error for error in errors), errors)
 
@@ -74,6 +94,83 @@ class ActionPinGuardTests(unittest.TestCase):
             f"      - uses: taiki-e/install-action@{SHA}\n"
             "        with:\n"
             "          tool: cargo-llvm-cov\n"
+        )
+        self.assertEqual(errors, [])
+
+    def test_job_level_reusable_workflows_are_checked_exactly_once(self):
+        errors = self.check_workflow(
+            "name: test\n"
+            "on: push\n"
+            "jobs:\n"
+            "  call:\n"
+            "    uses: owner/repo/.github/workflows/test.yml@main\n"
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("non-SHA uses: owner/repo/.github/workflows/test.yml@main", errors[0])
+
+        for value in (
+            f"owner/repo/.github/workflows/test.yml@{SHA}",
+            f'"owner/repo/.github/workflows/test.yml@{SHA}" # pinned',
+            "./.github/workflows/test.yml",
+        ):
+            with self.subTest(value=value):
+                errors = self.check_workflow(
+                    "name: test\n"
+                    "on: push\n"
+                    "jobs:\n"
+                    "  call:\n"
+                    f"    uses: {value}\n"
+                )
+                self.assertEqual(errors, [])
+
+    def test_flow_step_uses_are_checked_exactly_once(self):
+        for mapping in (
+            "uses: actions/checkout@v7",
+            '"uses": "actions/checkout@v7"',
+        ):
+            with self.subTest(mapping=mapping):
+                errors = self.check_flow(mapping)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("non-SHA uses: actions/checkout@v7", errors[0])
+
+        for mapping in (
+            f"uses: actions/checkout@{SHA}",
+            f'"uses": "actions/checkout@{SHA}"',
+            "uses: ./local-action",
+            "uses: docker://alpine:3.22",
+        ):
+            with self.subTest(mapping=mapping):
+                self.assertEqual(self.check_flow(mapping), [])
+
+    def test_flow_steps_require_action_inputs(self):
+        for mapping in (
+            f"uses: dtolnay/rust-toolchain@{SHA}",
+            f"uses: dtolnay/rust-toolchain@{SHA}, with: {{toolchain: ''}}",
+            f'"uses": "dtolnay/rust-toolchain@{SHA}", "with": {{"toolchain": ""}}',
+            f"uses: taiki-e/install-action@{SHA}",
+            f"uses: taiki-e/install-action@{SHA}, with: {{tool: ''}}",
+        ):
+            with self.subTest(mapping=mapping):
+                errors = self.check_flow(mapping)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("requires with.", errors[0])
+
+        for mapping in (
+            f'uses: dtolnay/rust-toolchain@{SHA}, with: {{toolchain: "1.97.1"}}',
+            f'uses: taiki-e/install-action@{SHA}, with: {{tool: "cargo-llvm-cov"}}',
+        ):
+            with self.subTest(mapping=mapping):
+                self.assertEqual(self.check_flow(mapping), [])
+
+    def test_run_scripts_and_comments_do_not_create_flow_action_uses(self):
+        errors = self.check_fixture(
+            "      - run: echo '{uses: foo@v7}'\n"
+            '      - run: echo "{uses: bar@v8}"\n'
+            "      # {uses: commented@v9}\n"
+            "      - name: Literal script\n"
+            "        run: |\n"
+            "          uses: fake@tag\n"
+            "          echo '{uses: also-fake@v10}'\n"
         )
         self.assertEqual(errors, [])
 
@@ -210,6 +307,34 @@ class ActionPinGuardTests(unittest.TestCase):
                     for job in (data.get("jobs") or {}).values()
                 )
                 self.assertEqual(len(guard.split_steps(text)), expected)
+
+    @unittest.skipIf(yaml is None, "PyYAML is unavailable")
+    def test_all_workflow_uses_match_pyyaml_recursive_walk(self):
+        workflows = sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
+        self.assertEqual(len(workflows), 17)
+        expected = []
+        actual = []
+
+        def collect_uses(node):
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if key == "uses" and isinstance(value, str):
+                        expected.append(value)
+                    else:
+                        collect_uses(value)
+            elif isinstance(node, list):
+                for value in node:
+                    collect_uses(value)
+
+        for path in workflows:
+            text = path.read_text()
+            collect_uses(yaml.safe_load(text))
+            actual.extend(
+                value
+                for _, value, _ in guard.iter_uses(text)
+                if not value.startswith(("./", "docker://"))
+            )
+        self.assertEqual(actual, expected)
 
     def test_controller_scope_15_workflows_have_no_non_sha_uses(self):
         workflows = sorted(

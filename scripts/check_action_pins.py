@@ -9,7 +9,9 @@ from pathlib import Path
 
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-USES_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)")
+USES_RE = re.compile(r"^\s*(?:-\s+)?[\"']?uses[\"']?\s*:\s*(.+)$")
+FLOW_USES_RE = re.compile(r"[{,]\s*[\"']?uses[\"']?\s*:\s*([^,}\]]+)")
+FLOW_INPUT_RE = re.compile(r"[{,]\s*[\"']?(toolchain|tool)[\"']?\s*:\s*([^,}\]]+)")
 STEPS_RE = re.compile(r"^([ \t]*)steps:[ \t]*(?:#.*)?$")
 WITH_RE = re.compile(r"^([ \t]*)with:[ \t]*(?:#.*)?$")
 KEY_RE = re.compile(r"^([ \t]*)([A-Za-z_][A-Za-z0-9_-]*):[ \t]*(.*)$")
@@ -118,30 +120,74 @@ def with_values(step_text):
     return {}
 
 
+def flow_mapping(line, position):
+    openings = []
+    for index, character in enumerate(line[:position]):
+        if character == "{":
+            openings.append(index)
+        elif character == "}" and openings:
+            openings.pop()
+    start = openings[-1]
+    depth = 0
+    for index in range(start, len(line)):
+        if line[index] == "{":
+            depth += 1
+        elif line[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return line[start : index + 1]
+    return line[start:]
+
+
+def iter_uses(text):
+    lines = text.splitlines()
+    step_inputs = {}
+    for step in split_steps(text):
+        values = with_values(step.text)
+        for offset in range(len(step.text.splitlines())):
+            step_inputs[step.line + offset] = values
+
+    for index, line in iter_code_lines(lines):
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        match = USES_RE.match(line)
+        if match:
+            yield index, normalize_scalar(match.group(1)), step_inputs.get(index)
+            continue
+        if stripped.startswith(("run:", "- run:")):
+            continue
+        for match in FLOW_USES_RE.finditer(line):
+            mapping = flow_mapping(line, match.start(1))
+            values = {
+                key: normalize_scalar(value)
+                for key, value in FLOW_INPUT_RE.findall(mapping)
+            }
+            yield index, normalize_scalar(match.group(1)), values
+
+
 def check_files(paths):
     errors = []
     for path in sorted(paths):
-        text = path.read_text()
-        for step in split_steps(text):
-            for offset, line in iter_code_lines(step.text.splitlines()):
-                match = USES_RE.match(line)
-                if not match:
-                    continue
-                value = match.group(1)
-                if value.startswith("./") or value.startswith("docker://"):
-                    continue
-                action, separator, ref = value.partition("@")
-                ref = ref.split("#", 1)[0]
-                location = f"{path}:{step.line + offset + 1}"
-                if not separator or not SHA_RE.fullmatch(ref):
-                    errors.append(f"{location} non-SHA uses: {value}")
-                values = with_values(step.text)
-                if action.startswith("dtolnay/rust-toolchain") and not values.get(
-                    "toolchain"
-                ):
-                    errors.append(f"{location} dtolnay/rust-toolchain requires with.toolchain")
-                if action.startswith("taiki-e/install-action") and not values.get("tool"):
-                    errors.append(f"{location} taiki-e/install-action requires with.tool")
+        for index, value, values in iter_uses(path.read_text()):
+            if value.startswith("./") or value.startswith("docker://"):
+                continue
+            action, separator, ref = value.partition("@")
+            location = f"{path}:{index + 1}"
+            if not separator or not SHA_RE.fullmatch(ref):
+                errors.append(f"{location} non-SHA uses: {value}")
+            if (
+                values is not None
+                and action.startswith("dtolnay/rust-toolchain")
+                and not values.get("toolchain")
+            ):
+                errors.append(f"{location} dtolnay/rust-toolchain requires with.toolchain")
+            if (
+                values is not None
+                and action.startswith("taiki-e/install-action")
+                and not values.get("tool")
+            ):
+                errors.append(f"{location} taiki-e/install-action requires with.tool")
     return errors
 
 

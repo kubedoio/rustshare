@@ -397,4 +397,3 @@ Stage explicit files (all modified `.github/workflows/*.yml`, `scripts/check_act
    - Frontend unchanged by Phase 2 (`git diff origin/main -- frontend/` empty expected — verify and state so; if empty, no frontend rebuild needed beyond noting unchanged from green `main`).
    - Confirm all commits DCO-signed and `git status` clean; confirm root checkout `/srv/data01/projects/rustshare` `HEAD` and `git status --porcelain` and `git diff` identical to pre-Phase-2 fingerprints (save fingerprints to `/tmp` at start and `cmp` at end, then clean `/tmp` files).
    - Keep integration branch and worktree for inspection (report branch name, worktree path, HEAD SHA, commit list); remove any temporary task worktrees after cherry-picking. Do NOT push/open PR without next user instruction.
-

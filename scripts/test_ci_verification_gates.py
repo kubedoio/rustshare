@@ -125,9 +125,22 @@ class CiVerificationGates(unittest.TestCase):
 
     def test_format_job_runs_new_guards(self):
         run_text = self.job_text("ci.yml", "fmt")
-        self.assertIn("python3 scripts/check_registered_tests.py", run_text)
-        self.assertIn("--self-test", run_text)
-        self.assertIn("test_ci_verification_gates.py", run_text)
+        commands = (
+            "python3 scripts/check_rust_toolchain.py",
+            "python3 -m unittest discover -s scripts -p 'test_check_rust_toolchain.py'",
+            "python3 scripts/check_registered_tests.py",
+            "python3 scripts/check_registered_tests.py --self-test",
+            "python3 -m unittest discover -s scripts -p 'test_ci_verification_gates.py'",
+            "python3 scripts/check_action_pins.py",
+            "python3 scripts/check_action_pins.py --self-test",
+            "python3 -m unittest discover -s scripts -p 'test_check_action_pins.py'",
+        )
+        for cmd in commands:
+            with self.subTest(command=cmd):
+                self.assertIsNotNone(
+                    re.search(rf"(?m)^[ \t]*{re.escape(cmd)}[ \t]*$", run_text),
+                    cmd,
+                )
 
 
 if __name__ == "__main__":
