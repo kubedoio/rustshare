@@ -260,16 +260,12 @@ def iter_uses(text):
     masked_text = "\n".join(code_lines.get(index, "") for index in range(len(lines)))
     mappings = flow_mappings(masked_text)
     found = []
-    seen = set()
 
     for start, end, raw in sorted(mappings):
         values = flow_entries(raw)
         if "uses" not in values:
             continue
         value = parse_scalar(values["uses"])
-        if (start, value) in seen:
-            continue
-        seen.add((start, value))
         with_value = values.get("with", "")
         inputs = (
             flow_input_values(with_value)
@@ -302,9 +298,7 @@ def iter_uses(text):
         if any(start <= position < end for start, end, _ in mappings):
             continue
         value = parse_scalar(match.group(1))
-        if (position, value) not in seen:
-            seen.add((position, value))
-            found.append((index, value, step_inputs.get(index)))
+        found.append((index, value, step_inputs.get(index)))
 
     yield from sorted(found, key=lambda item: item[0])
 
