@@ -1362,9 +1362,9 @@ mod tests {
     fn bootstrap_password_file_is_written_with_restrictive_permissions() {
         let dir = tempfile::tempdir().expect("create temp dir");
         let path = dir.path().join("bootstrap-password.txt");
-        let password = "super-secret-generated-password-12345";
+        let password = uuid::Uuid::new_v4().to_string();
 
-        write_bootstrap_password_file(&path, password).expect("write password file");
+        write_bootstrap_password_file(&path, &password).expect("write password file");
 
         let contents = std::fs::read_to_string(&path).expect("read password file");
         assert_eq!(
@@ -1393,8 +1393,8 @@ mod tests {
         let path = dir.path().join("bootstrap-password.txt");
         std::fs::write(&path, "old-password").expect("write old password");
 
-        let new_password = "new-super-secret-password";
-        write_bootstrap_password_file(&path, new_password).expect("write password file");
+        let new_password = uuid::Uuid::new_v4().to_string();
+        write_bootstrap_password_file(&path, &new_password).expect("write password file");
 
         let contents = std::fs::read_to_string(&path).expect("read password file");
         assert_eq!(contents, new_password);

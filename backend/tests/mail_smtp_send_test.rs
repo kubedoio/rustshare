@@ -42,7 +42,7 @@ async fn test_smtp_settings_crud_and_isolation() {
             "imap.a.com".to_string(),
             993,
             "usera@a.com".to_string(),
-            "passa".to_string(),
+            Uuid::new_v4().to_string(),
             MailTlsMode::Tls,
         )
         .await
@@ -57,7 +57,7 @@ async fn test_smtp_settings_crud_and_isolation() {
             "imap.b.com".to_string(),
             993,
             "userb".to_string(),
-            "passb".to_string(),
+            Uuid::new_v4().to_string(),
             MailTlsMode::Tls,
         )
         .await
@@ -238,7 +238,7 @@ async fn test_outbound_mail_send_flow() {
             "127.0.0.1".to_string(),
             993,
             "sender@example.com".to_string(),
-            "imappass".to_string(),
+            Uuid::new_v4().to_string(),
             MailTlsMode::Tls,
         )
         .await
@@ -405,7 +405,7 @@ async fn stale_pending_send_claim_is_reclaimed() {
             "127.0.0.1".to_string(),
             993,
             "sender@example.com".to_string(),
-            "imappass".to_string(),
+            Uuid::new_v4().to_string(),
             MailTlsMode::Tls,
         )
         .await
