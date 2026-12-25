@@ -546,8 +546,8 @@ pub(crate) mod tests {
         let metadata_store = MetadataStore::new(pool.clone());
 
         let email = format!("shared_{}@example.com", uuid::Uuid::new_v4());
-        let password = "tenant_scoped_password";
-        let hash = PasswordHasher::hash(password).unwrap();
+        let password = uuid::Uuid::new_v4().to_string();
+        let hash = PasswordHasher::hash(&password).unwrap();
 
         let tenant_a = uuid::Uuid::new_v4();
         let tenant_b = uuid::Uuid::new_v4();
@@ -577,8 +577,8 @@ pub(crate) mod tests {
         let metadata_store = MetadataStore::new(pool.clone());
 
         let email = format!("legacy_{}@example.com", uuid::Uuid::new_v4());
-        let password = "legacy_password";
-        let hash = PasswordHasher::hash(password).unwrap();
+        let password = uuid::Uuid::new_v4().to_string();
+        let hash = PasswordHasher::hash(&password).unwrap();
         let tenant_id = uuid::Uuid::new_v4();
 
         let user_id = insert_test_user(&pool, &email, &hash, tenant_id).await;
@@ -603,8 +603,8 @@ pub(crate) mod tests {
         let metadata_store = MetadataStore::new(pool.clone());
 
         let email = format!("scoped_{}@example.com", uuid::Uuid::new_v4());
-        let password = "scoped_password";
-        let hash = PasswordHasher::hash(password).unwrap();
+        let password = uuid::Uuid::new_v4().to_string();
+        let hash = PasswordHasher::hash(&password).unwrap();
 
         let user_tenant = uuid::Uuid::new_v4();
         let other_tenant = uuid::Uuid::new_v4();
@@ -633,8 +633,8 @@ pub(crate) mod tests {
         let metadata_store = MetadataStore::new(pool.clone());
 
         let email = format!("ambiguous_{}@example.com", uuid::Uuid::new_v4());
-        let password = "ambiguous_password";
-        let hash = PasswordHasher::hash(password).unwrap();
+        let password = uuid::Uuid::new_v4().to_string();
+        let hash = PasswordHasher::hash(&password).unwrap();
 
         let tenant_a = uuid::Uuid::new_v4();
         let tenant_b = uuid::Uuid::new_v4();
@@ -664,8 +664,8 @@ pub(crate) mod tests {
         let pool = test_db_pool().await;
         let metadata_store = MetadataStore::new(pool.clone());
 
-        let password = "ambiguous_case_password";
-        let hash = PasswordHasher::hash(password).unwrap();
+        let password = uuid::Uuid::new_v4().to_string();
+        let hash = PasswordHasher::hash(&password).unwrap();
 
         let tenant_a = uuid::Uuid::new_v4();
         let tenant_b = uuid::Uuid::new_v4();
@@ -703,8 +703,8 @@ pub(crate) mod tests {
         let run_id = uuid::Uuid::new_v4();
         let canonical_email = format!("Mixed.Case_{run_id}@Example.COM");
         let login_email = format!("mixed.case_{run_id}@example.com");
-        let password = "case_insensitive_password";
-        let hash = PasswordHasher::hash(password).unwrap();
+        let password = uuid::Uuid::new_v4().to_string();
+        let hash = PasswordHasher::hash(&password).unwrap();
         let tenant_id = uuid::Uuid::new_v4();
 
         let user_id = insert_test_user(&pool, &canonical_email, &hash, tenant_id).await;
@@ -729,8 +729,8 @@ pub(crate) mod tests {
         let metadata_store = MetadataStore::new(pool.clone());
 
         // Create a test user with a real Argon2 hash.
-        let correct_password = "correct_password_123";
-        let hash = PasswordHasher::hash(correct_password).unwrap();
+        let correct_password = uuid::Uuid::new_v4().to_string();
+        let hash = PasswordHasher::hash(&correct_password).unwrap();
         let existing_email = format!("timing_{}@example.com", uuid::Uuid::new_v4());
         let user_id = insert_test_user(&pool, &existing_email, &hash, uuid::Uuid::nil()).await;
 
@@ -741,10 +741,11 @@ pub(crate) mod tests {
 
         // Measure non-existent email branch.
         let mut non_existent_times = Vec::with_capacity(10);
+        let wrong_password = uuid::Uuid::new_v4().to_string();
         for _ in 0..10 {
             let req = LoginRequest {
                 email: non_existent_email.clone(),
-                password: "wrong_password".to_string(),
+                password: wrong_password.clone(),
                 tenant_id: None,
             };
             let start = Instant::now();
@@ -757,7 +758,7 @@ pub(crate) mod tests {
         for _ in 0..10 {
             let req = LoginRequest {
                 email: existing_email.clone(),
-                password: "wrong_password".to_string(),
+                password: wrong_password.clone(),
                 tenant_id: None,
             };
             let start = Instant::now();
