@@ -17,6 +17,10 @@ PINNED_POSTGRES = (
 )
 
 
+def job_allows_pull_request(condition: str | None) -> bool:
+    return condition is None or condition.strip() in ("", "true")
+
+
 class CiVerificationGates(unittest.TestCase):
     def workflow_text(self, name: str) -> str:
         return (ROOT / ".github/workflows" / name).read_text()
@@ -96,16 +100,29 @@ class CiVerificationGates(unittest.TestCase):
             self.assertNotIn("docker run", job_text)
             self.assertNotIn("sleep 5", job_text)
 
+    def test_job_allows_pull_request_accepts_unconditional_jobs(self):
+        for condition in (None, "", "true"):
+            with self.subTest(condition=condition):
+                self.assertTrue(job_allows_pull_request(condition))
+
+    def test_job_allows_pull_request_rejects_event_exclusions(self):
+        for condition in (
+            "github.event_name == 'push'",
+            "github.event_name != 'pull_request'",
+        ):
+            with self.subTest(condition=condition):
+                self.assertFalse(job_allows_pull_request(condition))
+
     def test_test_and_sqlx_prepare_jobs_run_on_pull_requests(self):
         jobs = self.jobs("ci.yml")
         for job_name in ("test", "sqlx-check"):
             if jobs is not None:
-                condition = jobs[job_name].get("if") or ""
+                condition = jobs[job_name].get("if")
             else:
                 job_text = self.job_text("ci.yml", job_name)
                 match = re.search(r"(?m)^    if:\s*(.*)$", job_text)
-                condition = match.group(1) if match else ""
-            self.assertNotIn("!= 'pull_request'", condition, job_name)
+                condition = match.group(1) if match else None
+            self.assertTrue(job_allows_pull_request(condition), job_name)
 
     def test_integration_runs_non_ignored_and_isolated_sole_admin_steps(self):
         jobs = self.jobs("integration-tests.yml")
