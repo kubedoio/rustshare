@@ -41,8 +41,14 @@ async fn imap_selected_import_creates_job_and_imports_messages() {
     }
     let imap_username =
         std::env::var("IMAP_TEST_USERNAME").unwrap_or_else(|_| "user@localhost".to_string());
-    let imap_password =
-        std::env::var("IMAP_TEST_PASSWORD").unwrap_or_else(|_| "password".to_string());
+    let imap_password = match std::env::var("IMAP_TEST_PASSWORD") {
+        Ok(password) => password,
+        Err(error) => {
+            cleanup_user(&ctx.pool, user.id).await;
+            cleanup_tenant(&ctx.pool, tenant_id).await;
+            panic!("IMAP_TEST_PASSWORD must be set when IMAP_TEST_HOST is configured: {error}");
+        }
+    };
 
     let mail_service = ctx.mail_service();
 

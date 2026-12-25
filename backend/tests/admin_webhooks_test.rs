@@ -197,11 +197,11 @@ async fn test_update_webhook_events() {
 /// — that requires a live server and is outside the scope of DB integration tests.
 #[tokio::test]
 async fn test_webhook_hmac_signature_computation() {
-    // Known test vector
-    let key = b"test-secret";
+    // Use a per-run key while checking deterministic HMAC behavior.
+    let key = Uuid::new_v4().to_string();
     let body = r#"{"event":"ping","timestamp":1234567890}"#;
 
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC init");
+    let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).expect("HMAC init");
     mac.update(body.as_bytes());
     let result = mac.finalize().into_bytes();
     let hex_sig = hex::encode(result);
@@ -218,7 +218,7 @@ async fn test_webhook_hmac_signature_computation() {
     );
 
     // Recomputing with the same key + body must produce the same signature (deterministic)
-    let mut mac2 = Hmac::<Sha256>::new_from_slice(key).expect("HMAC init 2");
+    let mut mac2 = Hmac::<Sha256>::new_from_slice(key.as_bytes()).expect("HMAC init 2");
     mac2.update(body.as_bytes());
     let hex_sig2 = hex::encode(mac2.finalize().into_bytes());
     assert_eq!(
@@ -228,7 +228,7 @@ async fn test_webhook_hmac_signature_computation() {
 
     // A different body must produce a different signature
     let body2 = r#"{"event":"ping","timestamp":9999999999}"#;
-    let mut mac3 = Hmac::<Sha256>::new_from_slice(key).expect("HMAC init 3");
+    let mut mac3 = Hmac::<Sha256>::new_from_slice(key.as_bytes()).expect("HMAC init 3");
     mac3.update(body2.as_bytes());
     let hex_sig3 = hex::encode(mac3.finalize().into_bytes());
     assert_ne!(

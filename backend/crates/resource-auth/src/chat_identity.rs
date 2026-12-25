@@ -688,13 +688,9 @@ mod tests {
             now,
             Duration::minutes(1),
         );
+        let wrong_nonce = Uuid::new_v4().to_string();
         assert_eq!(
-            wrong_challenge.verify_and_consume(
-                tenant,
-                principal,
-                &proof(&keys, "wrong-challenge"),
-                now
-            ),
+            wrong_challenge.verify_and_consume(tenant, principal, &proof(&keys, &wrong_nonce), now),
             Err(BindingError::ChallengeMismatch)
         );
         let mut tampered = BindingChallenge::issue(

@@ -27,7 +27,7 @@ async fn archive_job_lifecycle_create_cancel_delete() {
             "imap.example.com".to_string(),
             993,
             "user".to_string(),
-            "pass".to_string(),
+            Uuid::new_v4().to_string(),
             MailTlsMode::Tls,
         )
         .await
@@ -194,7 +194,7 @@ async fn archive_job_processes_with_mock_imap() {
             "imap.example.com".to_string(),
             993,
             "user".to_string(),
-            "pass".to_string(),
+            Uuid::new_v4().to_string(),
             MailTlsMode::Tls,
         )
         .await
@@ -292,7 +292,7 @@ async fn archive_job_uidvalidity_reset_reimports() {
             "imap.example.com".to_string(),
             993,
             "user".to_string(),
-            "pass".to_string(),
+            Uuid::new_v4().to_string(),
             MailTlsMode::Tls,
         )
         .await
@@ -394,7 +394,7 @@ async fn archive_job_retention_soft_deletes_old_messages() {
             "imap.example.com".to_string(),
             993,
             "user".to_string(),
-            "pass".to_string(),
+            Uuid::new_v4().to_string(),
             MailTlsMode::Tls,
         )
         .await
@@ -533,7 +533,7 @@ async fn archive_job_watermark_stops_at_first_failure() {
             "imap.example.com".to_string(),
             993,
             "user".to_string(),
-            "pass".to_string(),
+            Uuid::new_v4().to_string(),
             MailTlsMode::Tls,
         )
         .await
@@ -615,7 +615,7 @@ async fn archive_job_reclaims_incomplete_row() {
             "imap.example.com".to_string(),
             993,
             "user".to_string(),
-            "pass".to_string(),
+            Uuid::new_v4().to_string(),
             MailTlsMode::Tls,
         )
         .await
@@ -710,7 +710,7 @@ async fn archive_job_watermark_advances_across_gaps() {
             "imap.example.com".to_string(),
             993,
             "user".to_string(),
-            "pass".to_string(),
+            Uuid::new_v4().to_string(),
             MailTlsMode::Tls,
         )
         .await
@@ -801,7 +801,7 @@ async fn archive_job_retention_skipped_when_cancelled() {
             "imap.example.com".to_string(),
             993,
             "user".to_string(),
-            "pass".to_string(),
+            Uuid::new_v4().to_string(),
             MailTlsMode::Tls,
         )
         .await
@@ -891,7 +891,7 @@ async fn archive_job_reassigns_ownership_from_deleted_job() {
             "imap.example.com".to_string(),
             993,
             "user".to_string(),
-            "pass".to_string(),
+            Uuid::new_v4().to_string(),
             MailTlsMode::Tls,
         )
         .await
@@ -1000,7 +1000,7 @@ async fn archive_job_delete_cancels_running_job() {
             "imap.example.com".to_string(),
             993,
             "user".to_string(),
-            "pass".to_string(),
+            Uuid::new_v4().to_string(),
             MailTlsMode::Tls,
         )
         .await
@@ -1066,7 +1066,7 @@ async fn archive_job_reassigns_ownership_from_cancelled_job() {
             "imap.example.com".to_string(),
             993,
             "user".to_string(),
-            "pass".to_string(),
+            Uuid::new_v4().to_string(),
             MailTlsMode::Tls,
         )
         .await

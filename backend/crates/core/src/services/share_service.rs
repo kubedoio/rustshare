@@ -2876,6 +2876,7 @@ mod tests {
 
         let share_id = share.id;
         let share_token = share.share_token.clone().unwrap();
+        let new_password = Uuid::new_v4().to_string();
 
         // Verify share is accessible without password
         let session = service
@@ -2886,7 +2887,7 @@ mod tests {
 
         // Update share with password
         service
-            .update_share(share_id, owner_id, Some("newpassword".to_string()), None)
+            .update_share(share_id, owner_id, Some(new_password.clone()), None)
             .await
             .unwrap();
 
@@ -2905,11 +2906,7 @@ mod tests {
 
         // Verify share works with correct password
         let session = service
-            .validate_and_create_session(
-                &share_token,
-                Some("newpassword".to_string()),
-                Some(tenant_id),
-            )
+            .validate_and_create_session(&share_token, Some(new_password), Some(tenant_id))
             .await
             .unwrap();
         assert!(!session.token.is_empty());

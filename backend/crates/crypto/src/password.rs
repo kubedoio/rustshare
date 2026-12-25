@@ -52,25 +52,26 @@ mod tests {
 
     #[test]
     fn test_password_hash_and_verify() {
-        let password = "secure_password_123";
-        let hash = PasswordHasher::hash(password).unwrap();
+        let password = uuid::Uuid::new_v4().to_string();
+        let hash = PasswordHasher::hash(&password).unwrap();
 
-        assert!(PasswordHasher::verify(password, &hash).unwrap());
-        assert!(!PasswordHasher::verify("wrong_password", &hash).unwrap());
+        assert!(PasswordHasher::verify(&password, &hash).unwrap());
+        let wrong_password = uuid::Uuid::new_v4().to_string();
+        assert!(!PasswordHasher::verify(&wrong_password, &hash).unwrap());
     }
 
     #[test]
     fn test_different_hashes_for_same_password() {
-        let password = "test123";
-        let hash1 = PasswordHasher::hash(password).unwrap();
-        let hash2 = PasswordHasher::hash(password).unwrap();
+        let password = uuid::Uuid::new_v4().to_string();
+        let hash1 = PasswordHasher::hash(&password).unwrap();
+        let hash2 = PasswordHasher::hash(&password).unwrap();
 
         // Hashes should be different due to different salts
         assert_ne!(hash1, hash2);
 
         // But both should verify
-        assert!(PasswordHasher::verify(password, &hash1).unwrap());
-        assert!(PasswordHasher::verify(password, &hash2).unwrap());
+        assert!(PasswordHasher::verify(&password, &hash1).unwrap());
+        assert!(PasswordHasher::verify(&password, &hash2).unwrap());
     }
 
     #[test]

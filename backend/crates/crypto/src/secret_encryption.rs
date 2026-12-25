@@ -100,7 +100,7 @@ mod tests {
     use super::*;
 
     fn test_key() -> SecretEncryptionKey {
-        SecretEncryptionKey([0x42u8; 32])
+        SecretEncryptionKey(rand::random())
     }
 
     #[test]
@@ -142,7 +142,8 @@ mod tests {
     #[test]
     fn wrong_key_fails_decryption() {
         let key = test_key();
-        let wrong_key = SecretEncryptionKey([0xFFu8; 32]);
+        let mut wrong_key = key.clone();
+        wrong_key.0[0] ^= 0xFF;
         let encoded = encrypt_secret("secret", &key).unwrap();
         let result = decrypt_secret(&encoded, &wrong_key);
         assert!(result.is_err(), "Decryption with wrong key must fail");
@@ -150,7 +151,7 @@ mod tests {
 
     #[test]
     fn tampered_ciphertext_fails() {
-        let key = SecretEncryptionKey([0x42u8; 32]);
+        let key = test_key();
         let encoded = encrypt_secret("secret", &key).unwrap();
         // Decode, flip a byte in the ciphertext portion (after the 12-byte nonce), re-encode
         let mut raw = STANDARD.decode(&encoded).unwrap();
@@ -176,7 +177,7 @@ mod tests {
 
     #[test]
     fn invalid_base64_fails_with_decode_error() {
-        let key = SecretEncryptionKey([0x42u8; 32]);
+        let key = test_key();
         let result = decrypt_secret("not-valid-base64!!!", &key);
         assert!(matches!(result, Err(EncryptionError::DecodeError)));
     }

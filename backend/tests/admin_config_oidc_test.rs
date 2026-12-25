@@ -451,8 +451,8 @@ async fn oidc_config_update_rolls_back_when_audit_insert_fails() -> TestResult<(
             || bucket.starts_with("rustshare-test_")
     );
 
-    let encryption_key = rustshare_crypto::SecretEncryptionKey::from_bytes([0u8; 32]);
     let state = setup_test_env().await;
+    let encryption_key = state.secret_key.clone();
     let pool = state.db_pool.clone();
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
