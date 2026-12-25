@@ -37,23 +37,25 @@ jobs:
 
     steps:
       - name: Checkout source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       - name: Install Rust 1.97.1
-        uses: dtolnay/rust-toolchain@1.97.1
+        uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          toolchain: 1.97.1
 
       - name: Install Node.js 22.22.2
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22.22.2
 
       - name: Configure Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Install checksum-pinned kind, kubectl, Cilium CLI, and Hubble
         run: sudo scripts/upstream-buzz-poc/cilium/install-ci-tools.sh
@@ -111,7 +113,7 @@ jobs:
 
       - name: Upload sanitized conformance evidence
         if: success()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: managed-chat-history-cilium-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/managed-chat-history-evidence-${{ github.run_id }}-${{ github.run_attempt }}

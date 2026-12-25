@@ -25,8 +25,10 @@ jobs:
   secret-service:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          toolchain: 1.97.1
       - name: Install isolated Secret Service test dependencies
         run: sudo apt-get update && sudo apt-get install --yes gnome-keyring libsecret-tools
       - name: Build Local Text worker
