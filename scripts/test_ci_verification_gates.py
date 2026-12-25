@@ -5,11 +5,6 @@ import re
 import unittest
 from pathlib import Path
 
-try:
-    import yaml
-except ImportError:
-    yaml = None
-
 ROOT = Path(os.environ.get("CI_GATE_ROOT") or Path(__file__).resolve().parents[1])
 PINNED_POSTGRES = (
     "pgvector/pgvector@sha256:"
@@ -24,12 +19,6 @@ def job_allows_pull_request(condition: str | None) -> bool:
 class CiVerificationGates(unittest.TestCase):
     def workflow_text(self, name: str) -> str:
         return (ROOT / ".github/workflows" / name).read_text()
-
-    def jobs(self, name: str):
-        text = self.workflow_text(name)
-        if yaml is not None:
-            return yaml.safe_load(text)["jobs"]
-        return None
 
     def job_text(self, name: str, job_name: str) -> str:
         text = self.workflow_text(name)
@@ -48,12 +37,7 @@ class CiVerificationGates(unittest.TestCase):
         end = start + len(marker) + next_step.start() if next_step else len(job_text)
         return job_text[start:end]
 
-    def named_step(self, jobs, job_name: str, step_name: str):
-        if jobs is not None:
-            steps = jobs[job_name]["steps"]
-            matches = [step for step in steps if step.get("name") == step_name]
-            self.assertEqual(len(matches), 1, step_name)
-            return matches[0]
+    def named_step(self, job_name: str, step_name: str) -> str:
         return self.step_text(self.job_text("integration-tests.yml", job_name), step_name)
 
     def test_all_sqlx_cli_installs_match_locked_sqlx_version(self):
@@ -80,74 +64,42 @@ class CiVerificationGates(unittest.TestCase):
         for image in images:
             self.assertIn("@sha256:", image)
 
-        jobs = self.jobs("ci.yml")
-        if jobs is not None:
-            job = jobs["sqlx-check"]
-            self.assertIn("services", job)
-            self.assertIn("postgres", job["services"])
-            self.assertIn(
-                "pgvector/pgvector@sha256:",
-                job["services"]["postgres"]["image"],
-            )
-            run_steps = [step.get("run", "") for step in job["steps"]]
-            for run in run_steps:
-                self.assertNotIn("docker run", run)
-                self.assertNotIn("sleep 5", run)
-        else:
-            job_text = self.job_text("ci.yml", "sqlx-check")
-            self.assertIn("    services:\n      postgres:\n", job_text)
-            self.assertIn(PINNED_POSTGRES, job_text)
-            self.assertNotIn("docker run", job_text)
-            self.assertNotIn("sleep 5", job_text)
+        job_text = self.job_text("ci.yml", "sqlx-check")
+        self.assertIn("    services:\n      postgres:\n", job_text)
+        self.assertIn(PINNED_POSTGRES, job_text)
+        self.assertNotIn("docker run", job_text)
+        self.assertNotIn("sleep 5", job_text)
 
-    def test_job_allows_pull_request_accepts_unconditional_jobs(self):
-        for condition in (None, "", "true"):
+    def test_job_allows_pull_request(self):
+        conditions = (
+            (None, True),
+            ("", True),
+            ("true", True),
+            ("github.event_name == 'push'", False),
+            ("github.event_name != 'pull_request'", False),
+        )
+        for condition, expected in conditions:
             with self.subTest(condition=condition):
-                self.assertTrue(job_allows_pull_request(condition))
-
-    def test_job_allows_pull_request_rejects_event_exclusions(self):
-        for condition in (
-            "github.event_name == 'push'",
-            "github.event_name != 'pull_request'",
-        ):
-            with self.subTest(condition=condition):
-                self.assertFalse(job_allows_pull_request(condition))
+                self.assertEqual(job_allows_pull_request(condition), expected)
 
     def test_test_and_sqlx_prepare_jobs_run_on_pull_requests(self):
-        jobs = self.jobs("ci.yml")
         for job_name in ("test", "sqlx-check"):
-            if jobs is not None:
-                condition = jobs[job_name].get("if")
-            else:
-                job_text = self.job_text("ci.yml", job_name)
-                match = re.search(r"(?m)^    if:\s*(.*)$", job_text)
-                condition = match.group(1) if match else None
+            job_text = self.job_text("ci.yml", job_name)
+            match = re.search(r"(?m)^    if:\s*(.*)$", job_text)
+            condition = match.group(1) if match else None
             self.assertTrue(job_allows_pull_request(condition), job_name)
 
     def test_integration_runs_non_ignored_and_isolated_sole_admin_steps(self):
-        jobs = self.jobs("integration-tests.yml")
-        ordinary = self.named_step(
-            jobs, "integration-tests", "Run ordinary non-ignored workspace tests"
+        ordinary_run = self.named_step(
+            "integration-tests", "Run ordinary non-ignored workspace tests"
         )
-        isolated = self.named_step(
-            jobs, "integration-tests", "Run sole-admin recovery on an isolated database"
+        isolated_run = self.named_step(
+            "integration-tests", "Run sole-admin recovery on an isolated database"
         )
-        all_integration = self.named_step(
-            jobs, "integration-tests", "Run all integration tests"
+        all_integration_run = self.named_step(
+            "integration-tests", "Run all integration tests"
         )
-
-        if jobs is not None:
-            ordinary_run = ordinary["run"]
-            ordinary_env = ordinary.get("env", {})
-            isolated_run = isolated["run"]
-            all_integration_run = all_integration["run"]
-            self.assertIn("SQLX_OFFLINE", ordinary_env)
-            self.assertEqual(str(ordinary_env["SQLX_OFFLINE"]).lower(), "true")
-        else:
-            ordinary_run = ordinary
-            isolated_run = isolated
-            all_integration_run = all_integration
-            self.assertRegex(ordinary, r'(?m)^\s+SQLX_OFFLINE: (?:"true"|true)\s*$')
+        self.assertRegex(ordinary_run, r'(?m)^\s+SQLX_OFFLINE: (?:"true"|true)\s*$')
 
         for expected in (
             "cargo test --workspace --all-features",
@@ -172,11 +124,7 @@ class CiVerificationGates(unittest.TestCase):
         self.assertIn("--skip admin_recovery_increments_credential_version", all_integration_run)
 
     def test_format_job_runs_new_guards(self):
-        jobs = self.jobs("ci.yml")
-        if jobs is not None:
-            run_text = "\n".join(step.get("run", "") for step in jobs["fmt"]["steps"])
-        else:
-            run_text = self.job_text("ci.yml", "fmt")
+        run_text = self.job_text("ci.yml", "fmt")
         self.assertIn("python3 scripts/check_registered_tests.py", run_text)
         self.assertIn("--self-test", run_text)
         self.assertIn("test_ci_verification_gates.py", run_text)

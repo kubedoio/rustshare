@@ -8,6 +8,7 @@ from pathlib import Path
 
 
 SCRIPT = Path(__file__).with_name("check_rust_toolchain.py")
+ACTION_PINS_SCRIPT = Path(__file__).with_name("check_action_pins.py")
 BASE = {
     "rust-toolchain.toml": '[toolchain]\nchannel = "1.97.1"\n',
     "Cargo.toml": '[workspace.package]\nrust-version = "1.95.0"\n',
@@ -18,7 +19,9 @@ BASE = {
 
 
 class ToolchainPolicyTests(unittest.TestCase):
-    def run_fixture(self, replacements: dict[str, str]) -> subprocess.CompletedProcess:
+    def run_fixture(
+        self, replacements: dict[str, str], script: Path = SCRIPT
+    ) -> subprocess.CompletedProcess:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             subprocess.run(["git", "init", "-q", directory], check=True)
@@ -27,7 +30,7 @@ class ToolchainPolicyTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content)
             return subprocess.run(
-                ["python3", str(SCRIPT), "--root", directory],
+                ["python3", str(script), "--root", directory],
                 text=True,
                 capture_output=True,
                 check=False,
@@ -60,6 +63,22 @@ class ToolchainPolicyTests(unittest.TestCase):
                 result = self.run_fixture({name: content})
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_missing_toolchain_is_rejected_by_combined_guards(self) -> None:
+        sha = "0" * 40
+        fixtures = {
+            "missing compiler": f"steps:\n  - uses: dtolnay/rust-toolchain@{sha}\n",
+            "block scalar decoy": f"steps:\n  - uses: dtolnay/rust-toolchain@{sha}\n    run: |\n      echo toolchain: 1.97.1\n",
+            "following step decoy": f"steps:\n  - uses: dtolnay/rust-toolchain@{sha}\n  - id: next\n    with:\n      toolchain: 1.97.1\n",
+        }
+        for label, workflow in fixtures.items():
+            with self.subTest(fixture=label):
+                replacement = {".github/workflows/build.yml": workflow}
+                version_result = self.run_fixture(replacement)
+                self.assertEqual(version_result.returncode, 0, version_result.stderr)
+                pins_result = self.run_fixture(replacement, ACTION_PINS_SCRIPT)
+                self.assertNotEqual(pins_result.returncode, 0, pins_result.stdout)
+                self.assertIn("requires with.toolchain", pins_result.stderr)
+
     def test_negative_selector_fixtures_fail(self) -> None:
         fixtures = {
             "floating CLI": (".github/workflows/build.yml", "run: cargo install cargo-deny --locked\n"),
@@ -77,7 +96,7 @@ class ToolchainPolicyTests(unittest.TestCase):
             "floating action": (".github/workflows/build.yml", "uses: dtolnay/rust-toolchain@stable\n"),
             "short SHA action": (".github/workflows/build.yml", "steps:\n  - uses: dtolnay/rust-toolchain@da2b554\n    with:\n      toolchain: 1.97.1\n"),
             "SHA action with wrong compiler": (".github/workflows/build.yml", "steps:\n  - uses: dtolnay/rust-toolchain@0000000000000000000000000000000000000000\n    with:\n      toolchain: 1.98.0\n"),
-            "SHA action missing compiler": (".github/workflows/build.yml", "steps:\n  - uses: dtolnay/rust-toolchain@0000000000000000000000000000000000000000\n  - name: Next step\n    with:\n      toolchain: 1.97.1\n"),
+            "uppercase SHA action": (".github/workflows/build.yml", "uses: dtolnay/rust-toolchain@AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n"),
             "39-character hex action": (".github/workflows/build.yml", "uses: dtolnay/rust-toolchain@000000000000000000000000000000000000000\n"),
             "41-character hex action": (".github/workflows/build.yml", "uses: dtolnay/rust-toolchain@00000000000000000000000000000000000000000\n"),
             "non-hex action": (".github/workflows/build.yml", "uses: dtolnay/rust-toolchain@gggggggggggggggggggggggggggggggggggggggg\n"),
@@ -141,8 +160,6 @@ class ToolchainPolicyTests(unittest.TestCase):
                     self.assertIn(f"{name}:1:", result.stderr)
                 if label == "comment before override":
                     self.assertIn(f"{name}:2:", result.stderr)
-                if label == "SHA action missing compiler":
-                    self.assertIn("same step", result.stderr)
 
 
 if __name__ == "__main__":
