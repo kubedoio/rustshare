@@ -19,7 +19,7 @@ concurrency:
 jobs:
   integration-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
 
     services:
       postgres:
@@ -78,13 +78,15 @@ jobs:
           write_secret AWS_SECRET_ACCESS_KEY "$rustfs_root_password"
 
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.97.1
+        uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          toolchain: 1.97.1
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Start RustFS
         run: |
@@ -160,7 +162,7 @@ jobs:
       # Test-only source pin for the separately reviewed v1alpha2 Buzz PR.
       # The production image and config/buzz-compatibility.env stay unchanged.
       - name: Checkout Buzz membership contract implementation
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: kubedoio/buzz
           ref: 14c11b64ac036827a141fd597290e0c47d9247c3
@@ -331,6 +333,34 @@ jobs:
           RUSTSHARE_SCIM_BEARER_TOKEN="$(openssl rand -hex 32)" \
             cargo test --workspace --all-features -j 1 -- --ignored --skip upstream_buzz_transport::disposable_service_tests --skip upstream_identity_provisioning::tests::live_ --skip independent_worker_imports_retries_recovers_and_stops_after_revocation --skip admin_recovery_increments_credential_version --test-threads=1
 
+      - name: Install zsh for shell hook tests
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
+
+      - name: Run ordinary non-ignored workspace tests
+        env:
+          SQLX_OFFLINE: "true"
+          RUSTSHARE_TEST_DISPOSABLE_DB: "1"
+          RUSTSHARE_TEST_DISPOSABLE_OBJECT_STORE: "1"
+        run: |
+          export RUSTSHARE_TEST_BUZZ_SOURCE_DIR="${GITHUB_WORKSPACE}/.buzz-membership-source"
+          export RUSTSHARE_TEST_BUZZ_TARGET_DIR="${RUNNER_TEMP}/buzz-membership-target"
+          export RUSTSHARE_TEST_BUZZ_BINARY="${BUZZ_TEST_RELAY_BINARY}"
+          export RUSTSHARE_TEST_BUZZ_BINARY_SHA256="$(sha256sum "${BUZZ_TEST_RELAY_BINARY}" | cut -d ' ' -f 1)"
+          RUSTSHARE_SCIM_BEARER_TOKEN="$(openssl rand -hex 32)" \
+            cargo test --workspace --all-features -j 1 --no-fail-fast --lib --bins --tests -- --test-threads=1
+
+      - name: Run sole-admin recovery on an isolated database
+        env:
+          SQLX_OFFLINE: "true"
+          RUSTSHARE_TEST_DISPOSABLE_DB: "1"
+        run: |
+          set -euo pipefail
+          isolated_db="rustshare_test_sole_admin_recovery"
+          isolated_url="${DATABASE_URL%/*}/${isolated_db}"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS ${isolated_db}" -c "CREATE DATABASE ${isolated_db}"
+          DATABASE_URL="$isolated_url" sqlx migrate run --source backend/migrations
+          DATABASE_URL="$isolated_url" cargo test -p rustshare-storage --lib metadata::tests::admin_recovery_increments_credential_version -- --ignored --exact --test-threads=1
+
       - name: Memory source audit integration tests (default features)
         env:
           RUSTSHARE_TEST_DISPOSABLE_DB: "1"
@@ -359,18 +389,20 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.97.1
+        uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          toolchain: 1.97.1
 
       - name: Install Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22.22.2
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Structural guard (proof 8 — no Elembra ACL, no direct Buzz DB)
         run: ./scripts/guard-buzz-no-acl.sh
@@ -395,14 +427,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.97.1
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          toolchain: 1.97.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22.22.2
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # Same immutable source as the membership contract integration job.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: kubedoio/buzz
           ref: 14c11b64ac036827a141fd597290e0c47d9247c3
@@ -416,7 +450,7 @@ jobs:
         run: ./scripts/run-buzz-replacement-e2e.sh
       - name: Preserve bounded acceptance diagnostics
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: buzz-identity-replacement-e2e
           path: |
@@ -441,7 +475,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Start clean bundled Chat deployment
         timeout-minutes: 90
@@ -460,7 +494,7 @@ jobs:
         run: ./scripts/run-alpha-dogfood.sh
 
       - name: Install Playwright browser dependencies
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
@@ -480,7 +514,7 @@ jobs:
           test -s "${ACCEPTANCE_EVIDENCE}"
       - name: Preserve Chat browser evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: chat-channel-acceptance
           path: ${{ runner.temp }}/chat-channel-acceptance.json

@@ -1,8 +1,8 @@
 use uuid::Uuid;
 
 async fn test_pool() -> sqlx::PgPool {
-    let url = std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://rustshare:changeme@localhost:5432/rustshare".to_string());
+    let url = rustshare_server::test_guard::disposable_database_url_from_env()
+        .expect("disposable DATABASE_URL is required for invite tests");
     sqlx::PgPool::connect(&url)
         .await
         .expect("DB connect failed")
@@ -85,20 +85,31 @@ async fn test_accept_invite_creates_user() {
     let token = Uuid::new_v4().to_string().replace("-", "");
     let email = format!("accept_invite_{}@test.local", suffix);
 
-    sqlx::query(
+    let invite_id: Uuid = sqlx::query_scalar(
         "INSERT INTO invite_tokens (tenant_id, token, sender_id, recipient_email, workflow_id, expires_at)
-         VALUES ($1, $2, $3, $4, $5, NOW() + INTERVAL '7 days')"
+         VALUES ($1, $2, $3, $4, $5, NOW() + INTERVAL '7 days') RETURNING id"
     )
     .bind(Uuid::parse_str("00000000-0000-0000-0000-000000000000").unwrap())
     .bind(&token)
     .bind(sender_id)
     .bind(&email)
     .bind(wf_id)
-    .execute(&pool)
+    .fetch_one(&pool)
     .await
     .expect("insert token");
 
     let user_id = Uuid::new_v4();
+    let mut tx = pool.begin().await.expect("begin tx");
+    sqlx::query("SELECT set_config('rustshare.accepting_invite_token_id', $1, true)")
+        .bind(invite_id.to_string())
+        .execute(&mut *tx)
+        .await
+        .expect("set invite token context");
+    sqlx::query("SELECT set_config('rustshare.accepting_invite_email', $1, true)")
+        .bind(&email)
+        .execute(&mut *tx)
+        .await
+        .expect("set invite email context");
     sqlx::query(
         "INSERT INTO users (id, username, email, password_hash, display_name, is_admin, storage_quota)
          VALUES ($1, $2, $3, $4, $5, false, 10737418240)"
@@ -108,9 +119,10 @@ async fn test_accept_invite_creates_user() {
     .bind(&email)
     .bind("$argon2id$v=19$m=4096,t=3,p=1$hash")
     .bind("Accepted User")
-    .execute(&pool)
+    .execute(&mut *tx)
     .await
     .expect("create user");
+    tx.commit().await.expect("commit user");
 
     let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE email = $1)")
         .bind(&email)

@@ -23,8 +23,10 @@ jobs:
   keychain:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          toolchain: 1.97.1
       - name: Create isolated test Keychain
         run: |
           keychain="$RUNNER_TEMP/elembra-local-text-test.keychain-db"

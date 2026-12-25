@@ -7,138 +7,15 @@
 //! 4. Other gets 409 Conflict error
 //!
 //! These tests require a running database and S3-compatible storage.
-//! Run with: cargo test --test conflict_detection -- --ignored
+//! Run with: RUSTSHARE_TEST_DISPOSABLE_DB=1 RUSTSHARE_TEST_DISPOSABLE_OBJECT_STORE=1 \
+//!   DATABASE_URL=postgres://rustshare@localhost:5432/rustshare_test S3_ENDPOINT=http://127.0.0.1:9000 S3_BUCKET=rustshare-test-local cargo test --test conflict_detection -- --ignored --test-threads=1
+
+mod support;
 
 use bytes::Bytes;
-use rustshare_core::domain::User;
-use rustshare_core::services::{FileError, FileService};
-use rustshare_storage::{EventStore, MetadataStore, ObjectStore};
-use sqlx::PgPool;
-use std::sync::Arc;
-use rustshare_core::events::EventBroadcaster;
-use rustshare_core::services::PermissionResolver;
-use rustshare_infrastructure::repositories::PermissionResolverRepository;
+use rustshare_core::services::FileError;
+use support::file_harness::{cleanup_user, create_file_service, create_test_user, setup_test_env};
 use uuid::Uuid;
-
-/// Setup test environment with database and S3 connections
-async fn setup_test_env() -> (PgPool, Arc<EventStore>, Arc<MetadataStore>, Arc<ObjectStore>) {
-    let database_url = std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://rustshare:changeme@localhost:5432/rustshare".to_string());
-
-    let pool = PgPool::connect(&database_url)
-        .await
-        .expect("Failed to connect to database");
-
-    let event_store = Arc::new(EventStore::new(pool.clone()));
-    let metadata_store = Arc::new(MetadataStore::new(pool.clone()));
-
-    let s3_endpoint = std::env::var("S3_ENDPOINT")
-        .or_else(|_| std::env::var("RUSTFS_ENDPOINT"))
-        .unwrap_or_else(|_| "http://localhost:9000".to_string());
-    let s3_region = std::env::var("S3_REGION")
-        .or_else(|_| std::env::var("RUSTFS_REGION"))
-        .unwrap_or_else(|_| "us-east-1".to_string());
-    let s3_bucket = std::env::var("S3_BUCKET")
-        .or_else(|_| std::env::var("RUSTFS_BUCKET"))
-        .unwrap_or_else(|_| "rustshare".to_string());
-
-    let object_store = Arc::new(
-        ObjectStore::new_with_options(
-            s3_endpoint,
-            s3_region,
-            s3_bucket,
-            rustshare_storage::ObjectStoreOptions {
-                auto_create_bucket: true,
-            },
-        )
-        .await
-        .expect("Failed to create object store")
-        .with_blob_lock_pool(pool.clone()),
-    );
-
-    (pool, event_store, metadata_store, object_store)
-}
-
-
-fn create_file_service(
-    event_store: Arc<EventStore>,
-    metadata_store: Arc<MetadataStore>,
-    object_store: Arc<ObjectStore>,
-    pool: &PgPool,
-) -> FileService<EventStore, MetadataStore, ObjectStore, PermissionResolverRepository> {
-    let broadcaster = Arc::new(EventBroadcaster::new(100));
-    let permission_resolver = Arc::new(PermissionResolver::new(Arc::new(
-        PermissionResolverRepository::new(pool.clone()),
-    )));
-    FileService::new(
-        event_store,
-        metadata_store,
-        object_store,
-        broadcaster,
-        permission_resolver,
-    )
-}
-
-fn create_folder_service(
-    event_store: Arc<EventStore>,
-    metadata_store: Arc<MetadataStore>,
-    pool: &PgPool,
-) -> FolderService<EventStore, MetadataStore, PermissionResolverRepository> {
-    let broadcaster = Arc::new(EventBroadcaster::new(100));
-    let permission_resolver = Arc::new(PermissionResolver::new(Arc::new(
-        PermissionResolverRepository::new(pool.clone()),
-    )));
-    FolderService::new(
-        event_store,
-        metadata_store,
-        broadcaster,
-        permission_resolver,
-    )
-}
-
-/// Create a test user in the database
-async fn create_test_user(metadata_store: &MetadataStore, username: &str, tenant_id: Uuid) -> User {
-    let user = User::new(
-        username.to_string(),
-        format!("{} Display", username),
-        "test_password_hash".to_string(),
-        format!("{}@test.local", username),
-        false,
-        10_737_418_240, // 10GB
-        tenant_id,
-    );
-
-    metadata_store
-        .create_user(&user)
-        .await
-        .expect("Failed to create test user");
-
-    user
-}
-
-/// Cleanup test user from database
-async fn cleanup_user(pool: &PgPool, user_id: Uuid) {
-    // Delete user's files first (cascade will handle versions)
-    sqlx::query("DELETE FROM files WHERE owner_id = $1")
-        .bind(user_id)
-        .execute(pool)
-        .await
-        .ok();
-
-    // Delete user's folders
-    sqlx::query("DELETE FROM folders WHERE owner_id = $1")
-        .bind(user_id)
-        .execute(pool)
-        .await
-        .ok();
-
-    // Delete the user
-    sqlx::query("DELETE FROM users WHERE id = $1")
-        .bind(user_id)
-        .execute(pool)
-        .await
-        .expect("Failed to cleanup test user");
-}
 
 #[tokio::test]
 #[ignore] // Requires database and S3
@@ -150,7 +27,12 @@ async fn test_optimistic_locking_conflict() {
     let user = create_test_user(&metadata_store, "conflict_user", tenant_id).await;
 
     // Create FileService
-    let file_service = create_file_service(event_store.clone(), metadata_store.clone(), object_store.clone(), &pool);
+    let file_service = create_file_service(
+        event_store.clone(),
+        metadata_store.clone(),
+        object_store.clone(),
+        &pool,
+    );
 
     // Step 1: Upload file (v1)
     let initial_content = Bytes::from("Initial version 1 content");
@@ -177,9 +59,8 @@ async fn test_optimistic_locking_conflict() {
         .update_file(
             file_v1.id,
             user.id,
-            Some(1), // Expected version v1
+            1, // Expected version v1
             update1_content.clone(),
-            None,
         )
         .await
         .expect("First update should succeed");
@@ -194,17 +75,21 @@ async fn test_optimistic_locking_conflict() {
         .update_file(
             file_v1.id,
             user.id,
-            Some(1), // Stale version - still expecting v1 but file is now v2
+            1, // Stale version - still expecting v1 but file is now v2
             update2_content.clone(),
-            None,
         )
         .await;
 
     // Should get version conflict error
-    assert!(result.is_err(), "Second update with stale version should fail");
+    assert!(
+        result.is_err(),
+        "Second update with stale version should fail"
+    );
 
     match result {
-        Err(FileError::VersionConflict { expected, actual }) => {
+        Err(FileError::VersionConflict {
+            expected, actual, ..
+        }) => {
             assert_eq!(expected, 1, "Expected version should be 1 (stale)");
             assert_eq!(actual, 2, "Actual version should be 2 (current)");
         }
@@ -239,7 +124,12 @@ async fn test_successful_sequential_updates() {
     let user = create_test_user(&metadata_store, "sequential_user", tenant_id).await;
 
     // Create FileService
-    let file_service = create_file_service(event_store.clone(), metadata_store.clone(), object_store.clone(), &pool);
+    let file_service = create_file_service(
+        event_store.clone(),
+        metadata_store.clone(),
+        object_store.clone(),
+        &pool,
+    );
 
     // Upload initial file
     let v1_content = Bytes::from("Version 1");
@@ -260,7 +150,7 @@ async fn test_successful_sequential_updates() {
     // Update to v2 with correct expected version
     let v2_content = Bytes::from("Version 2");
     let file_v2 = file_service
-        .update_file(file.id, user.id, Some(1), v2_content, None)
+        .update_file(file.id, user.id, 1, v2_content)
         .await
         .expect("Failed to update to v2");
 
@@ -269,7 +159,7 @@ async fn test_successful_sequential_updates() {
     // Update to v3 with correct expected version
     let v3_content = Bytes::from("Version 3");
     let file_v3 = file_service
-        .update_file(file.id, user.id, Some(2), v3_content, None)
+        .update_file(file.id, user.id, 2, v3_content)
         .await
         .expect("Failed to update to v3");
 
@@ -277,7 +167,7 @@ async fn test_successful_sequential_updates() {
 
     // Verify version history
     let versions = file_service
-        .list_file_versions(file.id, user.id)
+        .list_versions(file.id, user.id)
         .await
         .expect("Failed to list versions");
 
@@ -297,7 +187,7 @@ async fn test_successful_sequential_updates() {
 
 #[tokio::test]
 #[ignore] // Requires database and S3
-async fn test_update_without_version_check() {
+async fn test_sequential_updates_with_current_versions() {
     let (pool, event_store, metadata_store, object_store) = setup_test_env().await;
 
     // Create test user
@@ -305,7 +195,12 @@ async fn test_update_without_version_check() {
     let user = create_test_user(&metadata_store, "noversion_user", tenant_id).await;
 
     // Create FileService
-    let file_service = create_file_service(event_store.clone(), metadata_store.clone(), object_store.clone(), &pool);
+    let file_service = create_file_service(
+        event_store.clone(),
+        metadata_store.clone(),
+        object_store.clone(),
+        &pool,
+    );
 
     // Upload initial file
     let v1_content = Bytes::from("Initial content");
@@ -321,21 +216,21 @@ async fn test_update_without_version_check() {
         .await
         .expect("Failed to upload file");
 
-    // Update without version check (None) - should always succeed
-    let v2_content = Bytes::from("Updated content without version check");
+    // Update with the current expected version.
+    let v2_content = Bytes::from("Updated content with current version");
     let file_v2 = file_service
-        .update_file(file.id, user.id, None, v2_content.clone(), None)
+        .update_file(file.id, user.id, file.current_version, v2_content.clone())
         .await
-        .expect("Update without version check should succeed");
+        .expect("Update with current version should succeed");
 
     assert_eq!(file_v2.current_version, 2);
 
-    // Another update without version check - should also succeed
-    let v3_content = Bytes::from("Another update without version check");
+    // A second update uses the newly returned current version.
+    let v3_content = Bytes::from("Another update with current version");
     let file_v3 = file_service
-        .update_file(file.id, user.id, None, v3_content, None)
+        .update_file(file.id, user.id, file_v2.current_version, v3_content)
         .await
-        .expect("Second update without version check should succeed");
+        .expect("Second update with current version should succeed");
 
     assert_eq!(file_v3.current_version, 3);
 
@@ -358,7 +253,12 @@ async fn test_multiple_conflict_scenarios() {
     let user = create_test_user(&metadata_store, "multiconflict_user", tenant_id).await;
 
     // Create FileService
-    let file_service = create_file_service(event_store.clone(), metadata_store.clone(), object_store.clone(), &pool);
+    let file_service = create_file_service(
+        event_store.clone(),
+        metadata_store.clone(),
+        object_store.clone(),
+        &pool,
+    );
 
     // Upload initial file (v1)
     let file = file_service
@@ -375,24 +275,29 @@ async fn test_multiple_conflict_scenarios() {
 
     // Successful update to v2
     let _ = file_service
-        .update_file(file.id, user.id, Some(1), Bytes::from("v2"), None)
+        .update_file(file.id, user.id, 1, Bytes::from("v2"))
         .await
         .expect("Update to v2 should succeed");
 
     // Successful update to v3
     let _ = file_service
-        .update_file(file.id, user.id, Some(2), Bytes::from("v3"), None)
+        .update_file(file.id, user.id, 2, Bytes::from("v3"))
         .await
         .expect("Update to v3 should succeed");
 
     // Try to update with v1 - should fail (too stale)
     let result = file_service
-        .update_file(file.id, user.id, Some(1), Bytes::from("should fail"), None)
+        .update_file(file.id, user.id, 1, Bytes::from("should fail"))
         .await;
 
-    assert!(result.is_err(), "Update with v1 should fail when current is v3");
+    assert!(
+        result.is_err(),
+        "Update with v1 should fail when current is v3"
+    );
     match result {
-        Err(FileError::VersionConflict { expected, actual }) => {
+        Err(FileError::VersionConflict {
+            expected, actual, ..
+        }) => {
             assert_eq!(expected, 1);
             assert_eq!(actual, 3);
         }
@@ -401,12 +306,17 @@ async fn test_multiple_conflict_scenarios() {
 
     // Try to update with v2 - should also fail
     let result = file_service
-        .update_file(file.id, user.id, Some(2), Bytes::from("should also fail"), None)
+        .update_file(file.id, user.id, 2, Bytes::from("should also fail"))
         .await;
 
-    assert!(result.is_err(), "Update with v2 should fail when current is v3");
+    assert!(
+        result.is_err(),
+        "Update with v2 should fail when current is v3"
+    );
     match result {
-        Err(FileError::VersionConflict { expected, actual }) => {
+        Err(FileError::VersionConflict {
+            expected, actual, ..
+        }) => {
             assert_eq!(expected, 2);
             assert_eq!(actual, 3);
         }
@@ -415,7 +325,7 @@ async fn test_multiple_conflict_scenarios() {
 
     // Update with correct version v3 - should succeed
     let file_v4 = file_service
-        .update_file(file.id, user.id, Some(3), Bytes::from("v4"), None)
+        .update_file(file.id, user.id, 3, Bytes::from("v4"))
         .await
         .expect("Update with correct version should succeed");
 

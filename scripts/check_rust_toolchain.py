@@ -81,8 +81,9 @@ def check(root: Path) -> list[str]:
         cwd=root,
     ).decode().split("\0")
     # shortcut: explicit selectors only, extend checks/fixtures for new build syntax.
+    action_selector = r"dtolnay/rust-toolchain@([^\s#\"'{}\[\],]+)"
     selectors = (
-        r"dtolnay/rust-toolchain@([^\s#\"'{}\[\],]+)",
+        action_selector,
         r"\btoolchain[\"']?\s*:\s*[\"']?([^\s#\"'{}\[\],]+)",
         r"\b(?:cargo|cross|rustc|rustfmt|clippy-driver)\s+\+([^\s;\\]+)",
         r"\b(?:RUSTUP_TOOLCHAIN|RUST_TOOLCHAIN|RUST_VERSION)(?:[\"']?\s*[:=]\s*|\s+)([^\s;\\]+)",
@@ -128,6 +129,8 @@ def check(root: Path) -> list[str]:
             for pattern in selectors:
                 for match in re.finditer(pattern, line):
                     selected = match[1].strip("\"'")
+                    if pattern == action_selector and re.fullmatch(r"[0-9a-f]{40}", selected):
+                        continue
                     if selected != channel:
                         errors.append(f"{name}:{number}: compiler selector {selected!r}; expected {channel}")
             if workflow or dockerfile:

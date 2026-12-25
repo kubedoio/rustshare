@@ -74,7 +74,8 @@ class CandidateQualificationWorkflowTests(unittest.TestCase):
         self.assertIn('PUBLIC_SHARE_QUALIFICATION_MODE: "true"', WORKFLOW)
         self.assertIn('scripts/run-public-share-installed-acceptance.sh', WORKFLOW)
         self.assertIn('candidate_backend_digest', (ROOT / 'frontend/tests/public-share-installed.e2e.ts').read_text())
-        self.assertIn('actions/attest-build-provenance@v4', WORKFLOW)
+        self.assertIn('actions/attest-build-provenance@', WORKFLOW)
+        self.assertIn('# v4', WORKFLOW)
         self.assertIn('candidate-installed-${{ github.run_id }}-${{ github.run_attempt }}', WORKFLOW)
         self.assertNotIn('trace', WORKFLOW.lower())
 

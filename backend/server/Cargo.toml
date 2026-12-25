@@ -495,6 +495,30 @@ path = "../tests/managed_identity_vault_test.rs"
 name = "managed_identity_provisioning_store_test"
 path = "../tests/managed_identity_provisioning_store_test.rs"
 
+[[test]]
+name = "conflict_detection"
+path = "../tests/conflict_detection.rs"
+
+[[test]]
+name = "folder_cascade"
+path = "../tests/folder_cascade.rs"
+
+[[test]]
+name = "version_restore"
+path = "../tests/version_restore.rs"
+
+[[test]]
+name = "websocket_catchup"
+path = "../tests/websocket_catchup.rs"
+
+[[test]]
+name = "websocket_multidevice"
+path = "../tests/websocket_multidevice.rs"
+
+[[test]]
+name = "websocket_sync"
+path = "../tests/websocket_sync.rs"
+
 [dev-dependencies]
 ical = { version = "0.11", default-features = false, features = ["ical"] }
 rustshare-crypto = { path = "../crates/crypto" }

@@ -55,7 +55,7 @@ jobs:
       qualification_only: ${{ steps.resolve.outputs.qualification_only }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           ref: ${{ github.sha }}
@@ -201,17 +201,18 @@ jobs:
         shell: bash
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.97.1
+        uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
         with:
+          toolchain: 1.97.1
           targets: ${{ matrix.target }}
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           # The container build links against glibc 2.36; keep its cache key
           # separate from the host (glibc 2.39) CI runs so each restores its
@@ -245,7 +246,7 @@ jobs:
           chmod +x "rustshare-server-${{ matrix.target }}"
 
       - name: Upload binary artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: binary-${{ matrix.target }}
           path: rustshare-server-${{ matrix.target }}
@@ -269,25 +270,25 @@ jobs:
       qualification_attempt: ${{ steps.verify_qualified.outputs.qualification_attempt }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
 
       - name: Download binary artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: ./
           pattern: binary-*
           merge-multiple: true
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -330,7 +331,7 @@ jobs:
 
       - name: Extract Docker metadata
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ env.IMAGE_NAME }}
           # Kept for LABELS only: the build is tagged with the unadvertised
@@ -347,7 +348,7 @@ jobs:
       - name: Build and push candidate
         id: build
         if: needs.validate-tag.outputs.qualification_only == 'true'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: docker/backend.Dockerfile
@@ -369,7 +370,7 @@ jobs:
 
       - name: Extract observer Docker metadata
         id: observer_meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ env.OBSERVER_IMAGE_NAME }}
           tags: |
@@ -380,7 +381,7 @@ jobs:
       - name: Build and push observer candidate
         id: build_observer
         if: needs.validate-tag.outputs.qualification_only == 'true'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: docker/chat-observer.Dockerfile
@@ -543,21 +544,21 @@ jobs:
       id-token: write
     steps:
       - name: Download binary artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: ./artifacts
           pattern: binary-*
           merge-multiple: true
 
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Generate SBOM for x86_64 binary
-        uses: anchore/sbom-action@v0.24.4
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           file: ./artifacts/rustshare-server-x86_64-unknown-linux-gnu
           format: spdx-json
@@ -567,7 +568,7 @@ jobs:
           artifact-name: sbom-x86_64
 
       - name: Generate SBOM for aarch64 binary
-        uses: anchore/sbom-action@v0.24.4
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           file: ./artifacts/rustshare-server-aarch64-unknown-linux-gnu
           format: spdx-json
@@ -577,7 +578,7 @@ jobs:
           artifact-name: sbom-aarch64
 
       - name: Generate SBOM for Docker image
-        uses: anchore/sbom-action@v0.24.4
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: ${{ env.IMAGE_NAME }}@${{ needs.build-and-push-image.outputs.digest }}
           format: spdx-json
@@ -587,7 +588,7 @@ jobs:
           artifact-name: sbom-docker
 
       - name: Generate SBOM for Chat observer image
-        uses: anchore/sbom-action@v0.24.4
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: ${{ env.OBSERVER_IMAGE_NAME }}@${{ needs.build-and-push-image.outputs.observer_digest }}
           format: spdx-json
@@ -607,33 +608,33 @@ jobs:
       packages: write
     steps:
       - name: Download binary artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: ./artifacts
           pattern: binary-*
           merge-multiple: true
 
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Attest binaries
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: './artifacts/rustshare-server-*'
 
       - name: Attest Docker image
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-name: ${{ env.IMAGE_NAME }}
           subject-digest: ${{ needs.build-and-push-image.outputs.digest }}
           push-to-registry: true
 
       - name: Attest Chat observer image
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-name: ${{ env.OBSERVER_IMAGE_NAME }}
           subject-digest: ${{ needs.build-and-push-image.outputs.observer_digest }}
@@ -651,12 +652,12 @@ jobs:
       packages: read
     steps:
       - name: Checkout exact protected source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.validate-tag.outputs.commit }}
 
       - name: Login to GHCR for digest-pinned images
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -685,12 +686,12 @@ jobs:
           grep -Fx "QUALIFICATION_ATTEMPT=${GITHUB_RUN_ATTEMPT}" candidate-unpacked/RELEASE-MANIFEST.env
 
       - name: Attest candidate deployment bundle
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: ./candidate-artifacts/rustshare-v${{ needs.validate-tag.outputs.version }}-deployment-bundle.tar.gz
 
       - name: Retain candidate deployment bundle and checksum
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: candidate-deployment-bundle-${{ github.run_id }}-${{ github.run_attempt }}
           path: ./candidate-artifacts/*
@@ -709,26 +710,26 @@ jobs:
       packages: read
     steps:
       - name: Checkout release source for asset preparation
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.validate-tag.outputs.commit }}
 
       - name: Login to GHCR for digest-pinned images
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Download binary artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: ./artifacts
           pattern: binary-*
           merge-multiple: true
 
       - name: Download SBOM artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: ./artifacts
           pattern: sbom-*
@@ -784,7 +785,7 @@ jobs:
           grep -Fx "SOURCE_COMMIT=${SOURCE_COMMIT}" "${extracted}/RELEASE-MANIFEST.env"
 
       - name: Attest deployment bundle archive
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: ./artifacts/rustshare-v${{ needs.validate-tag.outputs.version }}-deployment-bundle.tar.gz
 
@@ -813,12 +814,12 @@ jobs:
             "${asset_args[@]}"
 
       - name: Attest complete release asset manifest
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: ./artifacts/release-manifest.json
 
       - name: Upload prepared release assets
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: prepared-release-assets-${{ github.run_id }}-${{ github.run_attempt }}
           path: ./artifacts
@@ -841,12 +842,12 @@ jobs:
       candidate_bundle_sha256: ${{ steps.contract.outputs.candidate_bundle_sha256 }}
     steps:
       - name: Checkout release source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.validate-tag.outputs.commit }}
 
       - name: Login to GHCR for digest-pinned images
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -956,15 +957,15 @@ jobs:
       packages: write
     steps:
       - name: Checkout validated release source for contract helpers
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.validate-tag.outputs.commit }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -1000,12 +1001,12 @@ jobs:
       contents: write
     steps:
       - name: Checkout source for asset verification
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.validate-tag.outputs.commit }}
 
       - name: Download prepared release assets
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: prepared-release-assets-${{ github.run_id }}-${{ github.run_attempt }}
           path: ./artifacts
@@ -1036,7 +1037,7 @@ jobs:
 
       - name: Check if release already exists
         id: check_release
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
             const tag = 'v${{ needs.validate-tag.outputs.version }}';
@@ -1061,7 +1062,7 @@ jobs:
 
       - name: Create GitHub Release
         if: steps.check_release.outputs.exists == 'false'
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           tag_name: v${{ needs.validate-tag.outputs.version }}
           name: ${{ needs.validate-tag.outputs.release_name }}

@@ -23,8 +23,10 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          toolchain: 1.97.1
       - name: Build Windows worker
         run: cargo build --locked --release -p local-text-worker
       - name: Run Windows worker tests
@@ -39,7 +41,7 @@ jobs:
           Copy-Item target/release/elembra-local-text-worker.exe $package
           Copy-Item apps/local-text-worker/README.md $package/README.md
           Compress-Archive -Path "$package/*" -DestinationPath "$env:RUNNER_TEMP/elembra-local-text-worker-windows-x86_64.zip"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: elembra-local-text-worker-windows-x86_64
           path: ${{ runner.temp }}/elembra-local-text-worker-windows-x86_64.zip
