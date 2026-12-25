@@ -1530,7 +1530,7 @@ jobs:
           set -euo pipefail
           raw_log="/tmp/rustshare-pilot-migration-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.raw.log"
           safe_log=/tmp/rustshare-pilot-evidence/migration.log
-          cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres,rustls
+          cargo install sqlx-cli --version 0.8.6 --locked --no-default-features --features postgres,rustls
           set +e
           scripts/test-application-migration.sh >"${raw_log}" 2>&1
           migration_status=$?

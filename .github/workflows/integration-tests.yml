@@ -331,6 +331,31 @@ jobs:
           RUSTSHARE_SCIM_BEARER_TOKEN="$(openssl rand -hex 32)" \
             cargo test --workspace --all-features -j 1 -- --ignored --skip upstream_buzz_transport::disposable_service_tests --skip upstream_identity_provisioning::tests::live_ --skip independent_worker_imports_retries_recovers_and_stops_after_revocation --skip admin_recovery_increments_credential_version --test-threads=1
 
+      - name: Run ordinary non-ignored workspace tests
+        env:
+          SQLX_OFFLINE: "true"
+          RUSTSHARE_TEST_DISPOSABLE_DB: "1"
+          RUSTSHARE_TEST_DISPOSABLE_OBJECT_STORE: "1"
+        run: |
+          export RUSTSHARE_TEST_BUZZ_SOURCE_DIR="${GITHUB_WORKSPACE}/.buzz-membership-source"
+          export RUSTSHARE_TEST_BUZZ_TARGET_DIR="${RUNNER_TEMP}/buzz-membership-target"
+          export RUSTSHARE_TEST_BUZZ_BINARY="${BUZZ_TEST_RELAY_BINARY}"
+          export RUSTSHARE_TEST_BUZZ_BINARY_SHA256="$(sha256sum "${BUZZ_TEST_RELAY_BINARY}" | cut -d ' ' -f 1)"
+          RUSTSHARE_SCIM_BEARER_TOKEN="$(openssl rand -hex 32)" \
+            cargo test --workspace --all-features -j 1 --no-fail-fast --lib --bins --tests -- --test-threads=1
+
+      - name: Run sole-admin recovery on an isolated database
+        env:
+          SQLX_OFFLINE: "true"
+          RUSTSHARE_TEST_DISPOSABLE_DB: "1"
+        run: |
+          set -euo pipefail
+          isolated_db="rustshare_test_sole_admin_recovery"
+          isolated_url="${DATABASE_URL%/*}/${isolated_db}"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS ${isolated_db}" -c "CREATE DATABASE ${isolated_db}"
+          DATABASE_URL="$isolated_url" sqlx migrate run --source backend/migrations
+          DATABASE_URL="$isolated_url" cargo test -p rustshare-storage --lib admin_recovery_increments_credential_version -- --ignored --exact --test-threads=1
+
       - name: Memory source audit integration tests (default features)
         env:
           RUSTSHARE_TEST_DISPOSABLE_DB: "1"
