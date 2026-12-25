@@ -13,6 +13,9 @@ USES_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)")
 STEPS_RE = re.compile(r"^([ \t]*)steps:[ \t]*(?:#.*)?$")
 WITH_RE = re.compile(r"^([ \t]*)with:[ \t]*(?:#.*)?$")
 KEY_RE = re.compile(r"^([ \t]*)([A-Za-z_][A-Za-z0-9_-]*):[ \t]*(.*)$")
+BLOCK_SCALAR_RE = re.compile(
+    r"^([ \t]*)([A-Za-z0-9_-]+):[ \t]*([|>][+-]?)(?:[ \t]+#.*)?[ \t]*$"
+)
 
 
 @dataclass
@@ -21,12 +24,34 @@ class Step:
     line: int
 
 
+def iter_code_lines(lines):
+    block_indent = None
+    for index, line in enumerate(lines):
+        indent = len(line) - len(line.lstrip())
+        if block_indent is not None:
+            if not line.strip() or indent > block_indent:
+                continue
+            block_indent = None
+        match = BLOCK_SCALAR_RE.match(line)
+        if match:
+            block_indent = len(match.group(1))
+        yield index, line
+
+
+def normalize_scalar(value):
+    value = value.split("#", 1)[0].strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        value = value[1:-1].strip()
+    return value
+
+
 def split_steps(text):
     lines = text.splitlines()
+    code_lines = dict(iter_code_lines(lines))
     steps = []
     i = 0
     while i < len(lines):
-        match = STEPS_RE.match(lines[i])
+        match = STEPS_RE.match(lines[i]) if i in code_lines else None
         if not match:
             i += 1
             continue
@@ -37,6 +62,9 @@ def split_steps(text):
         start = None
         j = i + 1
         while j < len(lines):
+            if j not in code_lines:
+                j += 1
+                continue
             line = lines[j]
             if not line.strip() or line.lstrip().startswith("#"):
                 j += 1
@@ -63,13 +91,13 @@ def split_steps(text):
 
 def with_values(step_text):
     lines = step_text.splitlines()
-    for i, line in enumerate(lines):
+    for i, line in iter_code_lines(lines):
         match = WITH_RE.match(line)
         if not match:
             continue
         with_indent = len(match.group(1))
         entries = []
-        for child in lines[i + 1 :]:
+        for _, child in iter_code_lines(lines[i + 1 :]):
             if not child.strip() or child.lstrip().startswith("#"):
                 continue
             indent = len(child) - len(child.lstrip(" \t"))
@@ -82,7 +110,7 @@ def with_values(step_text):
             return {}
         child_indent = min(entry[0] for entry in entries)
         return {
-            key: value.split("#", 1)[0].strip()
+            key: normalize_scalar(value)
             for indent, key, value in entries
             if indent == child_indent
         }
@@ -94,7 +122,7 @@ def check_files(paths):
     for path in sorted(paths):
         text = path.read_text()
         for step in split_steps(text):
-            for offset, line in enumerate(step.text.splitlines()):
+            for offset, line in iter_code_lines(step.text.splitlines()):
                 match = USES_RE.match(line)
                 if not match:
                     continue

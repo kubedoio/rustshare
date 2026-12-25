@@ -77,6 +77,76 @@ class ActionPinGuardTests(unittest.TestCase):
         )
         self.assertEqual(errors, [])
 
+    def test_block_scalars_do_not_create_action_uses(self):
+        errors = self.check_fixture(
+            "      - name: Literal script\n"
+            "        run: |\n"
+            "          echo x\n"
+            "          uses: fake@tag\n"
+            "      - name: Folded script\n"
+            "        run: >\n"
+            "          uses: also-fake@v1\n"
+            f"      - uses: actions/checkout@{SHA}\n"
+        )
+        self.assertEqual(errors, [])
+
+    def test_block_scalars_do_not_create_steps_or_required_inputs(self):
+        text = workflow(
+            "      - name: Script\n"
+            "        run: |\n"
+            "          - name: fake\n"
+            f"            uses: dtolnay/rust-toolchain@{SHA}\n"
+        )
+        self.assertEqual(len(guard.split_steps(text)), 1)
+        errors = self.check_fixture(
+            "      - name: Script\n"
+            "        run: |\n"
+            "          - name: fake\n"
+            f"            uses: dtolnay/rust-toolchain@{SHA}\n"
+        )
+        self.assertEqual(errors, [])
+
+        for body in (
+            "        run: |\n"
+            "          toolchain: 1.97.1\n",
+            "        run: |\n"
+            "          with:\n"
+            "            toolchain: 1.97.1\n",
+            "        with:\n"
+            "          script: |\n"
+            "            toolchain: 1.97.1\n",
+        ):
+            with self.subTest(body=body):
+                errors = self.check_fixture(
+                    f"      - uses: dtolnay/rust-toolchain@{SHA}\n" + body
+                )
+                self.assertTrue(any("toolchain" in error for error in errors), errors)
+
+    def test_required_inputs_reject_quoted_empty_values(self):
+        for key, action, value in (
+            ("toolchain", "dtolnay/rust-toolchain", "''"),
+            ("toolchain", "dtolnay/rust-toolchain", '""'),
+            ("toolchain", "dtolnay/rust-toolchain", "'   '"),
+            ("tool", "taiki-e/install-action", "''"),
+            ("tool", "taiki-e/install-action", '""'),
+        ):
+            with self.subTest(key=key, value=value):
+                errors = self.check_fixture(
+                    f"      - uses: {action}@{SHA}\n"
+                    "        with:\n"
+                    f"          {key}: {value}\n"
+                )
+                self.assertTrue(any(key in error for error in errors), errors)
+
+        for value in ("'1.97.1'", '"1.97.1"'):
+            with self.subTest(value=value):
+                errors = self.check_fixture(
+                    f"      - uses: dtolnay/rust-toolchain@{SHA}\n"
+                    "        with:\n"
+                    f"          toolchain: {value}\n"
+                )
+                self.assertEqual(errors, [])
+
     def test_step_splitter_fixture_ignores_nested_lists(self):
         text = workflow(
             "      - run: cargo test\n"
