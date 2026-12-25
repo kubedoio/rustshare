@@ -127,12 +127,14 @@ class CiVerificationGates(unittest.TestCase):
         self.assertIn("-- --ignored", all_integration_run)
         self.assertIn("--skip admin_recovery_increments_credential_version", all_integration_run)
 
-    def test_required_branch_checks_run_on_pull_request_and_merge_group(self):
-        required_jobs = (
+    def test_guarded_ci_jobs_run_on_pull_request_and_merge_group(self):
+        guarded_jobs = (
             ("ci.yml", "production-compose-contract"),
             ("ci.yml", "fmt"),
             ("ci.yml", "clippy"),
             ("ci.yml", "cargo-deny"),
+            ("ci.yml", "test"),
+            ("ci.yml", "sqlx-check"),
             ("integration-tests.yml", "integration-tests"),
             ("integration-tests.yml", "buzz-conformance"),
             ("integration-tests.yml", "chat-product-acceptance"),
@@ -142,7 +144,7 @@ class CiVerificationGates(unittest.TestCase):
             ("frontend-ci.yml", "frontend"),
             ("integration-tests.yml", "buzz-identity-replacement-e2e"),
         )
-        for workflow_name, job_name in required_jobs:
+        for workflow_name, job_name in guarded_jobs:
             with self.subTest(workflow=workflow_name, job=job_name):
                 on_block = self.workflow_text(workflow_name).split("\njobs:", 1)[0]
                 for trigger in ("pull_request", "merge_group"):
