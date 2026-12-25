@@ -328,11 +328,15 @@ mod tests {
 
     #[tokio::test]
     async fn within_deadline_expires_slow_future() {
-        let got = within_deadline(std::time::Duration::from_millis(20), async {
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-            42
-        })
-        .await;
+        let got = tokio::time::timeout(
+            std::time::Duration::from_millis(250),
+            within_deadline(std::time::Duration::from_millis(10), async {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                42
+            }),
+        )
+        .await
+        .expect("within_deadline must return before the slow future finishes");
         assert_eq!(got, None);
     }
 

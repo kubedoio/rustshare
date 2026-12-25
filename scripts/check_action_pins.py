@@ -98,7 +98,7 @@ def parse_scalar(value):
 
 def parse_input_value(value):
     raw = strip_comments(value).strip()
-    if raw.startswith(("{", "[", "*", "|", ">")) or "\n" in raw:
+    if raw.startswith(("{", "[", "*", "&", "!", "|", ">")) or "\n" in raw:
         return ""
     if raw.startswith('"') and (
         "\\" in raw or not re.fullmatch(r'"(?:[^"\\]|\\.)*"', raw, re.DOTALL)
@@ -358,7 +358,7 @@ def unsupported_key_lines(text):
         body = re.sub(r"^-\s+", "", stripped)
         if (
             body.startswith("?") and (len(body) == 1 or body[1] in " \t")
-            or body.startswith("!")
+            or body.startswith(("!", "&", "*"))
             or re.match(r'^"[^"\n]*\\[^"\n]*"\s*:', body)
         ):
             result.add(index + 1)
@@ -370,7 +370,7 @@ def unsupported_key_lines(text):
                 continue
             key_part = pair[0].strip()
             if (
-                key_part.startswith(("?", "!"))
+                key_part.startswith(("?", "!", "&", "*"))
                 or (key_part.startswith('"') and "\\" in key_part)
             ):
                 line = masked_text.count("\n", 0, start) + 1 + raw[: raw.find(entry)].count("\n")
@@ -389,7 +389,7 @@ def check_files(paths):
         for index, value, values in iter_uses(text):
             if value.startswith("./") or value.startswith("docker://"):
                 continue
-            if "\\" in value or "\n" in value:
+            if "\\" in value or "\n" in value or value.startswith(("&", "!")):
                 errors.append(f"{path}:{index + 1} unsupported escaped uses value")
                 continue
             action, separator, ref = value.partition("@")
@@ -565,6 +565,54 @@ def guard_cases():
             '              "\n',
             1,
             "requires with.toolchain",
+        ),
+        (
+            "anchored block uses key rejected",
+            "      - &u uses: actions/checkout@v7\n",
+            1,
+            "unsupported YAML mapping key syntax",
+        ),
+        (
+            "flow anchored uses key rejected",
+            "      - { &u uses: actions/checkout@v7 }\n",
+            1,
+            "unsupported YAML mapping key syntax",
+        ),
+        (
+            "anchored quoted uses key rejected",
+            '      - &u "uses": actions/checkout@v7\n',
+            1,
+            "unsupported YAML mapping key syntax",
+        ),
+        (
+            "anchored empty toolchain rejected",
+            f'      - uses: dtolnay/rust-toolchain@{sha}\n'
+            '        with:\n'
+            '          toolchain: &empty ""\n',
+            1,
+            "requires with.toolchain",
+        ),
+        (
+            "anchored null tool rejected",
+            f"      - uses: taiki-e/install-action@{sha}\n"
+            "        with:\n"
+            "          tool: &empty\n",
+            1,
+            "requires with.tool",
+        ),
+        (
+            "tagged null toolchain rejected",
+            f'      - uses: dtolnay/rust-toolchain@{sha}\n'
+            "        with:\n"
+            '          toolchain: !!null ""\n',
+            1,
+            "requires with.toolchain",
+        ),
+        (
+            "flow anchored empty tool rejected",
+            f'      - {{ uses: taiki-e/install-action@{sha}, with: {{ tool: &empty "" }} }}\n',
+            1,
+            "requires with.tool",
         ),
     ]
 
