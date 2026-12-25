@@ -206,6 +206,11 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts -p 'test_check_handler_sql.py'
           python3 scripts/check_handler_sql.py --self-test
+      - name: Check registered test targets and CI verification gates
+        run: |
+          python3 scripts/check_registered_tests.py
+          python3 scripts/check_registered_tests.py --self-test
+          python3 -m unittest discover -s scripts -p 'test_ci_verification_gates.py'
       - uses: dtolnay/rust-toolchain@1.97.1
         with:
           components: rustfmt
@@ -228,10 +233,7 @@ jobs:
         run: cargo test --locked -p rustshare-infrastructure --test eml_parser_test
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-  # Fast PR-tier guard: the full Test job is skipped on pull_request (PR #295
-  # cost tier) and otherwise runs on push to main, workflow_dispatch, and
-  # merge_group candidates. This job gives pull requests a fast freshness gate
-  # for release-critical contract checks that are cheap to run.
+  # Fast PR-tier freshness gate for release-critical OpenAPI contract checks.
   openapi-contract:
     name: OpenAPI Contract
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -247,12 +249,11 @@ jobs:
 
   test:
     name: Test
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     needs: [generate-secrets]
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b
         env:
           POSTGRES_PASSWORD: ${{ needs.generate-secrets.outputs.pg_password }}
         options: >-
@@ -273,7 +274,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.1
       - uses: Swatinem/rust-cache@v2
       - name: Install sqlx-cli
-        run: cargo install sqlx-cli --version 0.9.1 --features postgres --locked
+        run: cargo install sqlx-cli --version 0.8.6 --features postgres --locked
       - name: Run migrations
         run: sqlx migrate run --source backend/migrations
       - name: Run tests
@@ -285,7 +286,7 @@ jobs:
     needs: [generate-secrets]
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b
         env:
           POSTGRES_PASSWORD: ${{ needs.generate-secrets.outputs.pg_password }}
         options: >-
@@ -306,7 +307,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.1
       - uses: Swatinem/rust-cache@v2
       - name: Install sqlx-cli
-        run: cargo install sqlx-cli --version 0.9.1 --features postgres --locked
+        run: cargo install sqlx-cli --version 0.8.6 --features postgres --locked
       - name: Apply the baseline to an empty database
         run: sqlx migrate run --source backend/migrations
       - name: Confirm a second migration run is a no-op
@@ -358,9 +359,20 @@ jobs:
 
   sqlx-check:
     name: SQLx Prepare Check
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     needs: [generate-secrets]
+    services:
+      postgres:
+        image: pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b
+        env:
+          POSTGRES_PASSWORD: ${{ needs.generate-secrets.outputs.pg_password }}
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
     env:
       # Per-run cryptographically random database password. The container is
       # ephemeral and only reachable from within this job.
@@ -371,11 +383,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.1
       - uses: Swatinem/rust-cache@v2
       - name: Install sqlx-cli
-        run: cargo install sqlx-cli --version 0.9.1 --features postgres --locked
-      - name: Start PostgreSQL
-        run: |
-          docker run -d -e POSTGRES_PASSWORD="${POSTGRES_PASSWORD}" -p 5432:5432 pgvector/pgvector:pg16
-          sleep 5
+        run: cargo install sqlx-cli --version 0.8.6 --features postgres --locked
       - name: Run migrations
         run: sqlx migrate run --source backend/migrations
         env:
@@ -392,7 +400,7 @@ jobs:
     needs: [generate-secrets]
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b
         env:
           POSTGRES_PASSWORD: ${{ needs.generate-secrets.outputs.pg_password }}
         options: >-
@@ -414,7 +422,7 @@ jobs:
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
       - name: Install sqlx-cli
-        run: cargo install sqlx-cli --version 0.9.1 --features postgres --locked
+        run: cargo install sqlx-cli --version 0.8.6 --features postgres --locked
       - name: Run migrations
         run: sqlx migrate run --source backend/migrations
       - name: Generate coverage
