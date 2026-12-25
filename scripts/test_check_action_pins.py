@@ -282,6 +282,123 @@ class ActionPinGuardTests(unittest.TestCase):
                 )
                 self.assertEqual(errors, [])
 
+    def test_multiline_flow_steps_ignore_decoy_inputs(self):
+        for action, key, value in (
+            ("dtolnay/rust-toolchain", "toolchain", "1.97.1"),
+            ("taiki-e/install-action", "tool", "cargo-llvm-cov"),
+        ):
+            for decoy in (
+                f'name: "{{{key}: {value}}}"',
+                f"env: {{{key}: {value}}}",
+            ):
+                with self.subTest(action=action, decoy=decoy):
+                    errors = self.check_flow(
+                        f"\n      uses: {action}@{SHA},\n      {decoy}\n    "
+                    )
+                    self.assertEqual(len(errors), 1, errors)
+                    self.assertIn(f"requires with.{key}", errors[0])
+                    self.assertRegex(errors[0], r"workflow\.yml:5 ")
+
+    def test_bare_dash_steps_require_and_find_inputs(self):
+        errors = self.check_fixture(
+            f"      -\n        uses: dtolnay/rust-toolchain@{SHA}\n"
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("requires with.toolchain", errors[0])
+
+        errors = self.check_fixture(
+            f"      -\n        uses: dtolnay/rust-toolchain@{SHA}\n"
+            "        with:\n          toolchain: 1.97.1\n"
+        )
+        self.assertEqual(errors, [])
+
+    def test_block_steps_support_flow_with_mappings(self):
+        for action, key, value in (
+            ("dtolnay/rust-toolchain", "toolchain", "1.97.1"),
+            ("taiki-e/install-action", "tool", "cargo-llvm-cov"),
+        ):
+            with self.subTest(action=action, case="valid"):
+                errors = self.check_fixture(
+                    f"      - uses: {action}@{SHA}\n"
+                    f"        with: {{{key}: {value}}}\n"
+                )
+                self.assertEqual(errors, [])
+            with self.subTest(action=action, case="empty"):
+                errors = self.check_fixture(
+                    f"      - uses: {action}@{SHA}\n"
+                    f'        with: {{{key}: ""}}\n'
+                )
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(f"requires with.{key}", errors[0])
+
+    def test_quoted_and_commented_scalars_do_not_create_flow_uses(self):
+        pinned_checkout = f"      - uses: actions/checkout@{SHA}\n"
+        for body in (
+            '      - name: "example {uses: fake/action@v1}"\n'
+            "        run: echo ok\n",
+            "      - name: example # {uses: fake/action@v1}\n"
+            "        run: echo ok\n",
+            '      - "run": \'echo "{uses: fake/action@v1}"\'\n',
+            '      - run: \'echo "{uses: fake/action@v1}"\'\n',
+        ):
+            with self.subTest(body=body):
+                self.assertEqual(self.check_fixture(body + pinned_checkout), [])
+
+        text = workflow(pinned_checkout).replace(
+            "name: test", 'name: "example, uses: fake/action@v1"', 1
+        )
+        self.assertEqual(self.check_workflow(text), [])
+
+    def test_flow_string_decoys_do_not_duplicate_or_hide_real_uses(self):
+        decoy = 'name: "example, uses: fake/action@v1"'
+        errors = self.check_flow(f'{decoy}, uses: "actions/checkout@{SHA}"')
+        self.assertEqual(errors, [])
+
+        errors = self.check_flow(f"{decoy}, uses: actions/checkout@v7")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("non-SHA uses: actions/checkout@v7", errors[0])
+
+    def test_multiline_flow_steps_accept_direct_required_inputs(self):
+        for mapping in (
+            f'uses: dtolnay/rust-toolchain@{SHA}, with: {{toolchain: "1.97.1"}}',
+            f"\n      uses: dtolnay/rust-toolchain@{SHA},\n"
+            '      with: {\n        toolchain: "1.97.1"\n      }\n    ',
+        ):
+            with self.subTest(mapping=mapping):
+                self.assertEqual(self.check_flow(mapping), [])
+
+    def test_flow_with_and_required_inputs_must_have_mapping_scalar_types(self):
+        for mapping in (
+            f'uses: dtolnay/rust-toolchain@{SHA}, with: "{{toolchain: 1.97.1}}"',
+            f"uses: dtolnay/rust-toolchain@{SHA}, "
+            "with: {toolchain: {version: 1.97.1}}",
+            f"uses: dtolnay/rust-toolchain@{SHA}, with: {{toolchain: [1.97.1]}}",
+            f"uses: taiki-e/install-action@{SHA}, with: {{tool: {{name: cargo-llvm-cov}}}}",
+        ):
+            with self.subTest(mapping=mapping):
+                errors = self.check_flow(mapping)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("requires with.", errors[0])
+
+        errors = self.check_fixture(
+            f"      - uses: dtolnay/rust-toolchain@{SHA}\n"
+            '        with: "{toolchain: 1.97.1}"\n'
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("requires with.toolchain", errors[0])
+
+        errors = self.check_flow(
+            f'uses: dtolnay/rust-toolchain@{SHA}, with: {{toolchain: "{{1.97.1}}"}}'
+        )
+        self.assertEqual(errors, [])
+
+    def test_block_action_scalars_strip_comments_and_unquote(self):
+        errors = self.check_fixture(
+            f'      - "uses": "dtolnay/rust-toolchain@{SHA}" # pinned\n'
+            '        "with": {toolchain: "1.97.1"} # required\n'
+        )
+        self.assertEqual(errors, [])
+
     def test_step_splitter_fixture_ignores_nested_lists(self):
         text = workflow(
             "      - run: cargo test\n"

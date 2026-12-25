@@ -9,11 +9,10 @@ from pathlib import Path
 
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-USES_RE = re.compile(r"^\s*(?:-\s+)?[\"']?uses[\"']?\s*:\s*(.+)$")
-FLOW_USES_RE = re.compile(r"[{,]\s*[\"']?uses[\"']?\s*:\s*([^,}\]]+)")
-FLOW_INPUT_RE = re.compile(r"[{,]\s*[\"']?(toolchain|tool)[\"']?\s*:\s*([^,}\]]+)")
+USES_RE = re.compile(r"^\s*(?:-\s+)?[\"']?uses[\"']?\s*:\s*(.*)$")
 STEPS_RE = re.compile(r"^([ \t]*)steps:[ \t]*(?:#.*)?$")
-WITH_RE = re.compile(r"^([ \t]*)with:[ \t]*(?:#.*)?$")
+STEP_DASH_RE = re.compile(r"^([ \t]*)-(?:[ \t]+|$)")
+WITH_RE = re.compile(r"^([ \t]*)[\"']?with[\"']?:[ \t]*(.*)$")
 KEY_RE = re.compile(r"^([ \t]*)([A-Za-z_][A-Za-z0-9_-]*):[ \t]*(.*)$")
 BLOCK_SCALAR_RE = re.compile(
     r"^([ \t]*)(?:- )?([A-Za-z0-9_-]+):[ \t]*[|>](?:[1-9][+-]?|[+-][1-9]?)?"
@@ -41,11 +40,150 @@ def iter_code_lines(lines):
         yield index, line
 
 
-def normalize_scalar(value):
-    value = value.split("#", 1)[0].strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-        value = value[1:-1].strip()
+def strip_comments(text):
+    result = []
+    quote = None
+    i = 0
+    while i < len(text):
+        character = text[i]
+        if quote == "'":
+            result.append(character)
+            if character == "'":
+                if i + 1 < len(text) and text[i + 1] == "'":
+                    result.append("'")
+                    i += 1
+                else:
+                    quote = None
+        elif quote == '"':
+            result.append(character)
+            if character == "\\" and i + 1 < len(text):
+                result.append(text[i + 1])
+                i += 1
+            elif character == '"':
+                quote = None
+        elif character in "'\"":
+            quote = character
+            result.append(character)
+        elif character == "#" and (
+            i == 0 or text[i - 1] == "\n" or text[i - 1] in " \t"
+        ):
+            while i < len(text) and text[i] != "\n":
+                i += 1
+            continue
+        else:
+            result.append(character)
+        i += 1
+    return "".join(result)
+
+
+def parse_scalar(value):
+    value = strip_comments(value).strip()
+    if re.fullmatch(r"'(?:[^']|'')*'", value, re.DOTALL):
+        return value[1:-1].replace("''", "'").strip()
+    if re.fullmatch(r'"(?:[^"\\]|\\.)*"', value, re.DOTALL):
+        return value[1:-1].strip()
     return value
+
+
+def split_top_level(text, delimiter, maxsplit=None):
+    parts = []
+    start = 0
+    depth = 0
+    quote = None
+    i = 0
+    while i < len(text):
+        character = text[i]
+        if quote == "'":
+            if character == "'":
+                if i + 1 < len(text) and text[i + 1] == "'":
+                    i += 1
+                else:
+                    quote = None
+        elif quote == '"':
+            if character == "\\":
+                i += 1
+            elif character == '"':
+                quote = None
+        elif character in "'\"":
+            quote = character
+        elif character in "{[":
+            depth += 1
+        elif character in "}]":
+            depth = max(0, depth - 1)
+        elif character == delimiter and depth == 0 and (
+            maxsplit is None or len(parts) < maxsplit
+        ):
+            parts.append(text[start:i])
+            start = i + 1
+        i += 1
+    parts.append(text[start:])
+    return parts
+
+
+def flow_entries(raw):
+    values = {}
+    inner = strip_comments(raw.strip()[1:-1])
+    for entry in split_top_level(inner, ","):
+        pair = split_top_level(entry, ":", maxsplit=1)
+        if len(pair) != 2:
+            continue
+        key = parse_scalar(pair[0])
+        if key:
+            values[key] = pair[1].strip()
+    return values
+
+
+def parse_flow_map(raw):
+    return {key: parse_scalar(value) for key, value in flow_entries(raw).items()}
+
+
+def flow_input_values(raw):
+    values = parse_flow_map(raw)
+    for key, value in flow_entries(raw).items():
+        if value.startswith(("{", "[")):
+            values[key] = ""
+    return values
+
+
+def flow_mappings(text):
+    mappings = []
+    depth = 0
+    start = 0
+    quote = None
+    comment = False
+    i = 0
+    while i < len(text):
+        character = text[i]
+        if comment:
+            if character == "\n":
+                comment = False
+        elif quote == "'":
+            if character == "'":
+                if i + 1 < len(text) and text[i + 1] == "'":
+                    i += 1
+                else:
+                    quote = None
+        elif quote == '"':
+            if character == "\\":
+                i += 1
+            elif character == '"':
+                quote = None
+        elif character in "'\"":
+            quote = character
+        elif character == "#" and (
+            i == 0 or text[i - 1] == "\n" or text[i - 1] in " \t"
+        ):
+            comment = True
+        elif character == "{":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif character == "}" and depth:
+            depth -= 1
+            if depth == 0:
+                mappings.append((start, i + 1, text[start : i + 1]))
+        i += 1
+    return mappings
 
 
 def split_steps(text):
@@ -73,7 +211,7 @@ def split_steps(text):
                 j += 1
                 continue
             indent = len(line) - len(line.lstrip(" \t"))
-            dash = re.match(r"^([ \t]*)- ", line)
+            dash = STEP_DASH_RE.match(line)
             if indent < steps_indent or (indent == steps_indent and not dash):
                 end = j
                 break
@@ -98,6 +236,11 @@ def with_values(step_text):
         match = WITH_RE.match(line)
         if not match:
             continue
+        value = strip_comments(match.group(2)).strip()
+        if value.startswith("{") and value.endswith("}"):
+            return flow_input_values(value)
+        if parse_scalar(value):
+            return {}
         with_indent = len(match.group(1))
         entries = []
         for _, child in iter_code_lines(lines[i + 1 :]):
@@ -113,34 +256,36 @@ def with_values(step_text):
             return {}
         child_indent = min(entry[0] for entry in entries)
         return {
-            key: normalize_scalar(value)
+            key: parse_scalar(value)
             for indent, key, value in entries
             if indent == child_indent
         }
     return {}
 
 
-def flow_mapping(line, position):
-    openings = []
-    for index, character in enumerate(line[:position]):
-        if character == "{":
-            openings.append(index)
-        elif character == "}" and openings:
-            openings.pop()
-    start = openings[-1]
-    depth = 0
-    for index in range(start, len(line)):
-        if line[index] == "{":
-            depth += 1
-        elif line[index] == "}":
-            depth -= 1
-            if depth == 0:
-                return line[start : index + 1]
-    return line[start:]
-
-
 def iter_uses(text):
     lines = text.splitlines()
+    code_lines = dict(iter_code_lines(lines))
+    masked_text = "\n".join(code_lines.get(index, "") for index in range(len(lines)))
+    mappings = flow_mappings(masked_text)
+    flow_lines = set()
+    found = []
+
+    for start, end, raw in mappings:
+        start_line = masked_text.count("\n", 0, start)
+        end_line = masked_text.count("\n", 0, end)
+        flow_lines.update(range(start_line, end_line + 1))
+        values = flow_entries(raw)
+        if "uses" not in values:
+            continue
+        with_value = values.get("with", "")
+        inputs = (
+            flow_input_values(with_value)
+            if with_value.startswith("{") and with_value.endswith("}")
+            else {}
+        )
+        found.append((start_line, parse_scalar(values["uses"]), inputs))
+
     step_inputs = {}
     for step in split_steps(text):
         values = with_values(step.text)
@@ -148,22 +293,16 @@ def iter_uses(text):
             step_inputs[step.line + offset] = values
 
     for index, line in iter_code_lines(lines):
+        if index in flow_lines:
+            continue
         stripped = line.lstrip()
         if not stripped or stripped.startswith("#"):
             continue
         match = USES_RE.match(line)
         if match:
-            yield index, normalize_scalar(match.group(1)), step_inputs.get(index)
-            continue
-        if stripped.startswith(("run:", "- run:")):
-            continue
-        for match in FLOW_USES_RE.finditer(line):
-            mapping = flow_mapping(line, match.start(1))
-            values = {
-                key: normalize_scalar(value)
-                for key, value in FLOW_INPUT_RE.findall(mapping)
-            }
-            yield index, normalize_scalar(match.group(1)), values
+            found.append((index, parse_scalar(match.group(1)), step_inputs.get(index)))
+
+    yield from sorted(found, key=lambda item: item[0])
 
 
 def check_files(paths):
