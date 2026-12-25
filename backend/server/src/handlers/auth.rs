@@ -101,7 +101,7 @@ async fn validate_credentials(
                     "Rejecting unscoped login because email is ambiguous across tenants"
                 );
                 // Constant-time path: keep timing indistinguishable.
-                drop(PasswordHasher::verify("dummy", DUMMY_HASH));
+                drop(PasswordHasher::verify(&req.password, DUMMY_HASH));
                 if let Some(ip) = ip {
                     if metadata_store.record_login_failure(ip).await.is_err() {
                         tracing::warn!(
@@ -126,7 +126,7 @@ async fn validate_credentials(
         None => {
             // Constant-time path: perform a dummy Argon2 verify so that
             // non-existent emails take the same time as wrong passwords.
-            drop(PasswordHasher::verify("dummy", DUMMY_HASH));
+            drop(PasswordHasher::verify(&req.password, DUMMY_HASH));
 
             if let Some(ip) = ip {
                 if metadata_store.record_login_failure(ip).await.is_err() {
