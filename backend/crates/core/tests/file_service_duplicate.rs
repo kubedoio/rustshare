@@ -640,10 +640,14 @@ impl PermissionResolverOps for SharedFolderPermissionOps {
 
     async fn find_all_user_shares_for_folders(
         &self,
-        _folder_ids: &[Uuid],
+        folder_ids: &[Uuid],
         _tenant_id: Uuid,
     ) -> Result<Vec<Share>> {
-        Ok(Vec::new())
+        if folder_ids.contains(&self.folder.id) {
+            Ok(vec![self.share.clone()])
+        } else {
+            Ok(Vec::new())
+        }
     }
 
     async fn find_all_group_shares_for_folders(
