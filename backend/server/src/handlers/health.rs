@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::state::AppState;
 
-const READINESS_DEPENDENCY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+const READINESS_DEPENDENCY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 async fn within_deadline<F, T>(duration: std::time::Duration, future: F) -> Option<T>
 where
@@ -87,15 +87,26 @@ pub async fn readiness_check(
 ) -> (StatusCode, Json<ReadinessResponse>) {
     let mut components = HashMap::new();
 
+    let (db_result, storage_result, event_db_result, auth_health) = tokio::join!(
+        within_deadline(
+            READINESS_DEPENDENCY_TIMEOUT,
+            sqlx::query("SELECT 1").fetch_one(state.metadata_store.pool()),
+        ),
+        within_deadline(
+            READINESS_DEPENDENCY_TIMEOUT,
+            state.object_store.health_check(),
+        ),
+        within_deadline(
+            READINESS_DEPENDENCY_TIMEOUT,
+            sqlx::query("SELECT 1").fetch_one(state.event_store.pool()),
+        ),
+        check_auth_health(&state),
+    );
+
     // ------------------------------------------------------------------
     // Database (metadata projection)
     // ------------------------------------------------------------------
-    let db_health = match within_deadline(
-        READINESS_DEPENDENCY_TIMEOUT,
-        sqlx::query("SELECT 1").fetch_one(state.metadata_store.pool()),
-    )
-    .await
-    {
+    let db_health = match db_result {
         Some(Ok(_)) => ComponentHealth::healthy(),
         Some(Err(e)) => {
             tracing::error!(error = %e, "Readiness probe: database connectivity failed");
@@ -104,7 +115,7 @@ pub async fn readiness_check(
         None => {
             tracing::warn!(
                 component = "database",
-                timeout_secs = READINESS_DEPENDENCY_TIMEOUT.as_secs(),
+                timeout_ms = READINESS_DEPENDENCY_TIMEOUT.as_millis(),
                 "Readiness probe timed out"
             );
             ComponentHealth::unhealthy("database readiness check timed out")
@@ -115,12 +126,7 @@ pub async fn readiness_check(
     // ------------------------------------------------------------------
     // Object storage
     // ------------------------------------------------------------------
-    let storage_health = match within_deadline(
-        READINESS_DEPENDENCY_TIMEOUT,
-        state.object_store.health_check(),
-    )
-    .await
-    {
+    let storage_health = match storage_result {
         Some(Ok(_)) => ComponentHealth::healthy(),
         Some(Err(e)) => {
             tracing::error!(error = %e, "Readiness probe: object storage check failed");
@@ -129,7 +135,7 @@ pub async fn readiness_check(
         None => {
             tracing::warn!(
                 component = "object_storage",
-                timeout_secs = READINESS_DEPENDENCY_TIMEOUT.as_secs(),
+                timeout_ms = READINESS_DEPENDENCY_TIMEOUT.as_millis(),
                 "Readiness probe timed out"
             );
             ComponentHealth::unhealthy("object storage readiness check timed out")
@@ -140,14 +146,7 @@ pub async fn readiness_check(
     // ------------------------------------------------------------------
     // Event delivery (event store DB + broadcaster channel)
     // ------------------------------------------------------------------
-    let event_db_ok = matches!(
-        within_deadline(
-            READINESS_DEPENDENCY_TIMEOUT,
-            sqlx::query("SELECT 1").fetch_one(state.event_store.pool()),
-        )
-        .await,
-        Some(Ok(_))
-    );
+    let event_db_ok = matches!(event_db_result, Some(Ok(_)));
     let broadcaster_ok = state.broadcaster.is_healthy();
 
     let event_health = if !event_db_ok {
@@ -162,7 +161,6 @@ pub async fn readiness_check(
     // ------------------------------------------------------------------
     // Auth / session health
     // ------------------------------------------------------------------
-    let auth_health = check_auth_health(&state).await;
     components.insert("auth_session".to_string(), auth_health);
 
     // ------------------------------------------------------------------
@@ -252,7 +250,7 @@ async fn check_auth_health(state: &AppState) -> ComponentHealth {
         None => {
             tracing::warn!(
                 component = "auth_session",
-                timeout_secs = READINESS_DEPENDENCY_TIMEOUT.as_secs(),
+                timeout_ms = READINESS_DEPENDENCY_TIMEOUT.as_millis(),
                 "Readiness probe timed out"
             );
             return ComponentHealth::unhealthy("session table readiness check timed out");
@@ -302,6 +300,21 @@ pub fn evaluate_readiness(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readiness_dependency_timeout_stays_within_healthcheck_budget() {
+        assert!(READINESS_DEPENDENCY_TIMEOUT < std::time::Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn readiness_dependency_probes_finish_concurrently_within_budget() {
+        let started = std::time::Instant::now();
+        let probe = || within_deadline(READINESS_DEPENDENCY_TIMEOUT, std::future::pending::<()>());
+
+        let _ = tokio::join!(probe(), probe(), probe(), probe());
+
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
 
     #[tokio::test]
     async fn within_deadline_returns_value_when_future_finishes_in_time() {
