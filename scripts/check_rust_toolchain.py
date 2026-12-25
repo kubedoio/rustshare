@@ -81,9 +81,11 @@ def check(root: Path) -> list[str]:
         cwd=root,
     ).decode().split("\0")
     # shortcut: explicit selectors only, extend checks/fixtures for new build syntax.
+    action_selector = r"dtolnay/rust-toolchain@([^\s#\"'{}\[\],]+)"
+    toolchain_selector = r"\btoolchain[\"']?\s*:\s*[\"']?([^\s#\"'{}\[\],]+)"
     selectors = (
-        r"dtolnay/rust-toolchain@([^\s#\"'{}\[\],]+)",
-        r"\btoolchain[\"']?\s*:\s*[\"']?([^\s#\"'{}\[\],]+)",
+        action_selector,
+        toolchain_selector,
         r"\b(?:cargo|cross|rustc|rustfmt|clippy-driver)\s+\+([^\s;\\]+)",
         r"\b(?:RUSTUP_TOOLCHAIN|RUST_TOOLCHAIN|RUST_VERSION)(?:[\"']?\s*[:=]\s*|\s+)([^\s;\\]+)",
         r"\brustup\s+(?:toolchain\s+(?:install|link)|default|override\s+set|run)\s+([^\s;\\]+)",
@@ -101,7 +103,8 @@ def check(root: Path) -> list[str]:
             continue
         continued_image = False
         untagged_rust = r"(?:(?:docker.io|index.docker.io)/)?(?:library/)?rust(?=[\s\"'@},\]]|$)"
-        for number, line in logical_lines((root / path).read_text()):
+        lines = list(logical_lines((root / path).read_text()))
+        for index, (number, line) in enumerate(lines):
             if workflow:
                 for flags in re.findall(
                     r"\bcargo(?:\s+\+[^\s]+)?\s+install\b([^;&|]*)",
@@ -128,6 +131,23 @@ def check(root: Path) -> list[str]:
             for pattern in selectors:
                 for match in re.finditer(pattern, line):
                     selected = match[1].strip("\"'")
+                    if pattern == action_selector and re.fullmatch(r"[0-9a-f]{40}", selected):
+                        step = line[match.start() :]
+                        if not re.search(r"\bsteps[\"']?\s*:\s*\[", line):
+                            indent = len(line) - len(line.lstrip())
+                            for _, following in lines[index + 1 :]:
+                                following_indent = len(following) - len(following.lstrip())
+                                if following_indent <= indent and re.match(
+                                    r"\s*-\s+(?:uses|name|run)[\"']?\s*:", following
+                                ):
+                                    break
+                                step += "\n" + following
+                        if not re.search(toolchain_selector, step):
+                            errors.append(
+                                f"{name}:{number}: SHA-pinned dtolnay/rust-toolchain requires "
+                                f"toolchain {channel} in the same step"
+                            )
+                        continue
                     if selected != channel:
                         errors.append(f"{name}:{number}: compiler selector {selected!r}; expected {channel}")
             if workflow or dockerfile:
