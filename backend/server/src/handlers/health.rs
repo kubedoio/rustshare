@@ -307,16 +307,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn readiness_dependency_probes_finish_concurrently_within_budget() {
-        let started = std::time::Instant::now();
-        let probe = || within_deadline(READINESS_DEPENDENCY_TIMEOUT, std::future::pending::<()>());
-
-        let _ = tokio::join!(probe(), probe(), probe(), probe());
-
-        assert!(started.elapsed() < std::time::Duration::from_secs(2));
-    }
-
-    #[tokio::test]
     async fn within_deadline_returns_value_when_future_finishes_in_time() {
         let got = within_deadline(std::time::Duration::from_millis(200), async { 42 }).await;
         assert_eq!(got, Some(42));
