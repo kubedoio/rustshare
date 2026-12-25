@@ -399,6 +399,95 @@ class ActionPinGuardTests(unittest.TestCase):
         )
         self.assertEqual(errors, [])
 
+    def test_nested_flow_jobs_find_step_uses_exactly_once(self):
+        for job in (
+            "jobs:\n  test: {runs-on: ubuntu-latest, steps: [{uses: actions/checkout@v7}]}\n",
+            "jobs: {test: {runs-on: ubuntu-latest, steps: [{uses: actions/checkout@v7}]}}\n",
+        ):
+            with self.subTest(job=job):
+                text = "name: test\non: push\n" + job
+                uses = list(guard.iter_uses(text))
+                self.assertEqual(len(uses), 1, uses)
+                self.assertEqual(uses[0][1], "actions/checkout@v7")
+                errors = self.check_workflow(text)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("non-SHA uses: actions/checkout@v7", errors[0])
+
+        text = (
+            "name: test\non: push\n"
+            f"jobs: {{test: {{runs-on: ubuntu-latest, steps: [{{uses: dtolnay/rust-toolchain@{SHA}}}]}}}}\n"
+        )
+        self.assertEqual(len(list(guard.iter_uses(text))), 1)
+        errors = self.check_workflow(text)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("requires with.toolchain", errors[0])
+
+        text = (
+            "name: test\non: push\n"
+            f"jobs: {{test: {{runs-on: ubuntu-latest, steps: [{{uses: dtolnay/rust-toolchain@{SHA}, "
+            "with: {toolchain: 1.97.1}}}]}}}\n"
+        )
+        self.assertEqual(len(list(guard.iter_uses(text))), 1)
+        self.assertEqual(self.check_workflow(text), [])
+
+    def test_quoted_steps_key_preserves_step_input_association(self):
+        missing = workflow(f"      - uses: dtolnay/rust-toolchain@{SHA}\n").replace(
+            "    steps:", '    "steps":', 1
+        )
+        errors = self.check_workflow(missing)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("requires with.toolchain", errors[0])
+
+        valid = workflow(
+            f"      - uses: dtolnay/rust-toolchain@{SHA}\n"
+            "        with:\n          toolchain: 1.97.1\n"
+        ).replace("    steps:", '    "steps":', 1)
+        self.assertEqual(self.check_workflow(valid), [])
+        match = guard.STEPS_RE.match('    "steps":')
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(1), "    ")
+
+    def test_quoted_with_child_keys_and_capture_groups(self):
+        for version in ("1.97.1", "1.98.0"):
+            with self.subTest(version=version):
+                errors = self.check_fixture(
+                    f"      - uses: dtolnay/rust-toolchain@{SHA}\n"
+                    "        with:\n"
+                    f'          "toolchain": "{version}"\n'
+                )
+                self.assertEqual(errors, [])
+
+        errors = self.check_fixture(
+            f"      - uses: dtolnay/rust-toolchain@{SHA}\n"
+            "        with:\n"
+            '          "toolchain": ""\n'
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("requires with.toolchain", errors[0])
+
+        match = guard.KEY_RE.match('          "toolchain": "1.97.1"')
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(1), "          ")
+        self.assertEqual(match.group(2), "toolchain")
+        self.assertEqual(match.group(3), '"1.97.1"')
+
+    def test_quoted_block_scalar_keys_mask_bodies_and_keep_captures(self):
+        for header in ('"run": |', "'run': |-", '"run": |2', "'run': >-"):
+            with self.subTest(header=header):
+                body = (
+                    f"      - {header}\n"
+                    "          uses: fake/action@v1\n"
+                    "          - name: fake\n"
+                    f"      - uses: actions/checkout@{SHA}\n"
+                )
+                self.assertEqual(self.check_fixture(body), [])
+                self.assertEqual(len(guard.split_steps(workflow(body))), 2)
+
+        match = guard.BLOCK_SCALAR_RE.match('      - "run": |-2')
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(1), "      ")
+        self.assertEqual(match.group(2), "run")
+
     def test_step_splitter_fixture_ignores_nested_lists(self):
         text = workflow(
             "      - run: cargo test\n"

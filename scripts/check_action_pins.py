@@ -10,12 +10,12 @@ from pathlib import Path
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 USES_RE = re.compile(r"^\s*(?:-\s+)?[\"']?uses[\"']?\s*:\s*(.*)$")
-STEPS_RE = re.compile(r"^([ \t]*)steps:[ \t]*(?:#.*)?$")
+STEPS_RE = re.compile(r"^([ \t]*)[\"']?steps[\"']?:[ \t]*(?:#.*)?$")
 STEP_DASH_RE = re.compile(r"^([ \t]*)-(?:[ \t]+|$)")
 WITH_RE = re.compile(r"^([ \t]*)[\"']?with[\"']?:[ \t]*(.*)$")
-KEY_RE = re.compile(r"^([ \t]*)([A-Za-z_][A-Za-z0-9_-]*):[ \t]*(.*)$")
+KEY_RE = re.compile(r"^([ \t]*)[\"']?([A-Za-z_][A-Za-z0-9_-]*)[\"']?:[ \t]*(.*)$")
 BLOCK_SCALAR_RE = re.compile(
-    r"^([ \t]*)(?:- )?([A-Za-z0-9_-]+):[ \t]*[|>](?:[1-9][+-]?|[+-][1-9]?)?"
+    r"^([ \t]*)(?:- )?[\"']?([A-Za-z0-9_-]+)[\"']?:[ \t]*[|>](?:[1-9][+-]?|[+-][1-9]?)?"
     r"(?:[ \t]+#.*)?[ \t]*$"
 )
 
@@ -133,22 +133,16 @@ def flow_entries(raw):
     return values
 
 
-def parse_flow_map(raw):
-    return {key: parse_scalar(value) for key, value in flow_entries(raw).items()}
-
-
 def flow_input_values(raw):
-    values = parse_flow_map(raw)
-    for key, value in flow_entries(raw).items():
-        if value.startswith(("{", "[")):
-            values[key] = ""
-    return values
+    return {
+        key: "" if value.startswith(("{", "[")) else parse_scalar(value)
+        for key, value in flow_entries(raw).items()
+    }
 
 
 def flow_mappings(text):
     mappings = []
-    depth = 0
-    start = 0
+    starts = []
     quote = None
     comment = False
     i = 0
@@ -175,13 +169,10 @@ def flow_mappings(text):
         ):
             comment = True
         elif character == "{":
-            if depth == 0:
-                start = i
-            depth += 1
-        elif character == "}" and depth:
-            depth -= 1
-            if depth == 0:
-                mappings.append((start, i + 1, text[start : i + 1]))
+            starts.append(i)
+        elif character == "}" and starts:
+            start = starts.pop()
+            mappings.append((start, i + 1, text[start : i + 1]))
         i += 1
     return mappings
 
@@ -268,23 +259,25 @@ def iter_uses(text):
     code_lines = dict(iter_code_lines(lines))
     masked_text = "\n".join(code_lines.get(index, "") for index in range(len(lines)))
     mappings = flow_mappings(masked_text)
-    flow_lines = set()
     found = []
+    seen = set()
 
-    for start, end, raw in mappings:
-        start_line = masked_text.count("\n", 0, start)
-        end_line = masked_text.count("\n", 0, end)
-        flow_lines.update(range(start_line, end_line + 1))
+    for start, end, raw in sorted(mappings):
         values = flow_entries(raw)
         if "uses" not in values:
             continue
+        value = parse_scalar(values["uses"])
+        if (start, value) in seen:
+            continue
+        seen.add((start, value))
         with_value = values.get("with", "")
         inputs = (
             flow_input_values(with_value)
             if with_value.startswith("{") and with_value.endswith("}")
             else {}
         )
-        found.append((start_line, parse_scalar(values["uses"]), inputs))
+        start_line = masked_text.count("\n", 0, start)
+        found.append((start_line, value, inputs))
 
     step_inputs = {}
     for step in split_steps(text):
@@ -292,15 +285,26 @@ def iter_uses(text):
         for offset in range(len(step.text.splitlines())):
             step_inputs[step.line + offset] = values
 
+    line_offsets = []
+    offset = 0
+    for line in masked_text.splitlines():
+        line_offsets.append(offset)
+        offset += len(line) + 1
+
     for index, line in iter_code_lines(lines):
-        if index in flow_lines:
-            continue
         stripped = line.lstrip()
         if not stripped or stripped.startswith("#"):
             continue
         match = USES_RE.match(line)
-        if match:
-            found.append((index, parse_scalar(match.group(1)), step_inputs.get(index)))
+        if not match:
+            continue
+        position = line_offsets[index] + match.start()
+        if any(start <= position < end for start, end, _ in mappings):
+            continue
+        value = parse_scalar(match.group(1))
+        if (position, value) not in seen:
+            seen.add((position, value))
+            found.append((index, value, step_inputs.get(index)))
 
     yield from sorted(found, key=lambda item: item[0])
 
