@@ -177,7 +177,7 @@ fn is_local_object_store_host(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]")
 }
 
-fn assert_local_object_store_with(endpoint: &str, bucket: &str) {
+pub fn assert_local_object_store_with(endpoint: &str, bucket: &str) {
     let Ok(parsed) = url::Url::parse(endpoint) else {
         panic!("refusing object-store test endpoint: invalid URL");
     };

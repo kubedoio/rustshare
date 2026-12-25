@@ -7,7 +7,10 @@
 //! 4. Other gets 409 Conflict error
 //!
 //! These tests require a running database and S3-compatible storage.
-//! Run with: cargo test --test conflict_detection -- --ignored
+//! Run with: RUSTSHARE_TEST_DISPOSABLE_DB=1 RUSTSHARE_TEST_DISPOSABLE_OBJECT_STORE=1 \
+//!   DATABASE_URL=postgres://rustshare@localhost:5432/rustshare_test S3_ENDPOINT=http://127.0.0.1:9000 S3_BUCKET=rustshare-test-local cargo test --test conflict_detection -- --ignored --test-threads=1
+
+mod support;
 
 use bytes::Bytes;
 use rustshare_core::domain::User;
@@ -27,8 +30,22 @@ async fn setup_test_env() -> (
     Arc<MetadataStore>,
     Arc<ObjectStore>,
 ) {
-    let database_url = std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://rustshare:changeme@localhost:5432/rustshare".to_string());
+    let database_url = support::calendar_harness::database_url();
+    support::calendar_harness::assert_local_database();
+    assert!(
+        std::env::var("RUSTSHARE_TEST_DISPOSABLE_DB")
+            .ok()
+            .as_deref()
+            == Some("1"),
+        "RUSTSHARE_TEST_DISPOSABLE_DB=1 is required"
+    );
+    assert!(
+        std::env::var("RUSTSHARE_TEST_DISPOSABLE_OBJECT_STORE")
+            .ok()
+            .as_deref()
+            == Some("1"),
+        "RUSTSHARE_TEST_DISPOSABLE_OBJECT_STORE=1 is required"
+    );
 
     let pool = PgPool::connect(&database_url)
         .await
@@ -45,7 +62,8 @@ async fn setup_test_env() -> (
         .unwrap_or_else(|_| "us-east-1".to_string());
     let s3_bucket = std::env::var("S3_BUCKET")
         .or_else(|_| std::env::var("RUSTFS_BUCKET"))
-        .unwrap_or_else(|_| "rustshare".to_string());
+        .unwrap_or_else(|_| "rustshare-test".to_string());
+    support::calendar_harness::assert_local_object_store_with(&s3_endpoint, &s3_bucket);
 
     let object_store = Arc::new(
         ObjectStore::new_with_options(
