@@ -129,10 +129,7 @@
   ],
   "backend/server/src/handlers/mod.rs": [],
   "backend/server/src/handlers/notes.rs": [],
-  "backend/server/src/handlers/notifications.rs": [
-    "Executor.fetch_optional:62605e6f0325cbd5aaf78545b25a319c949843721e0b59fb6093385b5761bcb9",
-    "query:b2ef88b13cfe41ea7ee420b7badb18d600644b29037e8b27c3abf1e5d6cb67a1"
-  ],
+  "backend/server/src/handlers/notifications.rs": [],
   "backend/server/src/handlers/organization_admin/invitations.rs": [],
   "backend/server/src/handlers/organization_admin.rs": [],
   "backend/server/src/handlers/permission_explanation.rs": [],

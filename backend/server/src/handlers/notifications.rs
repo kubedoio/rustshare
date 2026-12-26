@@ -11,7 +11,6 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
 use uuid::Uuid;
 
 use futures_util::stream::{self, StreamExt};
@@ -346,15 +345,12 @@ pub async fn list_activity(
                     .await
                     .unwrap_or(false),
                 AggregateType::Share => {
-                    let row = sqlx::query("SELECT file_id, folder_id FROM shares WHERE id = $1")
-                        .bind(event.aggregate_id)
-                        .fetch_optional(state.event_store.pool())
-                        .await;
-
-                    match row {
-                        Ok(Some(row)) => {
-                            let file_id: Option<Uuid> = row.try_get("file_id").unwrap_or(None);
-                            let folder_id: Option<Uuid> = row.try_get("folder_id").unwrap_or(None);
+                    match state
+                        .notification_service
+                        .activity_share_resource_ids(event.aggregate_id, auth.tenant_id)
+                        .await
+                    {
+                        Ok(Some((file_id, folder_id))) => {
                             if let Some(fid) = file_id {
                                 state
                                     .permission_resolver
