@@ -195,7 +195,10 @@ config_files=(
 	README.md \
 	docs/PRODUCTION_READINESS.md
 )
-for optional_file in docker-compose.fws-candidate.yml docker-compose.dev.yml; do
+for optional_file in \
+	docker-compose.fws-candidate.yml \
+	docker-compose.dev.yml \
+	.elembra/fws-candidate.yml; do
 	[[ ! -f "${optional_file}" ]] || config_files+=("${optional_file}")
 done
 tar -czf "${TARGET_DIR}/config.tar.gz" "${config_files[@]}" >/dev/null 2>&1
