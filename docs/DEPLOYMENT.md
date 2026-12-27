@@ -217,8 +217,8 @@ carried through a private tunnel.
    cover only the actual proxy hops. Check the deployed network against
    [the trust boundary](security-model.md) and record the
    [ingress and protected-share checks](qa/ingress-and-protected-shares.md).
-   If the edge omits `X-Forwarded-For`, clients can share one login
-   rate-limit bucket and lockout key.
+   Verify that the edge supplies the expected `X-Forwarded-For` value and that
+   the configured trusted proxy networks match the deployed hops.
 
 ### RustFS Upgrades
 
@@ -427,18 +427,16 @@ The backend Dockerfile runs as an unprivileged `appuser`. Nginx already runs as 
 
 ## Security Headers
 
-The nginx configuration includes several security headers. Verify they are present and understand what each does:
+Response header configuration is tracked in the security claims registry. Verify the headers at the deployed edge and configure equivalent headers on an external TLS terminator where appropriate:
 
 | Header | Value | Purpose |
 |--------|-------|---------|
-| `Content-Security-Policy` | `default-src 'self'; ...` | Prevents XSS and data injection by controlling resource sources |
-| `Strict-Transport-Security` | `max-age=63072000; includeSubDomains; preload` | Enforces HTTPS for 2 years (HSTS) |
 | `Referrer-Policy` | `strict-origin-when-cross-origin` | Limits referrer information leaked to third parties |
 | `X-Frame-Options` | `SAMEORIGIN` | Prevents clickjacking by restricting iframe embedding |
 | `X-Content-Type-Options` | `nosniff` | Prevents MIME-type sniffing |
 | `X-XSS-Protection` | `1; mode=block` | Legacy XSS filter (defense in depth) |
 
-These headers are configured in the server block of `docker/nginx.conf`. If you use external TLS termination, ensure your edge proxy also sets equivalent headers.
+The documented header values are a configuration reference, not a deployment verification result.
 
 ---
 

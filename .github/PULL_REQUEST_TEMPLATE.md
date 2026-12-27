@@ -32,6 +32,7 @@
 - [ ] I considered permission / visibility impact.
 - [ ] I added or updated tests where behavior changed.
 - [ ] I added a security note for permission, indexing, connector, or RAG-related changes.
+- [ ] I completed a [threat model](../docs/security/threat-model-template.md) for safety-boundary changes, or confirmed none are affected.
 - [ ] Documentation was updated where relevant.
 
 ---

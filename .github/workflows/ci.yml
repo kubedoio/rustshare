@@ -206,6 +206,11 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts -p 'test_check_handler_sql.py'
           python3 scripts/check_handler_sql.py --self-test
+      - name: Check security claims and evidence
+        run: |
+          python3 scripts/check_security_claims.py
+          python3 scripts/check_security_claims.py --self-test
+          python3 -m unittest discover -s scripts -p 'test_check_security_claims.py'
       - name: Check registered test targets and CI verification gates
         run: |
           python3 scripts/check_registered_tests.py

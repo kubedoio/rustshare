@@ -31,6 +31,7 @@ Fill out the PR template, especially:
 - **Changes** — key files/behavior
 - **Validation** — commands run and results
 - **Risk / Safety Notes** — note any sensitive-area impact
+- **Threat model** — for a safety-boundary change, complete the [threat-model template](../security/threat-model-template.md) in the PR description or link the completed document.
 
 ## Safety checklist summary
 
@@ -59,6 +60,7 @@ See [safety-boundaries.md](safety-boundaries.md) for the full list.
 Opening a PR starts a required review loop for the implementing LLM agent. Do this for every PR, including documentation-only changes; a green CI run or a requested human review does not replace it.
 
 1. Review the exact PR head after opening the PR. Read the complete diff and the surrounding callers, contracts, and tests needed to judge it. Check correctness, edge cases, error handling, security and data boundaries, architecture, compatibility, and whether the change is adequately tested.
+   For safety-boundary changes, include the completed threat model in the security review packet and check its trust boundaries, mitigations and tests against the diff.
 2. Record actionable findings by severity and location. Fix every valid finding in code, tests, or documentation. Do not dismiss findings merely because the implementation is small or CI passes.
 3. Run the focused checks affected by each fix, then commit and push the fix with DCO sign-off. Re-review the new exact head; findings can reveal additional issues.
 4. Repeat the review, fix, validation, and re-review cycle until a fresh review of the current head finds no actionable issue. Update the PR description or add a concise PR comment with the reviewed head, checks run, and remaining non-actionable limitations.
