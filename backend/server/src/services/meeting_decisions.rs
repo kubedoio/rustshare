@@ -8,6 +8,34 @@ use uuid::Uuid;
 
 use super::meeting_service::MeetingResourceLink;
 
+pub async fn owner_display_name(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    owner_id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COALESCE(NULLIF(display_name,''),username) FROM users WHERE id=$1 AND tenant_id=$2",
+    )
+    .bind(owner_id)
+    .bind(tenant_id)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn ready_calendar_event_id(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    meeting_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT event_id FROM calendar_event_meeting_links WHERE tenant_id=$1 AND meeting_folder_id=$2 AND state='ready'",
+    )
+    .bind(tenant_id)
+    .bind(meeting_id)
+    .fetch_optional(pool)
+    .await
+}
+
 #[derive(Debug, sqlx::FromRow)]
 pub struct DecisionCreationCommand {
     pub meeting_folder_id: Uuid,

@@ -151,9 +151,10 @@ async fn link_view(
     };
     match authorize_decision(state, auth, id).await {
         Ok(decision) => {
-            let owner_display_name = sqlx::query_scalar::<_, String>("SELECT COALESCE(NULLIF(display_name,''),username) FROM users WHERE id=$1 AND tenant_id=$2")
-                .bind(decision.owner_id).bind(auth.tenant_id).fetch_optional(&state.db_pool).await
-                .map_err(|_|AppError::internal("Decision author unavailable"))?;
+            let owner_display_name =
+                store::owner_display_name(&state.db_pool, auth.tenant_id, decision.owner_id)
+                    .await
+                    .map_err(|_| AppError::internal("Decision author unavailable"))?;
             view.available = true;
             view.decision = Some(MeetingDecisionSummary {
                 id: decision.id,
@@ -373,8 +374,10 @@ pub async fn decision_meetings(
                 next_page = page.page.max(1).checked_add(1);
                 break 'scan;
             }
-            let event_id:Option<Uuid>=sqlx::query_scalar("SELECT event_id FROM calendar_event_meeting_links WHERE tenant_id=$1 AND meeting_folder_id=$2 AND state='ready'")
-            .bind(auth.tenant_id).bind(meeting_id).fetch_optional(&state.db_pool).await.map_err(|_|AppError::internal("Meeting context unavailable"))?;
+            let event_id =
+                store::ready_calendar_event_id(&state.db_pool, auth.tenant_id, meeting_id)
+                    .await
+                    .map_err(|_| AppError::internal("Meeting context unavailable"))?;
             let calendar_event_id = if let Some(event_id) = event_id {
                 match state
                     .calendar_service
