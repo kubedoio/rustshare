@@ -452,8 +452,19 @@ async fn creation_is_idempotent_concurrent_editable_and_persistent_without_copyi
 #[tokio::test]
 #[ignore = "requires the guarded disposable PostgreSQL and object-store services"]
 async fn decision_link_conflict_preserves_existing_resource_link_kind() {
+    assert_eq!(
+        std::env::var("RUSTSHARE_TEST_DISPOSABLE_DB").as_deref(),
+        Ok("1"),
+        "set RUSTSHARE_TEST_DISPOSABLE_DB=1 only for the disposable test database"
+    );
+    let database_url = rustshare_server::test_guard::disposable_database_url_from_env()
+        .unwrap_or_else(|message| panic!("refusing database connection: {message}"));
+    let pool = PgPool::connect(&database_url)
+        .await
+        .expect("connect to guarded disposable PostgreSQL");
+
     let _guard = SERIAL.lock().await;
-    let state = setup_test_env().await;
+    let state = setup_test_env_with_pool(pool).await;
     let tenant = create_test_tenant(&state.db_pool).await;
     let owner = create_test_user(&state, "meeting_decision_link_kind", tenant).await;
     let meeting_id = meeting(&state, owner.id, tenant).await;
@@ -480,6 +491,17 @@ async fn decision_link_conflict_preserves_existing_resource_link_kind() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+
+    let link_id = existing["id"].as_str().expect("resource link id");
+    let (status, _) = request(
+        &api,
+        &token,
+        "DELETE",
+        &format!("/api/v1/meetings/{meeting_id}/decisions/{link_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
 
     let link_kind: String = sqlx::query_scalar(
         "SELECT link_kind FROM meeting_resource_links
@@ -527,6 +549,7 @@ async fn linking_existing_decisions_is_concurrent_retry_safe_and_unlink_preserve
     assert!(left.0.is_success(), "{left:?}");
     assert!(right.0.is_success(), "{right:?}");
     assert_eq!(left.1["id"], right.1["id"]);
+    assert_eq!(left.1["decision"]["owner_display_name"], owner.display_name);
     assert_eq!(
         left.1["decision"]["open_url"],
         format!("/apps/decisions/{decision_id}")
@@ -828,6 +851,7 @@ async fn reverse_pagination_can_reach_authorized_meetings_after_inaccessible_can
     let _guard = SERIAL.lock().await;
     let state = setup_test_env().await;
     let tenant = create_test_tenant(&state.db_pool).await;
+    let foreign_tenant = create_test_tenant(&state.db_pool).await;
     let viewer = create_test_user(&state, "meeting_decision_page_viewer", tenant).await;
     let other = create_test_user(&state, "meeting_decision_page_other", tenant).await;
     let decision_id = decision(&state, viewer.id, tenant).await;
@@ -847,6 +871,37 @@ async fn reverse_pagination_can_reach_authorized_meetings_after_inaccessible_can
             .bind(tenant).bind(folder.id).bind(&resource_ref).execute(&state.db_pool).await.expect("seed inaccessible historical association");
     }
     let visible_id = meeting(&state, viewer.id, tenant).await;
+    configure_calendar(&state, tenant, viewer.id, true).await;
+    let event = state
+        .calendar_service
+        .create_event(
+            tenant,
+            viewer.id,
+            rustshare_server::services::calendar_service::NewCalendarEvent {
+                title: "Tenant scoped link check".into(),
+                description: None,
+                location: None,
+                starts_at: "2026-10-05T14:00:00Z".parse().unwrap(),
+                ends_at: "2026-10-05T15:00:00Z".parse().unwrap(),
+                all_day: false,
+                timezone: "UTC".into(),
+                rrule: None,
+            },
+        )
+        .await
+        .expect("create linked calendar event");
+    sqlx::query(
+        "INSERT INTO calendar_event_meeting_links
+         (tenant_id, owner_id, event_id, meeting_folder_id, state)
+         VALUES ($1,$2,$3,$4,'ready')",
+    )
+    .bind(foreign_tenant)
+    .bind(viewer.id)
+    .bind(event.id)
+    .bind(visible_id)
+    .execute(&state.db_pool)
+    .await
+    .expect("seed foreign-tenant calendar association");
     sqlx::query("INSERT INTO meeting_resource_links (tenant_id,meeting_folder_id,resource_ref_uri,link_kind,created_at) VALUES ($1,$2,$3,'decision','2026-02-01T00:00:00Z')")
         .bind(tenant).bind(visible_id).bind(&resource_ref).execute(&state.db_pool).await.expect("seed later accessible association");
     let later_visible_id = meeting(&state, viewer.id, tenant).await;
@@ -859,12 +914,14 @@ async fn reverse_pagination_can_reach_authorized_meetings_after_inaccessible_can
     assert_eq!(status, StatusCode::OK, "{first}");
     assert_eq!(first["items"].as_array().unwrap().len(), 1);
     assert_eq!(first["items"][0]["id"], visible_id.to_string());
+    assert!(first["items"][0]["calendar_event_id"].is_null());
     assert_eq!(first["next_page"], 2);
     assert!(!first.to_string().contains("Private candidate"));
     let (status, second) = request(&api, &token, "GET", &format!("{uri}&page=2"), None).await;
     assert_eq!(status, StatusCode::OK, "{second}");
     assert_eq!(second["items"].as_array().unwrap().len(), 1);
     assert_eq!(second["items"][0]["id"], later_visible_id.to_string());
+    assert!(second["items"][0]["calendar_event_id"].is_null());
     assert!(second.get("next_page").is_none_or(Value::is_null));
     let (status, all) = request(
         &api,
@@ -881,6 +938,7 @@ async fn reverse_pagination_can_reach_authorized_meetings_after_inaccessible_can
         "inaccessible candidates never affect continuation metadata"
     );
     cleanup(&state.db_pool, tenant).await;
+    cleanup(&state.db_pool, foreign_tenant).await;
 }
 
 #[tokio::test]
