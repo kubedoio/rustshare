@@ -1990,10 +1990,16 @@ async fn reconcile_tombstones_marked() {
 #[tokio::test]
 #[ignore = "requires guarded disposable PostgreSQL with migrations applied"]
 async fn memory_reconcile_admin_lookup_is_active_and_tenant_scoped() {
-    use axum::{extract::State, http::StatusCode, Json};
+    use axum::{
+        extract::{FromRef, State},
+        http::StatusCode,
+        Json,
+    };
     use rustshare_server::handlers::{
+        chat_identity::{admit_identity, AdmissionRequest},
         extractors::{AdminUser, AuthenticatedUser},
         memory_reconcile::{reconcile_chat_memory, ReconcileRequest},
+        AppError,
     };
     use support::calendar_harness::{
         cleanup_tenant, create_test_tenant, create_test_user, setup_test_env_with_pool,
@@ -2029,6 +2035,35 @@ async fn memory_reconcile_admin_lookup_is_active_and_tenant_scoped() {
             .unwrap(),
         Some(tenant)
     );
+    let database_state = rustshare_server::state::DatabaseState::from_ref(&state);
+    let active_principal = admit_identity(
+        AuthenticatedUser {
+            user_id: admin.id,
+            tenant_id: tenant,
+        },
+        State(database_state.clone()),
+        Json(AdmissionRequest {
+            workspace_id: tenant,
+        }),
+    )
+    .await;
+    assert!(matches!(active_principal, Err(AppError::Forbidden(_))));
+    let wrong_tenant_principal = admit_identity(
+        AuthenticatedUser {
+            user_id: admin.id,
+            tenant_id: other_tenant,
+        },
+        State(database_state.clone()),
+        Json(AdmissionRequest {
+            workspace_id: tenant,
+        }),
+    )
+    .await;
+    assert!(matches!(
+        wrong_tenant_principal,
+        Err(AppError::Unauthorized)
+    ));
+
     let response = reconcile_chat_memory(
         AdminUser { user_id: admin.id },
         AuthenticatedUser {
@@ -2077,6 +2112,18 @@ async fn memory_reconcile_admin_lookup_is_active_and_tenant_scoped() {
             .unwrap(),
         None
     );
+    let disabled_principal = admit_identity(
+        AuthenticatedUser {
+            user_id: admin.id,
+            tenant_id: tenant,
+        },
+        State(database_state.clone()),
+        Json(AdmissionRequest {
+            workspace_id: tenant,
+        }),
+    )
+    .await;
+    assert!(matches!(disabled_principal, Err(AppError::Unauthorized)));
     let disabled_response = reconcile_chat_memory(
         AdminUser { user_id: admin.id },
         AuthenticatedUser {
@@ -2105,6 +2152,18 @@ async fn memory_reconcile_admin_lookup_is_active_and_tenant_scoped() {
             .unwrap(),
         None
     );
+    let missing_principal = admit_identity(
+        AuthenticatedUser {
+            user_id: missing_id,
+            tenant_id: tenant,
+        },
+        State(database_state),
+        Json(AdmissionRequest {
+            workspace_id: tenant,
+        }),
+    )
+    .await;
+    assert!(matches!(missing_principal, Err(AppError::Unauthorized)));
     let missing_response = reconcile_chat_memory(
         AdminUser {
             user_id: missing_id,

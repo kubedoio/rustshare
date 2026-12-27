@@ -36,20 +36,7 @@
     "query_scalar:b24c55a9ba225a1272a8900765aa7c4961899f6fcce32b501f9b079a12ef3f86"
   ],
   "backend/server/src/handlers/chat_app.rs": [],
-  "backend/server/src/handlers/chat_identity.rs": [
-    "Executor.fetch_one:9a427cfa0a5808c10ca2f705ec69240200559cf3bb88ddd1029d94617379f929",
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "Executor.fetch_optional:cb65cf2209e376c9a59df40614034ebe085c413924ef97727ff264058b7d3b07",
-    "Executor.fetch_optional:cb65cf2209e376c9a59df40614034ebe085c413924ef97727ff264058b7d3b07",
-    "Executor.fetch_optional:cb65cf2209e376c9a59df40614034ebe085c413924ef97727ff264058b7d3b07",
-    "Executor.fetch_optional:cb65cf2209e376c9a59df40614034ebe085c413924ef97727ff264058b7d3b07",
-    "query_scalar:32b218a123f7ab576a58cdb265775b60f14aa4e887a2515f1806ae29a463ee1e",
-    "query_scalar:32b218a123f7ab576a58cdb265775b60f14aa4e887a2515f1806ae29a463ee1e",
-    "query_scalar:32b218a123f7ab576a58cdb265775b60f14aa4e887a2515f1806ae29a463ee1e",
-    "query_scalar:32b218a123f7ab576a58cdb265775b60f14aa4e887a2515f1806ae29a463ee1e",
-    "query_scalar:32b218a123f7ab576a58cdb265775b60f14aa4e887a2515f1806ae29a463ee1e",
-    "query_scalar:e2dad5edb536c35d284de8518f73c91af42053a689b1ad62c5d864bf8dc5df95"
-  ],
+  "backend/server/src/handlers/chat_identity.rs": [],
   "backend/server/src/handlers/chat_integration.rs": [],
   "backend/server/src/handlers/chat_resource.rs": [
     "Executor.fetch:713c80c3fd3b6f2ba54c1ea3cc69671ba91dc1a4e9782194dc24bbed796475d5"

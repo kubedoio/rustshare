@@ -283,14 +283,12 @@ pub async fn revoke_principal(
     State(db): State<DatabaseState>,
     Path(principal_id): Path<Uuid>,
 ) -> Result<Json<RevokePrincipalResponse>, AppError> {
-    let tenant_id = sqlx::query_scalar::<_, Uuid>(
-        "SELECT tenant_id FROM users WHERE id = $1 AND disabled_at IS NULL",
-    )
-    .bind(admin_id)
-    .fetch_optional(&db.db_pool)
-    .await
-    .map_err(internal_db)?
-    .ok_or(AppError::Unauthorized)?;
+    let tenant_id = db
+        .user_repository
+        .get_active_tenant_id_for_user(admin_id)
+        .await
+        .map_err(internal_db)?
+        .ok_or(AppError::Unauthorized)?;
     let revoked = db
         .chat_identity_store
         .revoke_principal(TenantId(tenant_id), PrincipalId(principal_id))
@@ -348,14 +346,12 @@ pub async fn configure_mapping(
     Path(workspace_id): Path<Uuid>,
     Json(input): Json<MappingRequest>,
 ) -> Result<StatusCode, AppError> {
-    let admin_tenant = sqlx::query_scalar::<_, Uuid>(
-        "SELECT tenant_id FROM users WHERE id = $1 AND disabled_at IS NULL",
-    )
-    .bind(admin_id)
-    .fetch_optional(&db.db_pool)
-    .await
-    .map_err(internal_db)?
-    .ok_or(AppError::Unauthorized)?;
+    let admin_tenant = db
+        .user_repository
+        .get_active_tenant_id_for_user(admin_id)
+        .await
+        .map_err(internal_db)?
+        .ok_or(AppError::Unauthorized)?;
     if admin_tenant != auth.tenant_id {
         return Err(AppError::Forbidden("tenant scope mismatch".into()));
     }
@@ -429,14 +425,12 @@ pub async fn update_community_mapping(
     Path(workspace_id): Path<WorkspaceId>,
     Json(input): Json<UpdateCommunityMappingRequest>,
 ) -> Result<(StatusCode, Json<WorkspaceCommunityMapping>), AppError> {
-    let admin_tenant = sqlx::query_scalar::<_, Uuid>(
-        "SELECT tenant_id FROM users WHERE id = $1 AND disabled_at IS NULL",
-    )
-    .bind(admin_id)
-    .fetch_optional(&db.db_pool)
-    .await
-    .map_err(internal_db)?
-    .ok_or(AppError::Unauthorized)?;
+    let admin_tenant = db
+        .user_repository
+        .get_active_tenant_id_for_user(admin_id)
+        .await
+        .map_err(internal_db)?
+        .ok_or(AppError::Unauthorized)?;
     if admin_tenant != auth.tenant_id {
         return Err(AppError::Forbidden("tenant scope mismatch".into()));
     }
@@ -530,14 +524,12 @@ pub async fn provision_community_mapping(
     State(state): State<AppState>,
     Path(workspace_id): Path<Uuid>,
 ) -> Result<(StatusCode, Json<ProvisionCommunityResponse>), AppError> {
-    let admin_tenant = sqlx::query_scalar::<_, Uuid>(
-        "SELECT tenant_id FROM users WHERE id = $1 AND disabled_at IS NULL",
-    )
-    .bind(admin_id)
-    .fetch_optional(&state.db_pool)
-    .await
-    .map_err(internal_db)?
-    .ok_or(AppError::Unauthorized)?;
+    let admin_tenant = state
+        .user_repository
+        .get_active_tenant_id_for_user(admin_id)
+        .await
+        .map_err(internal_db)?
+        .ok_or(AppError::Unauthorized)?;
     if admin_tenant != auth.tenant_id {
         return Err(AppError::Forbidden("tenant scope mismatch".into()));
     }
@@ -594,14 +586,12 @@ pub async fn get_community_mapping(
     State(db): State<DatabaseState>,
     Path(workspace_id): Path<WorkspaceId>,
 ) -> Result<Json<AdminCommunityMappingResponse>, AppError> {
-    let admin_tenant = sqlx::query_scalar::<_, Uuid>(
-        "SELECT tenant_id FROM users WHERE id = $1 AND disabled_at IS NULL",
-    )
-    .bind(admin_id)
-    .fetch_optional(&db.db_pool)
-    .await
-    .map_err(internal_db)?
-    .ok_or(AppError::Unauthorized)?;
+    let admin_tenant = db
+        .user_repository
+        .get_active_tenant_id_for_user(admin_id)
+        .await
+        .map_err(internal_db)?
+        .ok_or(AppError::Unauthorized)?;
     if admin_tenant != auth.tenant_id {
         return Err(AppError::Forbidden("tenant scope mismatch".into()));
     }
@@ -995,18 +985,12 @@ async fn ensure_active_principal(
     db: &DatabaseState,
     auth: &AuthenticatedUser,
 ) -> Result<(), AppError> {
-    let active = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(
-            SELECT 1 FROM users
-            WHERE id = $1 AND tenant_id = $2 AND disabled_at IS NULL
-        )",
-    )
-    .bind(auth.user_id)
-    .bind(auth.tenant_id)
-    .fetch_one(&db.db_pool)
-    .await
-    .map_err(internal_db)?;
-    if active {
+    let active_tenant = db
+        .user_repository
+        .get_active_tenant_id_for_user(auth.user_id)
+        .await
+        .map_err(internal_db)?;
+    if active_tenant == Some(auth.tenant_id) {
         Ok(())
     } else {
         Err(AppError::Unauthorized)
