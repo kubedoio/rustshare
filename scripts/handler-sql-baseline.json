@@ -123,10 +123,7 @@
   ],
   "backend/server/src/handlers/meetings.rs": [],
   "backend/server/src/handlers/memory_orphan_cleanup.rs": [],
-  "backend/server/src/handlers/memory_reconcile.rs": [
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "query_scalar:32b218a123f7ab576a58cdb265775b60f14aa4e887a2515f1806ae29a463ee1e"
-  ],
+  "backend/server/src/handlers/memory_reconcile.rs": [],
   "backend/server/src/handlers/mod.rs": [],
   "backend/server/src/handlers/notes.rs": [],
   "backend/server/src/handlers/notifications.rs": [],

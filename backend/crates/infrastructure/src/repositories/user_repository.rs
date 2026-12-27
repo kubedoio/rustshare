@@ -133,6 +133,20 @@ impl UserRepository {
             .map_err(Into::into)
     }
 
+    /// Get the tenant ID for an enabled user, if present.
+    pub async fn get_active_tenant_id_for_user(
+        &self,
+        user_id: UserId,
+    ) -> anyhow::Result<Option<Uuid>> {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT tenant_id FROM users WHERE id = $1 AND disabled_at IS NULL",
+        )
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(Into::into)
+    }
+
     /// Update user's theme preference, scoped to a tenant.
     pub async fn update_theme(
         &self,
