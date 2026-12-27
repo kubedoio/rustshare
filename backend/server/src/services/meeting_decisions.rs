@@ -68,6 +68,21 @@ pub async fn link_decision(
     }
 }
 
+pub async fn unlink_decision(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    meeting_id: Uuid,
+    link_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM meeting_resource_links WHERE tenant_id=$1 AND meeting_folder_id=$2 AND id=$3 AND link_kind='decision'")
+        .bind(tenant_id)
+        .bind(meeting_id)
+        .bind(link_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn finish_creation(
     pool: &PgPool,

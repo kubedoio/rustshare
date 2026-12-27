@@ -101,10 +101,8 @@
     "query_scalar:b013880056f4c4e7d8ed0548560d77758ec3c1f8b1b25d49816a020f849c133f"
   ],
   "backend/server/src/handlers/meeting_decisions.rs": [
-    "Executor.execute:44001fdfee8bce0132d9d58976e8a6bb1fddd30110ed6b063b083257e45493a1",
     "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
     "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "query:07d7860eac000242ea48461e2f3589099c2932c7bf1134fa6d23b8a27103929a",
     "query_scalar:b013880056f4c4e7d8ed0548560d77758ec3c1f8b1b25d49816a020f849c133f",
     "query_scalar:bf259907d26e286b461d2b51a902ee2456a7c1687d8bfd8aa91e6ed62a109f10"
   ],

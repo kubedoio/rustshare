@@ -322,8 +322,9 @@ pub async fn unlink_meeting_decision(
     Path((id, link_id)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, AppError> {
     super::meetings::require_meeting_edit(&state, &auth, id).await?;
-    sqlx::query("DELETE FROM meeting_resource_links WHERE tenant_id=$1 AND meeting_folder_id=$2 AND id=$3 AND link_kind='decision'")
-        .bind(auth.tenant_id).bind(id).bind(link_id).execute(&state.db_pool).await.map_err(|_|AppError::internal("Unlink failed"))?;
+    store::unlink_decision(&state.db_pool, auth.tenant_id, id, link_id)
+        .await
+        .map_err(|_| AppError::internal("Unlink failed"))?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -452,8 +452,19 @@ async fn creation_is_idempotent_concurrent_editable_and_persistent_without_copyi
 #[tokio::test]
 #[ignore = "requires the guarded disposable PostgreSQL and object-store services"]
 async fn decision_link_conflict_preserves_existing_resource_link_kind() {
+    assert_eq!(
+        std::env::var("RUSTSHARE_TEST_DISPOSABLE_DB").as_deref(),
+        Ok("1"),
+        "set RUSTSHARE_TEST_DISPOSABLE_DB=1 only for the disposable test database"
+    );
+    let database_url = rustshare_server::test_guard::disposable_database_url_from_env()
+        .unwrap_or_else(|message| panic!("refusing database connection: {message}"));
+    let pool = PgPool::connect(&database_url)
+        .await
+        .expect("connect to guarded disposable PostgreSQL");
+
     let _guard = SERIAL.lock().await;
-    let state = setup_test_env().await;
+    let state = setup_test_env_with_pool(pool).await;
     let tenant = create_test_tenant(&state.db_pool).await;
     let owner = create_test_user(&state, "meeting_decision_link_kind", tenant).await;
     let meeting_id = meeting(&state, owner.id, tenant).await;
@@ -480,6 +491,17 @@ async fn decision_link_conflict_preserves_existing_resource_link_kind() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+
+    let link_id = existing["id"].as_str().expect("resource link id");
+    let (status, _) = request(
+        &api,
+        &token,
+        "DELETE",
+        &format!("/api/v1/meetings/{meeting_id}/decisions/{link_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
 
     let link_kind: String = sqlx::query_scalar(
         "SELECT link_kind FROM meeting_resource_links
