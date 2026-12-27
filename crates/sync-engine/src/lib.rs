@@ -4,6 +4,7 @@ pub mod manager;
 pub mod planner;
 pub mod retry;
 pub mod scanner;
+pub mod server_url;
 pub mod socket;
 pub mod worker;
 

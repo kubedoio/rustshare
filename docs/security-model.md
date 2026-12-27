@@ -56,6 +56,7 @@
 - Some endpoints accept `Authorization: Bearer <token>` or `?token=<token>` for non-browser clients.
 - These tokens are standard JWTs signed with `JWT_SECRET`.
 - Mobile and desktop clients use PKCE-based OIDC flows where available.
+- The desktop client and sync engine validate server URLs and require HTTPS for remote servers; loopback HTTP is allowed for development, and non-loopback HTTP requires the explicit `--allow-insecure-http` flag with a warning.
 
 ### OIDC Integration
 

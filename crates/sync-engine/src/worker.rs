@@ -832,7 +832,7 @@ mod tests {
         let database = Arc::new(Mutex::new(db));
         let state = UploadTestState::default();
         let addr = start_upload_test_server(state.clone()).await;
-        let client = ApiClient::new(&format!("http://{}", addr)).unwrap();
+        let client = ApiClient::new(&format!("http://{}", addr), false).unwrap();
         let worker = SyncWorker::new(client, database.clone());
         let root_id = Uuid::new_v4();
         let relative_path = Path::new("empty.txt");
@@ -893,7 +893,7 @@ mod tests {
         let database = Arc::new(Mutex::new(db));
         let body = b"hello from remote".to_vec();
         let addr = start_download_test_server(body.clone()).await;
-        let client = ApiClient::new(&format!("http://{}", addr)).unwrap();
+        let client = ApiClient::new(&format!("http://{}", addr), false).unwrap();
         let worker = SyncWorker::new(client, database);
         let root_id = Uuid::new_v4();
         let modified_at = Utc.timestamp_opt(1_800_000_123, 0).unwrap();

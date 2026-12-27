@@ -12,8 +12,9 @@ use uuid::Uuid;
 
 use platform::{desktop_token_store, get_device_id, PathManager};
 use rustshare_desktop::api::auth::{interactive_pairing, DeviceToken};
-use rustshare_desktop::config::{Config, FolderUpdate, SyncDirection};
+use rustshare_desktop::config::{normalize_server_url, Config, FolderUpdate, SyncDirection};
 use sync_domain::SyncRoot;
+use sync_engine::server_url::{is_loopback, validate_server_url};
 use sync_engine::{
     stop_daemon, wait_for_stop, ApiClient, DaemonHandle, Database, SocketClient, SyncManager,
 };
@@ -37,9 +38,13 @@ struct Cli {
     #[arg(short, long, default_value = "rustshare.db")]
     db_name: String,
 
-    /// Server URL (defaults to the value in config.toml, or http://localhost:8080)
+    /// Server URL (defaults to the HTTPS value in config.toml)
     #[arg(short, long)]
     server: Option<String>,
+
+    /// Allow unencrypted HTTP to non-loopback development servers
+    #[arg(long, global = true)]
+    allow_insecure_http: bool,
 
     /// Enable verbose logging
     #[arg(short, long)]
@@ -288,6 +293,10 @@ fn daemon_run_args(cli: &Cli) -> Vec<OsString> {
         args.push(OsString::from("--verbose"));
     }
 
+    if cli.allow_insecure_http {
+        args.push(OsString::from("--allow-insecure-http"));
+    }
+
     args.push(OsString::from("daemon"));
     args.push(OsString::from("run"));
     args
@@ -298,6 +307,7 @@ async fn async_main(cli: Cli) -> Result<()> {
         workspace,
         db_name,
         server,
+        allow_insecure_http,
         verbose,
         command,
     } = cli;
@@ -311,9 +321,14 @@ async fn async_main(cli: Cli) -> Result<()> {
     };
     std::fs::create_dir_all(&workspace)?;
 
-    let config = Config::load()?;
+    let config = Config::load_with_allow_insecure_http(allow_insecure_http)?;
     let server = server.as_deref().unwrap_or(&config.server_url);
     let server = normalize_server_url(server);
+    let server_url = validate_server_url(&server, allow_insecure_http)?;
+    if let Some(notice) = server_url_notice(&server_url) {
+        eprintln!("{notice}");
+    }
+    let server = server_url.to_string();
 
     // Initialize logging
     let log_level = if verbose { Level::DEBUG } else { Level::INFO };
@@ -327,7 +342,7 @@ async fn async_main(cli: Cli) -> Result<()> {
     let db = Database::open(&db_path)?;
 
     // Initialize API Client
-    let mut client = ApiClient::new(&server)?;
+    let mut client = ApiClient::new(&server, allow_insecure_http)?;
 
     // Load token if available
     let device_id = get_device_id()?;
@@ -379,7 +394,7 @@ async fn async_main(cli: Cli) -> Result<()> {
         Commands::Login { token } => {
             info!("Authenticating device: {}", device_id);
             let device_token = resolve_login_token(&server, token, |server| {
-                Box::pin(interactive_pairing(server))
+                Box::pin(interactive_pairing(server, allow_insecure_http))
             })
             .await?;
             if let Err(e) =
@@ -412,15 +427,15 @@ async fn async_main(cli: Cli) -> Result<()> {
                 core.sync_root(root).await?;
 
                 // Also add to config.toml for persistence
-                let mut config = Config::load()?;
+                let mut config = Config::load_with_allow_insecure_http(allow_insecure_http)?;
                 config.add_sync_folder(root_id, resolved_local_path);
-                config.save()?;
+                config.save_with_allow_insecure_http(allow_insecure_http)?;
 
                 println!("✓ Registered sync root {}", root_id);
             }
             SyncAction::List => {
                 let roots = core.database().lock().await.get_sync_roots()?;
-                let config = Config::load()?;
+                let config = Config::load_with_allow_insecure_http(allow_insecure_http)?;
                 if roots.is_empty() {
                     println!("No sync roots configured.");
                 } else {
@@ -460,7 +475,7 @@ async fn async_main(cli: Cli) -> Result<()> {
                     }
                 );
 
-                let config = Config::load()?;
+                let config = Config::load_with_allow_insecure_http(allow_insecure_http)?;
                 let db_arc = core.database();
                 let db = db_arc.lock().await;
                 if clear_quarantine {
@@ -641,10 +656,10 @@ async fn async_main(cli: Cli) -> Result<()> {
                 };
 
                 // Remove from config.toml
-                let mut config = Config::load()?;
+                let mut config = Config::load_with_allow_insecure_http(allow_insecure_http)?;
                 let config_removed = config.remove_sync_folder(root_id);
                 if config_removed {
-                    config.save()?;
+                    config.save_with_allow_insecure_http(allow_insecure_http)?;
                 }
 
                 // Success if removed from either source
@@ -679,11 +694,11 @@ async fn async_main(cli: Cli) -> Result<()> {
                 };
 
                 // Update config.toml
-                let mut config = Config::load()?;
+                let mut config = Config::load_with_allow_insecure_http(allow_insecure_http)?;
                 let updated = config.update_sync_folder(root_id, updates);
 
                 if updated {
-                    config.save()?;
+                    config.save_with_allow_insecure_http(allow_insecure_http)?;
                 }
 
                 if let Some(local_path) = resolved_local_path {
@@ -708,10 +723,10 @@ async fn async_main(cli: Cli) -> Result<()> {
                 }
             }
             SyncAction::Enable { root_id } => {
-                let mut config = Config::load()?;
+                let mut config = Config::load_with_allow_insecure_http(allow_insecure_http)?;
                 let updated = config.set_folder_enabled(root_id, true);
                 if updated {
-                    config.save()?;
+                    config.save_with_allow_insecure_http(allow_insecure_http)?;
                 }
 
                 if updated {
@@ -723,10 +738,10 @@ async fn async_main(cli: Cli) -> Result<()> {
                 }
             }
             SyncAction::Disable { root_id } => {
-                let mut config = Config::load()?;
+                let mut config = Config::load_with_allow_insecure_http(allow_insecure_http)?;
                 let updated = config.set_folder_enabled(root_id, false);
                 if updated {
-                    config.save()?;
+                    config.save_with_allow_insecure_http(allow_insecure_http)?;
                 }
 
                 if updated {
@@ -866,14 +881,6 @@ async fn async_main(cli: Cli) -> Result<()> {
 
 type PairingFuture<'a> = Pin<Box<dyn Future<Output = Result<DeviceToken>> + 'a>>;
 
-fn normalize_server_url(server: &str) -> String {
-    if server.contains("://") {
-        server.to_string()
-    } else {
-        format!("https://{}", server.trim_start_matches('/'))
-    }
-}
-
 fn resolve_sync_local_path(workspace: &std::path::Path, local_path: &str) -> PathBuf {
     if let Some(stripped) = local_path.strip_prefix("~/") {
         if let Some(home) = dirs::home_dir() {
@@ -886,6 +893,16 @@ fn resolve_sync_local_path(workspace: &std::path::Path, local_path: &str) -> Pat
         local_path
     } else {
         workspace.join(local_path)
+    }
+}
+
+fn server_url_notice(server_url: &reqwest::Url) -> Option<&'static str> {
+    match (server_url.scheme(), is_loopback(server_url)) {
+        ("http", true) => Some("NOTICE: using HTTP for a loopback development server"),
+        ("http", false) => Some(
+            "WARNING: allowing insecure HTTP to a non-loopback server; credentials and data are unencrypted",
+        ),
+        _ => None,
     }
 }
 
@@ -1167,6 +1184,40 @@ mod tests {
     }
 
     #[test]
+    fn cli_rejects_plaintext_remote_server_without_opt_in() {
+        let cli = Cli::try_parse_from([
+            "rustshare-desktop",
+            "--server",
+            "http://example.com",
+            "status",
+        ])
+        .unwrap();
+        let server = normalize_server_url(cli.server.as_deref().unwrap());
+        assert!(validate_server_url(&server, cli.allow_insecure_http).is_err());
+
+        let cli = Cli::try_parse_from([
+            "rustshare-desktop",
+            "--server",
+            "http://example.com",
+            "--allow-insecure-http",
+            "status",
+        ])
+        .unwrap();
+        let server = normalize_server_url(cli.server.as_deref().unwrap());
+        let server_url = validate_server_url(&server, cli.allow_insecure_http).unwrap();
+        assert_eq!(
+            server_url_notice(&server_url),
+            Some("WARNING: allowing insecure HTTP to a non-loopback server; credentials and data are unencrypted")
+        );
+
+        let loopback = validate_server_url("http://localhost:8080", false).unwrap();
+        assert_eq!(
+            server_url_notice(&loopback),
+            Some("NOTICE: using HTTP for a loopback development server")
+        );
+    }
+
+    #[test]
     fn daemon_start_forwards_workspace_server_db_and_verbose() {
         let cli = Cli::try_parse_from([
             "rustshare-desktop",
@@ -1177,6 +1228,7 @@ mod tests {
             "--server",
             "localhost:8080",
             "--verbose",
+            "--allow-insecure-http",
             "daemon",
             "start",
         ])
@@ -1197,6 +1249,7 @@ mod tests {
                 "--server",
                 "localhost:8080",
                 "--verbose",
+                "--allow-insecure-http",
                 "daemon",
                 "run",
             ]

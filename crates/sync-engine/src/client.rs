@@ -1,3 +1,4 @@
+use crate::server_url::validate_server_url;
 use anyhow::{Context, Result};
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use sync_protocol::{
@@ -15,8 +16,12 @@ pub struct ApiClient {
 }
 
 impl ApiClient {
-    pub fn new(base_url: &str) -> Result<Self> {
-        let base_url = Url::parse(base_url)?;
+    /// Create a client after validating the server URL.
+    ///
+    /// When `allow_insecure_http` permits a non-loopback HTTP URL, callers are
+    /// responsible for warning the user; this constructor does not emit one.
+    pub fn new(base_url: &str, allow_insecure_http: bool) -> Result<Self> {
+        let base_url = validate_server_url(base_url, allow_insecure_http)?;
         let client = reqwest::Client::new();
         Ok(Self {
             base_url,
@@ -293,7 +298,7 @@ mod tests {
     async fn download_file_uses_file_content_endpoint() {
         let state = DownloadRouteState::default();
         let addr = start_download_test_server(state.clone()).await;
-        let mut client = ApiClient::new(&format!("http://{}", addr)).unwrap();
+        let mut client = ApiClient::new(&format!("http://{}", addr), false).unwrap();
         client.set_token("test-token".to_string());
 
         let file_id = Uuid::new_v4();
@@ -302,5 +307,11 @@ mod tests {
 
         assert_eq!(body.as_ref(), b"note body");
         assert_eq!(state.hits.lock().await.as_slice(), &[file_id]);
+    }
+
+    #[test]
+    fn api_client_rejects_non_loopback_http_without_opt_in() {
+        assert!(ApiClient::new("http://example.com", false).is_err());
+        assert!(ApiClient::new("http://example.com", true).is_ok());
     }
 }
