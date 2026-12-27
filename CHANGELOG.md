@@ -151,6 +151,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- Add a threat-model template and worked example for safety-boundary changes, and require them in PR and agent review guidance.
 - Rewrite the top-level README around the Elembra name, brand mark, product
   screenshots, and a Docker Compose quickstart; replace duplicated roadmap,
   Phase 1, and desktop detail with links to the Customer Alpha runbook,
