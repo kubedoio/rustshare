@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 - Enforce HTTPS for desktop and sync-engine server URLs, allowing loopback HTTP for development and requiring `--allow-insecure-http` with a warning for non-loopback HTTP.
+- Track security documentation claims in a test-checked registry and clarify reporting and deployment guidance.
 - Redact public-share, public-note, invite, and share-page bearer tokens from backend request span and rate-limit warning logs.
 - Return a server error for public notes when object storage cannot read content, instead of serving an empty note.
 - Stream folder ZIP downloads with bounded memory and fail the download when an object cannot be fetched or verified instead of silently omitting it.
@@ -152,6 +153,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- Add a threat-model template and worked example for safety-boundary changes, and require them in PR and agent review guidance.
 - Rewrite the top-level README around the Elembra name, brand mark, product
   screenshots, and a Docker Compose quickstart; replace duplicated roadmap,
   Phase 1, and desktop detail with links to the Customer Alpha runbook,

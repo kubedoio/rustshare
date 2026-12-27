@@ -57,6 +57,8 @@ RustShare supports any S3-compatible store (RustFS, AWS S3, etc.).
 
 ## Authentication & Security
 
+Security claims about runtime settings are tracked in the [security claims registry](security/claims.toml).
+
 | Variable | Description | Default | Required? |
 |----------|-------------|---------|-----------|
 | `JWT_SECRET` | Secret key used to sign and verify JWT tokens. **Must be changed from any default.** | — | **Yes** |
@@ -77,6 +79,8 @@ RustShare supports any S3-compatible store (RustFS, AWS S3, etc.).
 ---
 
 ## Server
+
+Forwarded-header trust is restricted to configured proxy networks; see the [security model](security-model.md#rate-limiting).
 
 | Variable | Description | Default | Required? |
 |----------|-------------|---------|-----------|
@@ -99,28 +103,11 @@ RustShare supports any S3-compatible store (RustFS, AWS S3, etc.).
 
 ## Rate Limiting
 
-All rates are **per IP address per minute** using a token-bucket algorithm.
+Rate-limit settings are listed below. Behavior details are tracked in the security claims registry; unverified entries remain under hardening.
 
-Client IPs come from the immediate TCP peer. Forwarded headers are honored only
-when that peer is listed in `RUSTSHARE_TRUSTED_PROXY_CIDRS`; behind a reverse
-proxy you must set it to the proxy network, otherwise every request is keyed by
-the proxy address (one shared bucket for all users) and login lockout cannot see
-the real client. The bundled Compose stack defaults it to `172.16.0.0/12`; narrow
-that value to your actual proxy network/CIDR in production.
-
-**Upgrade warning:** set this variable **before** upgrading an existing
-reverse-proxy deployment. With it unset, forwarded IPs are ignored, the global
-limiter becomes one shared login bucket, and the per-IP failed-login lockout keys
-on the proxy address, so anyone can lock out all users. Trusting a network grants
-every host on that network the ability to attribute arbitrary client IPs, so the
-set must contain only proxy addresses. Determine the proxy's actual source address
-from the deployment topology (for example with `docker network inspect`) before
-narrowing the CIDR; Docker may allocate networks outside `172.16.0.0/12`. The
-server's untrusted-peer warning is not a reliable confirmation: it logs only the
-first untrusted peer that sent forwarded headers, and a directly reachable
-backend lets any client claim that slot, so cross-check the warned address
-against the actual topology or trust the network only when the backend is
-reachable solely through the proxy.
+For reverse-proxy deployments, configure `RUSTSHARE_TRUSTED_PROXY_CIDRS` with
+the actual proxy network and verify the deployed topology. See the [deployment
+guidance](DEPLOYMENT.md#required-external-tls-termination).
 
 | Variable | Description | Default |
 |----------|-------------|---------|

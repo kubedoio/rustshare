@@ -26,5 +26,6 @@ If a change could let one user see another user's data, bypass a permission chec
 1. A clear description of the permission, visibility, or data-risk.
 2. Tests that verify the boundary is enforced.
 3. A note under **Risk / Safety Notes** in the PR template.
+4. A completed [threat model](../security/threat-model-template.md) in the PR description or a linked document, including the affected boundaries, data flow, STRIDE threats, mitigations and tests. Include it in the pre-PR security review packet.
 
 When in doubt, request human review before merging.

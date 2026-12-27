@@ -2,6 +2,10 @@
 
 Run these format, lint, and type-check commands before opening a PR.
 
+## Security documentation
+
+When security behavior or deployment guidance changes, update the matching entry in [`docs/security/claims.toml`](../security/claims.toml) and keep the security claims table in `docs/security-model.md` synchronized. Only mark a claim `verified` when its evidence names an existing automated test.
+
 ## Rust
 
 All commands run from the repository root.

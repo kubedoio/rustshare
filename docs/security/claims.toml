@@ -1,0 +1,889 @@
+# Each record tracks one security statement. Keep the table in docs/security-model.md synchronized.
+
+[[claim]]
+id = "THREAT-UNAUTHORIZED-FILE-ACCESS"
+doc = "security-model.md#what-rustshare-protects-against"
+claim = "File access authorization controls"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "THREAT-CROSS-TENANT-DATA-ACCESS"
+doc = "security-model.md#what-rustshare-protects-against"
+claim = "Tenant isolation controls"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "THREAT-CREDENTIAL-STUFFING-BRUTE-FORCE"
+doc = "security-model.md#what-rustshare-protects-against"
+claim = "Credential attack controls"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "THREAT-SESSION-HIJACKING"
+doc = "security-model.md#what-rustshare-protects-against"
+claim = "Session security controls"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "THREAT-DATA-EXPOSURE-AT-REST"
+doc = "security-model.md#what-rustshare-protects-against"
+claim = "Sensitive data encryption controls"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "THREAT-SHARE-LINK-ABUSE"
+doc = "security-model.md#what-rustshare-protects-against"
+claim = "Public share controls"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "THREAT-CROSS-SITE-SCRIPTING-XSS"
+doc = "security-model.md#what-rustshare-protects-against"
+claim = "Cross-site scripting controls"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "THREAT-CROSS-SITE-REQUEST-FORGERY-CSRF"
+doc = "security-model.md#what-rustshare-protects-against"
+claim = "CSRF controls"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "THREAT-SQL-INJECTION"
+doc = "security-model.md#what-rustshare-protects-against"
+claim = "Database query safety controls"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "THREAT-WEBHOOK-SPOOFING-TAMPERING"
+doc = "security-model.md#what-rustshare-protects-against"
+claim = "Webhook signature controls"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "THREAT-INSECURE-SESSION-COOKIES"
+doc = "security-model.md#what-rustshare-protects-against"
+claim = "Session cookie defaults"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "THREAT-OBJECT-STORE-BLOB-CORRUPTION"
+doc = "security-model.md#what-rustshare-protects-against"
+claim = "Object integrity controls"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "LIMIT-COMPROMISED-HOST-OS"
+doc = "security-model.md#what-rustshare-does-not-protect-against"
+claim = "Host compromise limitation"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "LIMIT-NETWORK-INTERCEPTION-WITHOUT-TLS"
+doc = "security-model.md#what-rustshare-does-not-protect-against"
+claim = "TLS deployment responsibility"
+status = "operator-responsibility"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "LIMIT-MALICIOUS-FILE-CONTENTS"
+doc = "security-model.md#what-rustshare-does-not-protect-against"
+claim = "Malware scanning scope"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "LIMIT-SOCIAL-ENGINEERING"
+doc = "security-model.md#what-rustshare-does-not-protect-against"
+claim = "Social engineering limitation"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "LIMIT-INSIDER-THREATS-FROM-ADMINS"
+doc = "security-model.md#what-rustshare-does-not-protect-against"
+claim = "Administrator access and audit limitation"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUTH-BROWSER-COOKIE"
+doc = "security-model.md#browser-sessions-primary"
+claim = "Browser session configuration"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUTH-SESSION-RECORDS"
+doc = "security-model.md#browser-sessions-primary"
+claim = "Persisted session fields"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUTH-SESSION-EXPIRY"
+doc = "security-model.md#browser-sessions-primary"
+claim = "Session expiry behavior"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUTH-SESSION-REFRESH"
+doc = "security-model.md#browser-sessions-primary"
+claim = "Refresh-token behavior"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUTH-SESSION-REVOCATION"
+doc = "security-model.md#browser-sessions-primary"
+claim = "Session revocation behavior"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUTH-CSRF-MUTATIONS"
+doc = "security-model.md#browser-sessions-primary"
+claim = "Cookie-authenticated mutation CSRF behavior"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUTH-BEARER-TOKENS"
+doc = "security-model.md#bearer-tokens-api--mobile--desktop"
+claim = "Bearer token behavior"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUTH-OIDC-FLOW"
+doc = "security-model.md#oidc-integration"
+claim = "OIDC flow support"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUTH-OIDC-PROVIDER-VALIDATION"
+doc = "security-model.md#oidc-integration"
+claim = "OIDC provider validation status"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUTHZ-PERMISSION-MODEL"
+doc = "security-model.md#permission-model"
+claim = "Permission model levels"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUTHZ-ACL-CHECKS"
+doc = "security-model.md#acl-checks"
+claim = "ACL check behavior"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUTHZ-ADMIN-ROUTE-ENFORCEMENT"
+doc = "security-model.md#admin-route-enforcement"
+claim = "Admin route enforcement"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "TENANT-REPOSITORY-FILTERING"
+doc = "security-model.md#active-control-repository-level-filtering"
+claim = "Repository tenant filtering"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "TENANT-ANONYMOUS-PUBLIC-ROUTES"
+doc = "security-model.md#anonymous-public-routes"
+claim = "Anonymous route tenant resolution"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "TENANT-SHARE-SESSION-JWT"
+doc = "security-model.md#share-session-jwt"
+claim = "Share session tenant claims"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "TENANT-RLS-DEFENSE"
+doc = "security-model.md#rls-defense-in-depth"
+claim = "RLS deployment status"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "TENANT-PASSWORD-LOGIN"
+doc = "security-model.md#password-login-tenant-scoping"
+claim = "Password login tenant scope"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "TENANT-OBJECT-STORE"
+doc = "security-model.md#object-store-integrity"
+claim = "Object store integrity and download path"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "CRYPTO-ENCRYPTION-AT-REST"
+doc = "security-model.md#data-at-rest"
+claim = "Encryption key and data scope"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "CRYPTO-KEY-STORAGE"
+doc = "security-model.md#data-at-rest"
+claim = "Encryption key storage"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "CRYPTO-KEY-ROTATION"
+doc = "security-model.md#data-at-rest"
+claim = "Encryption key rotation"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "CRYPTO-TLS-TERMINATION"
+doc = "security-model.md#data-in-transit"
+claim = "TLS termination responsibility"
+status = "operator-responsibility"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "CRYPTO-INTERNAL-NETWORK"
+doc = "security-model.md#data-in-transit"
+claim = "Internal network transport"
+status = "operator-responsibility"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "SECRET-REQUIRED-SECRETS"
+doc = "security-model.md#required-secrets"
+claim = "Required secret configuration"
+status = "operator-responsibility"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "SECRET-SECRET-HYGIENE"
+doc = "security-model.md#secret-hygiene"
+claim = "Secret generation and storage guidance"
+status = "operator-responsibility"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "SECRET-ROTATION-IMPACT"
+doc = "security-model.md#rotation-impact-summary"
+claim = "Secret rotation impact"
+status = "operator-responsibility"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "WEBHOOK-INCOMING-SIGNATURES"
+doc = "security-model.md#incoming-webhooks"
+claim = "Incoming webhook signatures"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "WEBHOOK-OUTGOING-SIGNATURES"
+doc = "security-model.md#outgoing-webhooks"
+claim = "Outgoing webhook signatures"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "WEBHOOK-REGISTRATION"
+doc = "security-model.md#webhook-registration-and-ssrf-hardening"
+claim = "Webhook registration controls"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "WEBHOOK-SSRF-ADDRESS-VALIDATION"
+doc = "security-model.md#webhook-registration-and-ssrf-hardening"
+claim = "Webhook destination validation"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "WEBHOOK-DISPATCH-REVALIDATION"
+doc = "security-model.md#webhook-registration-and-ssrf-hardening"
+claim = "Webhook dispatch validation"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "WEBHOOK-REPLAY-PROTECTION"
+doc = "security-model.md#replay-protection"
+claim = "Webhook replay protection"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "NETWORK-COMPOSE-TOPOLOGY"
+doc = "security-model.md#default-docker-compose-topology"
+claim = "Compose network exposure"
+status = "operator-responsibility"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "NETWORK-NGINX-BOUNDARY"
+doc = "security-model.md#nginx-as-security-boundary"
+claim = "Nginx security boundary"
+status = "operator-responsibility"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "UPLOAD-SIZE-LIMITS"
+doc = "security-model.md#9-file-upload-security"
+claim = "Upload size limits"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "UPLOAD-CONTENT-TYPE"
+doc = "security-model.md#9-file-upload-security"
+claim = "Uploaded content type handling"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "UPLOAD-FILENAME-SANITIZATION"
+doc = "security-model.md#9-file-upload-security"
+claim = "Filename handling"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "UPLOAD-VIRUS-SCANNING"
+doc = "security-model.md#9-file-upload-security"
+claim = "Virus scanning scope"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "UPLOAD-ANONYMOUS-UPLOADS"
+doc = "security-model.md#9-file-upload-security"
+claim = "Anonymous upload controls"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "RATE-LIMITS"
+doc = "security-model.md#10-rate-limiting"
+claim = "Rate limit configuration"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "RATE-CLIENT-IP-TRUST"
+doc = "security-model.md#10-rate-limiting"
+claim = "Client IP trust boundary"
+status = "verified"
+evidence = ['backend/server/src/middleware/client_ip.rs::untrusted_peer_ignores_forwarded_headers', 'backend/server/src/middleware/client_ip.rs::no_connect_info_never_trusts_forwarded_headers', 'backend/server/src/middleware/client_ip.rs::trusted_proxy_chain_is_skipped']
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "RATE-OPERATOR-PROXY-CIDR"
+doc = "security-model.md#10-rate-limiting"
+claim = "Trusted proxy configuration"
+status = "operator-responsibility"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-TAXONOMY"
+doc = "security-model.md#audit-taxonomy"
+claim = "Audit event coverage"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "DEPLOY-TLS-TERMINATION"
+doc = "DEPLOYMENT.md#required-external-tls-termination"
+claim = "External TLS termination guidance"
+status = "operator-responsibility"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "DEPLOY-SECRET-GENERATION"
+doc = "DEPLOYMENT.md#required-production-secrets"
+claim = "Production secret configuration"
+status = "operator-responsibility"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "DEPLOY-SECRET-ROTATION"
+doc = "DEPLOYMENT.md#required-production-secrets"
+claim = "Production secret rotation guidance"
+status = "operator-responsibility"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "DEPLOY-PORT-BINDING"
+doc = "DEPLOYMENT.md#internal-port-binding"
+claim = "Production port exposure"
+status = "operator-responsibility"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "DEPLOY-COOKIE-SECURE"
+doc = "DEPLOYMENT.md#secure-cookies"
+claim = "Production session cookie setting"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "DEPLOY-HEADERS"
+doc = "DEPLOYMENT.md#security-headers"
+claim = "Response header configuration"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "CONFIG-AUTH"
+doc = "configuration.md#authentication--security"
+claim = "Authentication and encryption secret settings"
+status = "operator-responsibility"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "CONFIG-PROXY"
+doc = "configuration.md#server"
+claim = "Trusted proxy configuration"
+status = "verified"
+evidence = ['backend/server/src/middleware/client_ip.rs::untrusted_peer_ignores_forwarded_headers', 'backend/server/src/middleware/client_ip.rs::trusted_proxy_chain_is_skipped']
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "CONFIG-RATE"
+doc = "configuration.md#rate-limiting"
+claim = "Rate limiting configuration"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "CONFIG-WARNINGS"
+doc = "configuration.md#security-warnings"
+claim = "Security-sensitive configuration warnings"
+status = "operator-responsibility"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "POLICY-SUPPORTED"
+doc = "../SECURITY.md#supported-versions"
+claim = "Supported-version policy"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "POLICY-REPORTING"
+doc = "../SECURITY.md#reporting-a-vulnerability"
+claim = "Vulnerability reporting channel and response timeline"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "SEC-MODEL-COOKIE-CONFIG"
+doc = "security-model.md#browser-sessions-primary"
+claim = "Cookie secure-setting parser honors configured values"
+status = "verified"
+evidence = ['backend/server/src/web_session.rs::session_cookie_secure_env_var_precedence_and_fallback', 'backend/server/src/web_session.rs::session_cookie_secure_truthy_values']
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "SEC-MODEL-TENANT"
+doc = "security-model.md#anonymous-public-routes"
+claim = "Tenant-scoped public share lookups"
+status = "verified"
+evidence = ['backend/crates/core/src/services/share_service.rs::test_public_share_info_with_mismatched_tenant_fails', 'backend/crates/core/src/services/share_service.rs::test_get_public_share_info_matching_tenant_succeeds']
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "SEC-MODEL-RATE-LIMIT"
+doc = "security-model.md#10-rate-limiting"
+claim = "Rate limiting uses the configured client IP trust boundary"
+status = "verified"
+evidence = ['backend/server/src/middleware/client_ip.rs::untrusted_peer_ignores_forwarded_headers', 'backend/server/src/middleware/client_ip.rs::no_connect_info_never_trusts_forwarded_headers', 'backend/server/src/middleware/client_ip.rs::trusted_proxy_chain_is_skipped']
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "POLICY-CONFIG"
+doc = "../SECURITY.md#security-related-configuration"
+claim = "Security-related operator configuration guidance"
+status = "operator-responsibility"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "POLICY-SCOPE"
+doc = "../SECURITY.md#scope"
+claim = "Security report scope"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUTHZ-LEVEL-OWNER"
+doc = "security-model.md#permission-model"
+claim = "Owner access"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUTHZ-LEVEL-INTERNAL-SHARE"
+doc = "security-model.md#permission-model"
+claim = "Internal share access"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUTHZ-LEVEL-GROUP-SHARE"
+doc = "security-model.md#permission-model"
+claim = "Group share access"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUTHZ-LEVEL-PUBLIC-LINK"
+doc = "security-model.md#permission-model"
+claim = "Public link access"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-SECURITY-LOGIN"
+doc = "security-model.md#security-events"
+claim = "Login audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-SECURITY-LOGOUT"
+doc = "security-model.md#security-events"
+claim = "Logout audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-SECURITY-FAILED-AUTH"
+doc = "security-model.md#security-events"
+claim = "Failed authentication audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-SECURITY-PERMISSION-DENIED"
+doc = "security-model.md#security-events"
+claim = "Permission denial audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-SECURITY-PASSWORD-CHANGED"
+doc = "security-model.md#security-events"
+claim = "Password change audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-SECURITY-SESSION-REVOKED"
+doc = "security-model.md#security-events"
+claim = "Session revocation audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-SECURITY-USER-DISABLED"
+doc = "security-model.md#security-events"
+claim = "User disable audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-FILE-UPLOAD"
+doc = "security-model.md#file-events"
+claim = "File upload audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-FILE-DOWNLOAD"
+doc = "security-model.md#file-events"
+claim = "File download audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-FILE-REPLACE"
+doc = "security-model.md#file-events"
+claim = "File replacement audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-FILE-RENAME"
+doc = "security-model.md#file-events"
+claim = "File rename audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-FILE-MOVE"
+doc = "security-model.md#file-events"
+claim = "File move audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-FILE-DELETE"
+doc = "security-model.md#file-events"
+claim = "File deletion audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-FILE-RESTORE"
+doc = "security-model.md#file-events"
+claim = "File restore audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-SHARE-CREATED"
+doc = "security-model.md#share-events"
+claim = "Share creation audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-SHARE-REVOKED"
+doc = "security-model.md#share-events"
+claim = "Share revocation audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-SHARE-PUBLIC-ACCESS"
+doc = "security-model.md#share-events"
+claim = "Allowed public link access audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-SHARE-PERMISSION-CHANGED"
+doc = "security-model.md#share-events"
+claim = "Share permission change audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-ADMIN-USER-CREATED"
+doc = "security-model.md#admin-actions"
+claim = "Administrator user creation audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-ADMIN-USER-DISABLED"
+doc = "security-model.md#admin-actions"
+claim = "Administrator user disable audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-ADMIN-CONFIG-UPDATED"
+doc = "security-model.md#admin-actions"
+claim = "Administrator configuration update audit record"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-LOGGED-AUTH"
+doc = "security-model.md#what-is-logged"
+claim = "Authentication audit destinations"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-LOGGED-PASSWORD"
+doc = "security-model.md#what-is-logged"
+claim = "Password change audit destination"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-LOGGED-SESSION"
+doc = "security-model.md#what-is-logged"
+claim = "Session revocation audit destination"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-LOGGED-ADMIN"
+doc = "security-model.md#what-is-logged"
+claim = "Administrator action audit destinations"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-LOGGED-FILE"
+doc = "security-model.md#what-is-logged"
+claim = "File operation audit destination"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-LOGGED-SHARE"
+doc = "security-model.md#what-is-logged"
+claim = "Share operation audit destination"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-LOGGED-PUBLIC"
+doc = "security-model.md#what-is-logged"
+claim = "Public share access audit destination"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-LOGGED-DENIED"
+doc = "security-model.md#what-is-logged"
+claim = "Denied public share access status"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "AUDIT-LOGGED-REPLICATION"
+doc = "security-model.md#what-is-logged"
+claim = "Replication failure audit destination"
+status = "being-hardened"
+evidence = []
+last_reviewed = "2026-12-27"
