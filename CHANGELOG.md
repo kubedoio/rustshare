@@ -8,6 +8,8 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Track security documentation claims in a test-checked registry and clarify reporting and deployment guidance.
+
 - Redact public-share, public-note, invite, and share-page bearer tokens from backend request span and rate-limit warning logs.
 - Return a server error for public notes when object storage cannot read content, instead of serving an empty note.
 - Stream folder ZIP downloads with bounded memory and fail the download when an object cannot be fetched or verified instead of silently omitting it.
