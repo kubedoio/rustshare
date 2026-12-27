@@ -552,6 +552,10 @@ async fn assignment_is_validated_and_does_not_grant_private_meeting_access() {
         None,
     )
     .await;
+    assert_eq!(
+        roster["total"], 2,
+        "count includes only active tenant users"
+    );
     let rendered = roster.to_string();
     assert!(!rendered.contains(&outsider.id.to_string()));
     assert!(!rendered.contains(&disabled.id.to_string()));
