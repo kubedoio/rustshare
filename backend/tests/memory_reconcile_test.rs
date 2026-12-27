@@ -2045,6 +2045,25 @@ async fn memory_reconcile_admin_lookup_is_active_and_tenant_scoped() {
     .await;
     assert!(matches!(response, Err((StatusCode::FORBIDDEN, _))));
 
+    let auth_tenant_mismatch_response = reconcile_chat_memory(
+        AdminUser { user_id: admin.id },
+        AuthenticatedUser {
+            user_id: admin.id,
+            tenant_id: other_tenant,
+        },
+        State(state.clone()),
+        Json(ReconcileRequest {
+            tenant_id: tenant,
+            since: None,
+            source: "observation".into(),
+        }),
+    )
+    .await;
+    assert!(matches!(
+        auth_tenant_mismatch_response,
+        Err((StatusCode::FORBIDDEN, _))
+    ));
+
     sqlx::query("UPDATE users SET disabled_at = NOW() WHERE id = $1")
         .bind(admin.id)
         .execute(&db)
