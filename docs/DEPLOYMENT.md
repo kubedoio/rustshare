@@ -1,5 +1,9 @@
 # RustShare Deployment Guide
 
+## Mail server certificate verification
+
+IMAP and SMTP connections verify certificate chains and hostnames by default. For self-hosted mail servers with invalid or hostname-mismatched certificates, explicitly enable both `RUSTSHARE_ALLOW_INTERNAL_MAIL_SERVERS=true` and `RUSTSHARE_MAIL_TLS_ACCEPT_INVALID_CERTS=true`. The relaxed mode remains limited to internal/private resolved addresses. Prefer installing a trusted private CA for the mail service when possible.
+
 ## Architecture Overview
 
 RustShare deploys as a multi-container Docker Compose stack. The frontend is **built into the backend image** and served by the Axum backend. Nginx acts as a reverse proxy for all traffic.

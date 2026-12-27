@@ -171,9 +171,9 @@ services:
       # (e.g. self-hosted mail on a private network). Off by default (SSRF guard);
       # set RUSTSHARE_ALLOW_INTERNAL_MAIL_SERVERS=true in .env to enable.
       RUSTSHARE_ALLOW_INTERNAL_MAIL_SERVERS: ${RUSTSHARE_ALLOW_INTERNAL_MAIL_SERVERS:-false}
-      # Accept invalid TLS certificates for internal/private mail servers only
-      # (internal | never). Public servers always get full verification.
-      RUSTSHARE_MAIL_TLS_ACCEPT_INVALID_CERTS: ${RUSTSHARE_MAIL_TLS_ACCEPT_INVALID_CERTS:-internal}
+      # Invalid-certificate acceptance is off by default; enabling it also
+      # requires RUSTSHARE_ALLOW_INTERNAL_MAIL_SERVERS=true.
+      RUSTSHARE_MAIL_TLS_ACCEPT_INVALID_CERTS: ${RUSTSHARE_MAIL_TLS_ACCEPT_INVALID_CERTS:-false}
       # Selected IMAP imports run asynchronously after the user enqueues them.
       RUSTSHARE_MAIL_IMPORT_WORKER_ENABLED: ${RUSTSHARE_MAIL_IMPORT_WORKER_ENABLED:-true}
       RUSTSHARE_MAIL_IMPORT_WORKER_POLL_SECS: ${RUSTSHARE_MAIL_IMPORT_WORKER_POLL_SECS:-10}

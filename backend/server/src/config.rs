@@ -212,7 +212,11 @@ pub fn allow_internal_chat_relay() -> bool {
 }
 
 pub fn accept_invalid_mail_tls_certs() -> bool {
-    std::env::var("RUSTSHARE_MAIL_TLS_ACCEPT_INVALID_CERTS").as_deref() != Ok("never")
+    parse_mail_tls_accept_invalid(
+        std::env::var("RUSTSHARE_MAIL_TLS_ACCEPT_INVALID_CERTS")
+            .ok()
+            .as_deref(),
+    )
 }
 
 pub fn deployment_chat_relay_url() -> Option<String> {
@@ -223,6 +227,14 @@ fn parse_allow_http_webhooks(value: Option<&str>) -> bool {
     value
         .map(|value| value.eq_ignore_ascii_case("true") || value == "1")
         .unwrap_or(false)
+}
+
+fn parse_mail_tls_accept_invalid(value: Option<&str>) -> bool {
+    value.is_some_and(|value| {
+        ["true", "1", "yes", "on"]
+            .iter()
+            .any(|truthy| value.eq_ignore_ascii_case(truthy))
+    })
 }
 
 fn default_jwt_issuer() -> String {
@@ -882,6 +894,35 @@ mod tests {
             assert!(
                 !parse_allow_http_webhooks(value),
                 "{value:?} should disable HTTP"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_mail_tls_accept_invalid_requires_explicit_truthy_value() {
+        for value in [
+            Some("true"),
+            Some("TRUE"),
+            Some("1"),
+            Some("yes"),
+            Some("on"),
+        ] {
+            assert!(
+                parse_mail_tls_accept_invalid(value),
+                "{value:?} should enable it"
+            );
+        }
+        for value in [
+            None,
+            Some(""),
+            Some("never"),
+            Some("false"),
+            Some("0"),
+            Some("garbage"),
+        ] {
+            assert!(
+                !parse_mail_tls_accept_invalid(value),
+                "{value:?} should disable it"
             );
         }
     }

@@ -239,6 +239,8 @@ Encryption scope, key handling, and rotation are tracked in the claims registry.
 
 TLS termination is an operator responsibility. See the [deployment TLS guidance](DEPLOYMENT.md#required-external-tls-termination).
 
+Outbound IMAP and SMTP connections verify certificate chains and hostnames by default. Invalid-certificate acceptance requires both `RUSTSHARE_ALLOW_INTERNAL_MAIL_SERVERS=true` and an explicit truthy `RUSTSHARE_MAIL_TLS_ACCEPT_INVALID_CERTS` value, and applies only when every resolved address is internal/private.
+
 ---
 
 ## 6. Secrets Management
