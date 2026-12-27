@@ -114,6 +114,8 @@ These areas are security or data-safety sensitive. Changes here require tests an
 
 See [`docs/agent-guides/safety-boundaries.md`](docs/agent-guides/safety-boundaries.md) for details.
 
+For every safety-boundary change, include a completed [threat model](docs/security/threat-model-template.md) in the PR description or link a completed document. Include it in the pre-PR review packet for the security reviewer.
+
 ## Agent Freedom vs Human Review
 
 Agents may freely change:
