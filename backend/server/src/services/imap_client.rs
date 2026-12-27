@@ -170,8 +170,7 @@ impl ImapClient {
         if accept_invalid_certs {
             tracing::warn!(
                 host = %host,
-                port = %port,
-                "accepting invalid TLS certificates for internal mail server connection"
+                "mail TLS certificate verification relaxed by explicit operator opt-in"
             );
         }
 

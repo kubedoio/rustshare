@@ -47,8 +47,9 @@ pub fn all_addrs_internal(addrs: &[SocketAddr]) -> bool {
 
 /// Decide whether certificate verification may be relaxed for a mail server
 /// connection. Relaxed verification is only ever allowed when internal mail
-/// servers are explicitly enabled and every resolved address is
-/// internal/private — public destinations always get full verification.
+/// servers are explicitly enabled, invalid-certificate acceptance is explicitly
+/// opted into, and every resolved address is internal/private. All three
+/// conditions are mandatory; public destinations always get full verification.
 pub fn should_accept_invalid_certs(
     addrs: &[SocketAddr],
     allow_internal_mail_servers: bool,
@@ -294,21 +295,21 @@ mod tests {
         assert!(!all_addrs_internal(&[]));
     }
 
-    #[tokio::test]
-    async fn should_accept_invalid_certs_composes_all_gates() {
+    #[test]
+    fn should_accept_invalid_certs_requires_all_gates_and_internal_addresses() {
         let private: SocketAddr = "10.5.199.84:993".parse().unwrap();
         let public: SocketAddr = "142.250.74.5:993".parse().unwrap();
-
-        // Internal servers enabled + default setting: private relaxes, public
-        // never does.
-        assert!(should_accept_invalid_certs(&[private], true, true));
-        assert!(!should_accept_invalid_certs(&[public], true, true));
-        assert!(!should_accept_invalid_certs(&[private, public], true, true));
-
-        // Explicit "never" restores strict verification even for private hosts.
-        assert!(!should_accept_invalid_certs(&[private], true, false));
-
-        // Without the internal-servers opt-in, nothing relaxes.
-        assert!(!should_accept_invalid_certs(&[private], false, true));
+        for addrs in [&[private][..], &[public][..], &[private, public][..]] {
+            let all_internal = all_addrs_internal(addrs);
+            for allow_internal in [false, true] {
+                for accept_invalid in [false, true] {
+                    assert_eq!(
+                        should_accept_invalid_certs(addrs, allow_internal, accept_invalid),
+                        all_internal && allow_internal && accept_invalid,
+                        "{addrs:?}, allow_internal={allow_internal}, accept_invalid={accept_invalid}"
+                    );
+                }
+            }
+        }
     }
 }

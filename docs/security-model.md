@@ -158,6 +158,7 @@ Tenant isolation is enforced primarily at the repository and service layers:
 - RustShare **does not terminate TLS internally**.
 - The operator **must** place Nginx (or another reverse proxy) in front of the backend and configure TLS certificates.
 - Internal Docker network traffic between Nginx, backend, PostgreSQL, and RustFS is unencrypted by default. In a single-host deployment this is standard; for multi-host or zero-trust networks, overlay encryption (e.g., WireGuard, VPC-level encryption) is recommended.
+- Outbound IMAP and SMTP connections verify certificate chains and hostnames by default. Invalid-certificate acceptance requires both `RUSTSHARE_ALLOW_INTERNAL_MAIL_SERVERS=true` and an explicit truthy `RUSTSHARE_MAIL_TLS_ACCEPT_INVALID_CERTS` value, and applies only when every resolved address is internal/private.
 
 ---
 
