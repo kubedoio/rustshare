@@ -3184,6 +3184,9 @@ async fn database_state(pool: PgPool) -> DatabaseState {
     );
     DatabaseState {
         db_pool: pool.clone(),
+        user_repository: Arc::new(rustshare_infrastructure::repositories::UserRepository::new(
+            pool.clone(),
+        )),
         connector_service: Arc::new(
             rustshare_server::services::connector_service::ConnectorService::new(Arc::new(
                 rustshare_storage::ConnectorStore::new(pool.clone()),
