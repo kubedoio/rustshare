@@ -22,7 +22,9 @@ impl ApiClient {
     /// responsible for warning the user; this constructor does not emit one.
     pub fn new(base_url: &str, allow_insecure_http: bool) -> Result<Self> {
         let base_url = validate_server_url(base_url, allow_insecure_http)?;
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
         Ok(Self {
             base_url,
             client,
@@ -313,5 +315,39 @@ mod tests {
     fn api_client_rejects_non_loopback_http_without_opt_in() {
         assert!(ApiClient::new("http://example.com", false).is_err());
         assert!(ApiClient::new("http://example.com", true).is_ok());
+    }
+
+    // Policy::none blocks every redirect, including HTTPS-to-remote-HTTP downgrades.
+    #[tokio::test]
+    async fn api_client_does_not_follow_any_redirect() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_addr = target.local_addr().unwrap();
+        let source = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let source_addr = source.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = source.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).await;
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://{target_addr}/downgrade\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+
+        let client = ApiClient::new(&format!("http://{source_addr}"), true).unwrap();
+        let response = client.download_file(Uuid::new_v4()).await.unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::FOUND);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), target.accept())
+                .await
+                .is_err()
+        );
     }
 }

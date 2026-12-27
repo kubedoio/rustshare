@@ -304,6 +304,7 @@ fn desktop_user_agent() -> String {
 fn pairing_http_client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .user_agent(desktop_user_agent())
+        .redirect(reqwest::redirect::Policy::none())
         .build()?)
 }
 
@@ -330,6 +331,45 @@ mod tests {
     fn device_auth_rejects_non_loopback_http_without_opt_in() {
         assert!(DeviceAuth::new("http://example.com", false).is_err());
         assert!(DeviceAuth::new("http://example.com", true).is_ok());
+    }
+
+    // Policy::none blocks every redirect, including HTTPS-to-remote-HTTP downgrades.
+    #[tokio::test]
+    async fn pairing_client_does_not_follow_any_redirect() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_addr = target.local_addr().unwrap();
+        let source = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let source_addr = source.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = source.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).await;
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://{target_addr}/downgrade\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+
+        let response = pairing_http_client()
+            .unwrap()
+            .get(format!("http://{source_addr}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::FOUND);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), target.accept())
+                .await
+                .is_err()
+        );
     }
 
     #[test]
