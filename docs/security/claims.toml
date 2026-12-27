@@ -887,3 +887,16 @@ claim = "Replication failure audit destination"
 status = "being-hardened"
 evidence = []
 last_reviewed = "2026-12-27"
+
+[[claim]]
+id = "DESKTOP-SERVER-URL-TRANSPORT"
+doc = "security-model.md#bearer-tokens-api--mobile--desktop"
+claim = "Desktop server URL transport requirements"
+status = "verified"
+evidence = [
+  "crates/sync-engine/src/server_url.rs::validates_server_urls",
+  "apps/desktop/src/main.rs::cli_rejects_plaintext_remote_server_without_opt_in",
+  "crates/sync-engine/src/client.rs::api_client_does_not_follow_any_redirect",
+  "apps/desktop/src/api/auth.rs::pairing_client_does_not_follow_any_redirect",
+]
+last_reviewed = "2026-12-27"

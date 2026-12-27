@@ -10,6 +10,7 @@ use anyhow::Result;
 use platform::get_device_id;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+use sync_engine::server_url::validate_server_url;
 use tokio::time::sleep;
 use tracing::{debug, error, info};
 
@@ -51,10 +52,10 @@ enum PollResponse {
 
 impl DeviceAuth {
     /// Create a new device auth instance
-    pub fn new(server_url: impl Into<String>) -> Self {
-        Self {
-            server_url: server_url.into(),
-        }
+    pub fn new(server_url: &str, allow_insecure_http: bool) -> Result<Self> {
+        Ok(Self {
+            server_url: validate_server_url(server_url, allow_insecure_http)?.to_string(),
+        })
     }
 
     /// Start device pairing flow
@@ -215,8 +216,11 @@ impl DevicePairingFlow {
 ///
 /// This function handles the entire pairing flow interactively,
 /// displaying the user code and polling until approval.
-pub async fn interactive_pairing(server_url: &str) -> Result<DeviceToken> {
-    let auth = DeviceAuth::new(server_url);
+pub async fn interactive_pairing(
+    server_url: &str,
+    allow_insecure_http: bool,
+) -> Result<DeviceToken> {
+    let auth = DeviceAuth::new(server_url, allow_insecure_http)?;
 
     // Start pairing flow
     let flow = auth.start_pairing().await?;
@@ -300,6 +304,7 @@ fn desktop_user_agent() -> String {
 fn pairing_http_client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .user_agent(desktop_user_agent())
+        .redirect(reqwest::redirect::Policy::none())
         .build()?)
 }
 
@@ -320,6 +325,51 @@ mod tests {
 
         assert_eq!(token.token, deserialized.token);
         assert_eq!(token.device_id, deserialized.device_id);
+    }
+
+    #[test]
+    fn device_auth_rejects_non_loopback_http_without_opt_in() {
+        assert!(DeviceAuth::new("http://example.com", false).is_err());
+        assert!(DeviceAuth::new("http://example.com", true).is_ok());
+    }
+
+    // Policy::none blocks every redirect, including HTTPS-to-remote-HTTP downgrades.
+    #[tokio::test]
+    async fn pairing_client_does_not_follow_any_redirect() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_addr = target.local_addr().unwrap();
+        let source = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let source_addr = source.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = source.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).await;
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://{target_addr}/downgrade\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+
+        let response = pairing_http_client()
+            .unwrap()
+            .get(format!("http://{source_addr}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::FOUND);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), target.accept())
+                .await
+                .is_err()
+        );
     }
 
     #[test]

@@ -103,6 +103,7 @@ The registry below tracks the security statements in this model, the deployment 
 | AUDIT-SECURITY-USER-DISABLED | User disable audit record | being-hardened | — |
 | AUDIT-FILE-UPLOAD | File upload audit record | being-hardened | — |
 | AUDIT-FILE-DOWNLOAD | File download audit record | being-hardened | — |
+| DESKTOP-SERVER-URL-TRANSPORT | Desktop server URL transport requirements | verified | [crates/sync-engine/src/server_url.rs::validates_server_urls](../crates/sync-engine/src/server_url.rs), [apps/desktop/src/main.rs::cli_rejects_plaintext_remote_server_without_opt_in](../apps/desktop/src/main.rs), [crates/sync-engine/src/client.rs::api_client_does_not_follow_any_redirect](../crates/sync-engine/src/client.rs), [apps/desktop/src/api/auth.rs::pairing_client_does_not_follow_any_redirect](../apps/desktop/src/api/auth.rs) |
 | AUDIT-FILE-REPLACE | File replacement audit record | being-hardened | — |
 | AUDIT-FILE-RENAME | File rename audit record | being-hardened | — |
 | AUDIT-FILE-MOVE | File move audit record | being-hardened | — |
@@ -168,6 +169,8 @@ Session mechanisms, settings, and route behavior are tracked individually in the
 ### Bearer Tokens (API / Mobile / Desktop)
 
 Bearer-token behavior and client flows are tracked in the claims registry; unverified entries remain under hardening.
+
+The desktop client and sync engine validate server URLs and require HTTPS for remote servers; loopback HTTP is allowed for development, and non-loopback HTTP requires the explicit `--allow-insecure-http` flag with a warning.
 
 ### OIDC Integration
 

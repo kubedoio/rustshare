@@ -143,7 +143,9 @@ Waiting for approval...
 Notes:
 
 - The compiled client defaults to `https://your-domain.com` if you do not pass `--server`.
-- For local development, you will usually want to override `--server`.
+- `https://` is required for remote servers. Plain `http://` is accepted for `localhost`, `127.0.0.0/8`, and `[::1]` development servers, with a notice.
+- To use an insecure remote development server, pass `--allow-insecure-http` on every invocation. It prints a warning because credentials and data are unencrypted. The flag is also required when an existing `config.toml` contains a remote `http://` URL.
+- Bare hosts passed to `--server` are treated as HTTPS.
 - The approval link is not the final device token. It is only a short-lived pairing token.
 - After approval, the server issues the real device token and the desktop stores it in macOS Keychain automatically.
 
@@ -151,6 +153,12 @@ Direct token login still exists as an explicit fallback for admin or debugging u
 
 ```bash
 rustshare-desktop --server http://localhost:8080 login --token <TOKEN>
+```
+
+For a remote development server that does not support HTTPS, the explicit opt-in is:
+
+```bash
+rustshare-desktop --allow-insecure-http --server http://dev.example.com login
 ```
 
 ### 3. Add a sync root

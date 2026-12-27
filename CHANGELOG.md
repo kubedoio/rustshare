@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Enforce HTTPS for desktop and sync-engine server URLs, allowing loopback HTTP for development and requiring `--allow-insecure-http` with a warning for non-loopback HTTP.
 - **Upgrade note:** IMAP and SMTP now verify certificate chains and hostnames by default. Deployments relying on invalid or hostname-mismatched certificates for internal mail servers must explicitly set `RUSTSHARE_MAIL_TLS_ACCEPT_INVALID_CERTS=true` in addition to `RUSTSHARE_ALLOW_INTERNAL_MAIL_SERVERS=true`; only internal/private resolved addresses can use relaxed verification. Prefer a trusted private CA.
 - Track security documentation claims in a test-checked registry and clarify reporting and deployment guidance.
 - Redact public-share, public-note, invite, and share-page bearer tokens from backend request span and rate-limit warning logs.

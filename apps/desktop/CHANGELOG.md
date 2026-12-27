@@ -1,5 +1,10 @@
 # RustShare Desktop Changelog
 
+## Unreleased
+
+### Security
+- Require HTTPS for remote server URLs. Loopback HTTP remains available for development; non-loopback HTTP requires `--allow-insecure-http` and prints a warning.
+
 ## 0.3.0 - 2026-04-09
 
 ### Changed

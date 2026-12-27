@@ -7,6 +7,15 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use crate::config_dir;
+use sync_engine::server_url::validate_server_url;
+
+pub fn normalize_server_url(server: &str) -> String {
+    if server.contains("://") {
+        server.to_string()
+    } else {
+        format!("https://{}", server.trim_start_matches('/'))
+    }
+}
 
 /// Default server URL
 pub const DEFAULT_SERVER_URL: &str = "https://app.rustshare.io";
@@ -67,6 +76,10 @@ impl Default for Config {
 impl Config {
     /// Load configuration from the default location
     pub fn load() -> Result<Self> {
+        Self::load_with_allow_insecure_http(false)
+    }
+
+    pub fn load_with_allow_insecure_http(allow_insecure_http: bool) -> Result<Self> {
         let path = Self::config_path()?;
 
         if !path.exists() {
@@ -77,24 +90,52 @@ impl Config {
 
         let content = std::fs::read_to_string(&path)?;
         let config: Config = toml::from_str(&content)?;
+        validate_server_url(
+            &normalize_server_url(&config.server_url),
+            allow_insecure_http,
+        )?;
         Ok(config)
     }
 
     /// Load configuration from a specific path
     pub fn load_from(path: &PathBuf) -> Result<Self> {
+        Self::load_from_with_allow_insecure_http(path, false)
+    }
+
+    pub fn load_from_with_allow_insecure_http(
+        path: &PathBuf,
+        allow_insecure_http: bool,
+    ) -> Result<Self> {
         let content = std::fs::read_to_string(path)?;
         let config: Config = toml::from_str(&content)?;
+        validate_server_url(
+            &normalize_server_url(&config.server_url),
+            allow_insecure_http,
+        )?;
         Ok(config)
     }
 
     /// Save configuration to the default location
     pub fn save(&self) -> Result<()> {
+        self.save_with_allow_insecure_http(false)
+    }
+
+    pub fn save_with_allow_insecure_http(&self, allow_insecure_http: bool) -> Result<()> {
         let path = Self::config_path()?;
-        self.save_to(&path)
+        self.save_to_with_allow_insecure_http(&path, allow_insecure_http)
     }
 
     /// Save configuration to a specific path
     pub fn save_to(&self, path: &PathBuf) -> Result<()> {
+        self.save_to_with_allow_insecure_http(path, false)
+    }
+
+    pub fn save_to_with_allow_insecure_http(
+        &self,
+        path: &PathBuf,
+        allow_insecure_http: bool,
+    ) -> Result<()> {
+        validate_server_url(&normalize_server_url(&self.server_url), allow_insecure_http)?;
         // Ensure parent directory exists
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -286,6 +327,26 @@ mod tests {
         let loaded = Config::load_from(&config_path).unwrap();
         assert_eq!(loaded.server_url, "https://example.com");
         assert_eq!(loaded.sync_folders.len(), 1);
+    }
+
+    #[test]
+    fn insecure_server_config_requires_explicit_opt_in_to_load_or_save() {
+        let temp_dir = TempDir::new().unwrap();
+        let config_path = temp_dir.path().join("config.toml");
+        let config = Config {
+            server_url: "http://example.com".to_string(),
+            sync_folders: Vec::new(),
+        };
+
+        let error = config.save_to(&config_path).unwrap_err();
+        assert!(error.to_string().contains("--allow-insecure-http"));
+        config
+            .save_to_with_allow_insecure_http(&config_path, true)
+            .unwrap();
+        let error = Config::load_from(&config_path).unwrap_err();
+        assert!(error.to_string().contains("https://"));
+        assert!(error.to_string().contains("--allow-insecure-http"));
+        assert!(Config::load_from_with_allow_insecure_http(&config_path, true).is_ok());
     }
 
     #[test]
