@@ -1985,3 +1985,128 @@ async fn reconcile_tombstones_marked() {
 
     cleanup(&pool, tenant).await;
 }
+
+// The guarded test workflow applies migrations before running this test.
+#[tokio::test]
+#[ignore = "requires guarded disposable PostgreSQL with migrations applied"]
+async fn memory_reconcile_admin_lookup_is_active_and_tenant_scoped() {
+    use axum::{extract::State, http::StatusCode, Json};
+    use rustshare_server::handlers::{
+        extractors::{AdminUser, AuthenticatedUser},
+        memory_reconcile::{reconcile_chat_memory, ReconcileRequest},
+    };
+    use support::calendar_harness::{
+        cleanup_tenant, create_test_tenant, create_test_user, setup_test_env_with_pool,
+    };
+
+    assert_eq!(
+        std::env::var("RUSTSHARE_TEST_DISPOSABLE_DB").as_deref(),
+        Ok("1"),
+        "set RUSTSHARE_TEST_DISPOSABLE_DB=1 only for the disposable test database"
+    );
+    let database_url = rustshare_server::test_guard::disposable_database_url_from_env()
+        .unwrap_or_else(|message| panic!("refusing database connection: {message}"));
+    let db = PgPool::connect(&database_url)
+        .await
+        .expect("connect to guarded disposable PostgreSQL");
+
+    let _guard = SERIAL.lock().await;
+    let state = setup_test_env_with_pool(db.clone()).await;
+    let tenant = create_test_tenant(&db).await;
+    let other_tenant = create_test_tenant(&db).await;
+    let admin = create_test_user(&state, "memory_reconcile_active_lookup", tenant).await;
+    sqlx::query("UPDATE users SET is_admin = true WHERE id = $1")
+        .bind(admin.id)
+        .execute(&db)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        state
+            .user_repository
+            .get_active_tenant_id_for_user(admin.id)
+            .await
+            .unwrap(),
+        Some(tenant)
+    );
+    let response = reconcile_chat_memory(
+        AdminUser { user_id: admin.id },
+        AuthenticatedUser {
+            user_id: admin.id,
+            tenant_id: tenant,
+        },
+        State(state.clone()),
+        Json(ReconcileRequest {
+            tenant_id: other_tenant,
+            since: None,
+            source: "observation".into(),
+        }),
+    )
+    .await;
+    assert!(matches!(response, Err((StatusCode::FORBIDDEN, _))));
+
+    sqlx::query("UPDATE users SET disabled_at = NOW() WHERE id = $1")
+        .bind(admin.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        state
+            .user_repository
+            .get_active_tenant_id_for_user(admin.id)
+            .await
+            .unwrap(),
+        None
+    );
+    let disabled_response = reconcile_chat_memory(
+        AdminUser { user_id: admin.id },
+        AuthenticatedUser {
+            user_id: admin.id,
+            tenant_id: tenant,
+        },
+        State(state.clone()),
+        Json(ReconcileRequest {
+            tenant_id: tenant,
+            since: None,
+            source: "observation".into(),
+        }),
+    )
+    .await;
+    assert!(matches!(
+        disabled_response,
+        Err((StatusCode::UNAUTHORIZED, _))
+    ));
+
+    let missing_id = Uuid::new_v4();
+    assert_eq!(
+        state
+            .user_repository
+            .get_active_tenant_id_for_user(missing_id)
+            .await
+            .unwrap(),
+        None
+    );
+    let missing_response = reconcile_chat_memory(
+        AdminUser {
+            user_id: missing_id,
+        },
+        AuthenticatedUser {
+            user_id: missing_id,
+            tenant_id: tenant,
+        },
+        State(state),
+        Json(ReconcileRequest {
+            tenant_id: tenant,
+            since: None,
+            source: "observation".into(),
+        }),
+    )
+    .await;
+    assert!(matches!(
+        missing_response,
+        Err((StatusCode::UNAUTHORIZED, _))
+    ));
+
+    cleanup_tenant(&db, tenant).await;
+    cleanup_tenant(&db, other_tenant).await;
+}

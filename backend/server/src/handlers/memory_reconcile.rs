@@ -477,22 +477,20 @@ pub async fn reconcile_chat_memory(
     State(state): State<AppState>,
     Json(body): Json<ReconcileRequest>,
 ) -> Result<Json<ReconcileResponse>, (StatusCode, Json<ErrorResponse>)> {
-    let admin_tenant = sqlx::query_scalar::<_, Uuid>(
-        "SELECT tenant_id FROM users WHERE id = $1 AND disabled_at IS NULL",
-    )
-    .bind(admin_id)
-    .fetch_optional(&state.db_pool)
-    .await
-    .map_err(|error| {
-        tracing::error!(admin = %admin_id, %error, "memory reconcile: admin lookup failed");
-        internal_error()
-    })?
-    .ok_or_else(|| {
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(ErrorResponse::new("Unauthorized")),
-        )
-    })?;
+    let admin_tenant = state
+        .user_repository
+        .get_active_tenant_id_for_user(admin_id)
+        .await
+        .map_err(|error| {
+            tracing::error!(admin = %admin_id, %error, "memory reconcile: admin lookup failed");
+            internal_error()
+        })?
+        .ok_or_else(|| {
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(ErrorResponse::new("Unauthorized")),
+            )
+        })?;
     if admin_tenant != auth.tenant_id {
         return Err((
             StatusCode::FORBIDDEN,
