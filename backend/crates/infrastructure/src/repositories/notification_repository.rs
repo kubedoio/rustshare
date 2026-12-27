@@ -155,6 +155,22 @@ impl NotificationRepository {
         row.map(decode_notification).transpose()
     }
 
+    /// Resolve an activity share's resource IDs within the requested tenant.
+    pub async fn activity_share_resource_ids(
+        &self,
+        share_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<Option<(Option<Uuid>, Option<Uuid>)>, NotificationError> {
+        sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>)>(
+            "SELECT file_id, folder_id FROM shares WHERE id = $1 AND tenant_id = $2",
+        )
+        .bind(share_id)
+        .bind(tenant_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| NotificationError::Database(error.to_string()))
+    }
+
     /// List notifications for a user (paginated, optional unread filter), scoped to a tenant.
     pub async fn list_for_user(
         &self,
@@ -340,6 +356,14 @@ impl NotificationRepositoryOps for NotificationRepository {
         tenant_id: Uuid,
     ) -> Result<Option<Notification>, NotificationError> {
         self.find_by_id(notification_id, tenant_id).await
+    }
+
+    async fn activity_share_resource_ids(
+        &self,
+        share_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<Option<(Option<Uuid>, Option<Uuid>)>, NotificationError> {
+        self.activity_share_resource_ids(share_id, tenant_id).await
     }
 
     async fn list_for_user(

@@ -42,6 +42,13 @@ pub trait NotificationRepositoryOps: Send + Sync {
         tenant_id: Uuid,
     ) -> Result<Option<Notification>, NotificationError>;
 
+    /// Resolve file or folder IDs for an activity share, scoped to a tenant.
+    async fn activity_share_resource_ids(
+        &self,
+        share_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<Option<(Option<Uuid>, Option<Uuid>)>, NotificationError>;
+
     /// List notifications for a user (paginated, optional unread filter), scoped to a tenant.
     async fn list_for_user(
         &self,
@@ -131,6 +138,17 @@ impl<R: NotificationRepositoryOps> NotificationService<R> {
         }
 
         Ok(notification)
+    }
+
+    /// Resolve an activity share only within the authenticated user's tenant.
+    pub async fn activity_share_resource_ids(
+        &self,
+        share_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<Option<(Option<Uuid>, Option<Uuid>)>, NotificationError> {
+        self.repository
+            .activity_share_resource_ids(share_id, tenant_id)
+            .await
     }
 
     /// List notifications for a user with pagination and optional filtering.
@@ -293,6 +311,14 @@ mod tests {
                 .iter()
                 .find(|n| n.id == notification_id)
                 .cloned())
+        }
+
+        async fn activity_share_resource_ids(
+            &self,
+            _share_id: Uuid,
+            _tenant_id: Uuid,
+        ) -> Result<Option<(Option<Uuid>, Option<Uuid>)>, NotificationError> {
+            Ok(None)
         }
 
         async fn list_for_user(

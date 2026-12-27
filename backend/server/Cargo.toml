@@ -25,6 +25,10 @@ path = "../tests/folder_metadata_error_test.rs"
 name = "admin_user_read_auth"
 path = "tests/admin_user_read_auth.rs"
 
+[[test]]
+name = "activity_share_tenant_scope"
+path = "tests/activity_share_tenant_scope.rs"
+
 [features]
 test-recording-provider = []
 # Non-distributable debug acceptance build. Fixture code is also gated on
