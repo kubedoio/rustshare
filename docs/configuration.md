@@ -148,6 +148,10 @@ guidance](DEPLOYMENT.md#required-external-tls-termination).
 
 ---
 
+## Mail TLS
+
+Mail IMAP and SMTP connections verify certificate chains and hostnames by default. To use invalid or hostname-mismatched certificates on a self-hosted mail server, an operator must set both `RUSTSHARE_ALLOW_INTERNAL_MAIL_SERVERS=true` and `RUSTSHARE_MAIL_TLS_ACCEPT_INVALID_CERTS` to `true`, `1`, `yes`, or `on` (case-insensitive). Relaxed verification applies only when every resolved address is internal/private; public or mixed DNS results always keep verification enabled. Prefer configuring a trusted private CA when available.
+
 ## Mail Import Worker
 
 These settings control asynchronous processing for user-selected IMAP imports.

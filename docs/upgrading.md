@@ -212,6 +212,6 @@ If an upgrade fails or causes unexpected behavior:
 
 | Version | Change | Details |
 |---------|--------|---------|
-| 0.7.0 | New environment variables. | `RUSTSHARE_ALLOW_INTERNAL_MAIL_SERVERS` (default `false`) — allow IMAP/SMTP connections to internal/private servers (SSRF guard; off by default). `RUSTSHARE_MAIL_TLS_ACCEPT_INVALID_CERTS` (default `internal`, `internal\|never`) — accept invalid TLS certs for internal mail servers only; public destinations always verify. `RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET` (default `true`) — auto-create the object-storage bucket at startup. `RUSTSHARE_OBJECT_GC_*` and `RUSTSHARE_BLOB_LOCK_POOL_*` — safe blob garbage-collection operator controls (GC disabled by default). |
+| 0.7.0 | New environment variables. | `RUSTSHARE_ALLOW_INTERNAL_MAIL_SERVERS` (default `false`) — allow IMAP/SMTP connections to internal/private servers (SSRF guard; off by default). `RUSTSHARE_MAIL_TLS_ACCEPT_INVALID_CERTS` — now defaults to `false`; explicitly set `true`, `1`, `yes`, or `on` together with the internal-server flag to accept invalid TLS certificates for internal mail servers only. Public destinations always verify. `RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET` (default `true`) — auto-create the object-storage bucket at startup. `RUSTSHARE_OBJECT_GC_*` and `RUSTSHARE_BLOB_LOCK_POOL_*` — safe blob garbage-collection operator controls (GC disabled by default). |
 | 0.4.0 | No changes. | No new, removed, or renamed environment variables are required for this release. |
 | — | — | — |

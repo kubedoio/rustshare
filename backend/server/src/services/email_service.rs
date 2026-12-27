@@ -350,8 +350,7 @@ async fn validate_smtp_host(host: &str, port: u16) -> Result<ValidatedSmtpHost, 
     if accept_invalid_certs {
         tracing::warn!(
             host = %host,
-            port = %port,
-            "accepting invalid TLS certificates for internal SMTP server"
+            "mail TLS certificate verification relaxed by explicit operator opt-in"
         );
     }
     Ok(ValidatedSmtpHost {
