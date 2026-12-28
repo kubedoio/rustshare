@@ -19,6 +19,19 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  builder-digests:
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Propose same-tag builder digest updates
+        run: |
+          bash scripts/refresh-builder-digests.sh
+          git diff --exit-code
 
   check-frontend-dependencies:
     name: Check Frontend Dependencies

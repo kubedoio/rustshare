@@ -192,7 +192,7 @@ jobs:
     # (glibc 2.39) produced binaries that cannot load in the
     # older runtime images (GLIBC_2.38/2.39 not found).
     container:
-      image: rust:1.97.1-bookworm
+      image: rust:1.97.1-bookworm@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97
     # The container's default shell is /bin/sh (dash), which lacks the `[[`
     # builtin used by the stage step — the arm64 leg silently fell into the
     # x86_64 strip branch and failed. Force bash for every step of this job.
@@ -231,7 +231,7 @@ jobs:
           EOF
 
       - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }} --bin rustshare-server
+        run: cargo build --locked --release --target ${{ matrix.target }} --bin rustshare-server
         env:
           CARGO_NET_RETRY: 10
 

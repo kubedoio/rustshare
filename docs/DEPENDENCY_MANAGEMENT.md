@@ -237,3 +237,14 @@ Last updated: 2026-03-26
 | Axum/Tower | ✅ Latest (0.8.x) |
 | Tokio | ✅ Latest (1.50.x) |
 | SQLx | ✅ Latest (0.8.x) |
+
+## Builder updates
+
+The weekly Dependencies Check resolves the existing Node and Rust tags and
+prints a failing diff when their registry digests change. Review the upstream
+images, run `bash scripts/refresh-builder-digests.sh` from the repository root
+on Linux and submit the diff for review. Coordinate Rust tag changes with
+`rust-toolchain.toml`. Run `python3 scripts/check_build_pins.py` and the
+toolchain check before committing. The image build uses the npm lockfile's
+optional platform packages. Keep both Linux x64 and arm64 GNU entries with
+integrity hashes when regenerating it.
