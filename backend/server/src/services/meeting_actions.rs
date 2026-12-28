@@ -49,6 +49,20 @@ pub struct MeetingAction {
     pub completed_by: Option<Uuid>,
 }
 
+#[derive(Debug, sqlx::FromRow)]
+pub struct SearchCandidate {
+    pub action_id: Uuid,
+    pub meeting_id: Uuid,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct SearchHit {
+    pub title: String,
+    pub description: Option<String>,
+    pub updated_at: DateTime<Utc>,
+    pub calendar_event_id: Option<Uuid>,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ActionError {
     #[error("Action unavailable")]
@@ -121,6 +135,54 @@ pub async fn ready_calendar_event(
     )
     .bind(tenant)
     .bind(meeting)
+    .fetch_optional(pool)
+    .await?)
+}
+
+pub async fn linked_calendar_event(
+    pool: &PgPool,
+    tenant: Uuid,
+    meeting: Uuid,
+) -> Result<Option<Uuid>, ActionError> {
+    Ok(sqlx::query_scalar(
+        "SELECT event_id FROM calendar_event_meeting_links WHERE tenant_id=$1 AND meeting_folder_id=$2",
+    )
+    .bind(tenant)
+    .bind(meeting)
+    .fetch_optional(pool)
+    .await?)
+}
+
+pub async fn search_candidates(
+    pool: &PgPool,
+    tenant: Uuid,
+    query: &str,
+    limit: i64,
+) -> Result<Vec<SearchCandidate>, ActionError> {
+    Ok(sqlx::query_as(
+        "SELECT id AS action_id, meeting_id FROM meeting_actions WHERE tenant_id=$1 AND to_tsvector('simple', title || ' ' || coalesce(description,'')) @@ plainto_tsquery('simple', $2) ORDER BY updated_at DESC, id ASC LIMIT $3",
+    )
+    .bind(tenant)
+    .bind(query)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?)
+}
+
+pub async fn search_hit(
+    pool: &PgPool,
+    tenant: Uuid,
+    meeting: Uuid,
+    id: Uuid,
+    query: &str,
+) -> Result<Option<SearchHit>, ActionError> {
+    Ok(sqlx::query_as(
+        "SELECT title, description, updated_at, calendar_event_id FROM meeting_actions WHERE id=$1 AND meeting_id=$2 AND tenant_id=$3 AND to_tsvector('simple', title || ' ' || coalesce(description,'')) @@ plainto_tsquery('simple', $4)",
+    )
+    .bind(id)
+    .bind(meeting)
+    .bind(tenant)
+    .bind(query)
     .fetch_optional(pool)
     .await?)
 }
