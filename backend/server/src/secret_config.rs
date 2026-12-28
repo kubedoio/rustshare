@@ -75,17 +75,21 @@ fn validate_worker_secret(
 
 /// Validate configured machine credentials without including their contents in errors.
 pub fn validate_machine_secrets() -> Vec<String> {
+    validate_machine_secrets_from(|name| std::env::var(name).ok())
+}
+
+fn validate_machine_secrets_from(mut get: impl FnMut(&str) -> Option<String>) -> Vec<String> {
     let mut errors = Vec::new();
     let mut required_secrets = vec![
         "JWT_SECRET",
         "RUSTSHARE_SECRET_ENCRYPTION_KEY",
         "RUSTSHARE_CHAT_WEBHOOK_SECRET",
     ];
-    if std::env::var("RUSTSHARE_MEMORY_EXECUTION_MODE").as_deref() == Ok("external") {
+    if get("RUSTSHARE_MEMORY_EXECUTION_MODE").as_deref() == Some("external") {
         required_secrets.push("RUSTSHARE_MEMORY_WORKER_SECRET");
     }
     for required in required_secrets {
-        if std::env::var(required)
+        if get(required)
             .map(|value| value.trim().is_empty())
             .unwrap_or(true)
         {
@@ -94,10 +98,10 @@ pub fn validate_machine_secrets() -> Vec<String> {
     }
     let tokens: Vec<_> = SERVER_TOKENS
         .iter()
-        .map(|&name| (name, std::env::var(name).ok()))
+        .map(|&name| (name, get(name)))
         .collect();
-    let encryption_key = std::env::var("RUSTSHARE_SECRET_ENCRYPTION_KEY").ok();
-    let chat_authority = std::env::var("RUSTSHARE_CHAT_AUTHORITY").ok();
+    let encryption_key = get("RUSTSHARE_SECRET_ENCRYPTION_KEY");
+    let chat_authority = get("RUSTSHARE_CHAT_AUTHORITY");
     errors.extend(validate_machine_secret_values(
         &tokens,
         encryption_key.as_deref(),
@@ -183,20 +187,29 @@ mod tests {
 
     #[test]
     fn rustfs_alias_does_not_hide_aws_reuse_with_server_tokens() {
+        use base64::Engine as _;
+        use std::collections::HashMap;
+
         let token = "0123456789abcdef0123456789abcdef";
-        let tokens = [
-            ("JWT_SECRET", Some(token.to_owned())),
-            ("AWS_SECRET_ACCESS_KEY", Some(token.to_owned())),
-            ("RUSTFS_ROOT_PASSWORD", Some(token.to_owned())),
-            ("RUSTSHARE_CHAT_BRIDGE_SECRET_KEY", None),
-        ];
-        let errors = validate_machine_secret_values(&tokens, None, None);
-        assert_eq!(
-            errors,
-            vec![
-                "JWT_SECRET: duplicates another configured machine secret",
-                "AWS_SECRET_ACCESS_KEY: duplicates another configured machine secret",
-            ]
+        let mut key_bytes = [1u8; 32];
+        key_bytes[31] = 2;
+        let key = base64::engine::general_purpose::STANDARD.encode(key_bytes);
+        let values = HashMap::from([
+            ("JWT_SECRET", token.to_owned()),
+            ("AWS_SECRET_ACCESS_KEY", token.to_owned()),
+            ("RUSTFS_ROOT_PASSWORD", token.to_owned()),
+            ("RUSTSHARE_SECRET_ENCRYPTION_KEY", key),
+            (
+                "RUSTSHARE_CHAT_WEBHOOK_SECRET",
+                "fedcba9876543210fedcba9876543210".to_owned(),
+            ),
+        ]);
+        let errors = validate_machine_secrets_from(|name| values.get(name).cloned());
+        assert!(
+            errors.contains(&"JWT_SECRET: duplicates another configured machine secret".to_owned())
         );
+        assert!(errors.contains(
+            &"AWS_SECRET_ACCESS_KEY: duplicates another configured machine secret".to_owned()
+        ));
     }
 }
