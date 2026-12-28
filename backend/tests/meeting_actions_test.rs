@@ -286,6 +286,17 @@ async fn event_meeting_decision_action_completion_and_historical_restart_journey
         "date-only due date survives DST boundaries"
     );
     assert_eq!(action["created_by"], owner.id.to_string());
+    let foreign_tenant = create_test_tenant(&state.db_pool).await;
+    let foreign_owner = create_test_user(&state, "actions_search_foreign", foreign_tenant).await;
+    let foreign_meeting = meeting(&state, foreign_owner.id, foreign_tenant).await;
+    let foreign_token = create_auth_token(&state, foreign_owner.id, foreign_tenant);
+    let foreign_action = create(
+        &api,
+        &foreign_token,
+        foreign_meeting,
+        payload(Uuid::new_v4()),
+    )
+    .await;
     let (status, search) = request(
         &api,
         &token,
@@ -295,12 +306,17 @@ async fn event_meeting_decision_action_completion_and_historical_restart_journey
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{search}");
-    assert!(search["results"]
+    let action_ids: Vec<_> = search["results"]
         .as_array()
-        .is_some_and(|items| items.iter().any(|item| {
-            item["provenance"]["meeting_id"] == meeting_id.to_string()
-                && item["provenance"]["action_id"] == action["id"]
-        })));
+        .expect("search results")
+        .iter()
+        .filter_map(|item| item["provenance"]["action_id"].as_str())
+        .collect();
+    assert_eq!(
+        action_ids,
+        vec![action["id"].as_str().expect("action ID")],
+        "foreign-tenant actions must never appear in search: {search}; foreign={foreign_action}"
+    );
     let denied_user = create_test_user(&state, "actions_search_denied", tenant).await;
     let denied_token = create_auth_token(&state, denied_user.id, tenant);
     let (status, denied_search) = request(
@@ -393,6 +409,7 @@ async fn event_meeting_decision_action_completion_and_historical_restart_journey
         "one durable event per real mutation"
     );
     cleanup(&state.db_pool, tenant).await;
+    cleanup(&state.db_pool, foreign_tenant).await;
 }
 
 #[tokio::test]

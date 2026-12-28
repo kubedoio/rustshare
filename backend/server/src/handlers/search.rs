@@ -10,27 +10,13 @@ use rustshare_resource_auth::{PrincipalContext, Purpose, ResourceRef};
 use serde::{Deserialize, Serialize};
 
 use crate::handlers::{AppError, AuthenticatedUser};
+use crate::services::meeting_actions;
 use crate::services::unified_search::{
     parse_source_filter, SearchProvenance, SearchRunOptions, SearchScope, SearchSource,
     UnifiedSearchError, MAX_QUERY_CHARS,
 };
 use crate::AppState;
 use std::collections::HashSet;
-use uuid::Uuid;
-
-#[derive(sqlx::FromRow)]
-struct MeetingActionCandidate {
-    action_id: Uuid,
-    meeting_id: Uuid,
-}
-
-#[derive(sqlx::FromRow)]
-struct MeetingActionSearchHit {
-    title: String,
-    description: Option<String>,
-    updated_at: chrono::DateTime<chrono::Utc>,
-    calendar_event_id: Option<Uuid>,
-}
 
 /// Unified search request.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -241,12 +227,11 @@ pub async fn unified_search(
                             r.source_type = "meeting".to_string();
                             r.title = meeting.metadata.title;
                         }
-                        let linked_event = sqlx::query_scalar::<_, Uuid>(
-                            "SELECT event_id FROM calendar_event_meeting_links WHERE tenant_id=$1 AND meeting_folder_id=$2",
+                        let linked_event = meeting_actions::linked_calendar_event(
+                            &state.db_pool,
+                            auth.tenant_id,
+                            folder_id,
                         )
-                        .bind(auth.tenant_id)
-                        .bind(folder_id)
-                        .fetch_optional(&state.db_pool)
                         .await
                         .ok()
                         .flatten();
@@ -281,13 +266,12 @@ pub async fn unified_search(
     let action_candidates = if matches!(scope, SearchScope::Workspace)
         && (sources.is_empty() || sources.contains(&SearchSource::Files))
     {
-        sqlx::query_as::<_, MeetingActionCandidate>(
-            "SELECT id AS action_id, meeting_id FROM meeting_actions WHERE tenant_id=$1 AND to_tsvector('simple', title || ' ' || coalesce(description,'')) @@ plainto_tsquery('simple', $2) ORDER BY updated_at DESC, id ASC LIMIT $3",
+        meeting_actions::search_candidates(
+            &state.db_pool,
+            auth.tenant_id,
+            query,
+            request.limit.clamp(1, 50) as i64 * 4,
         )
-        .bind(auth.tenant_id)
-        .bind(query)
-        .bind(request.limit.clamp(1, 50) as i64 * 4)
-        .fetch_all(&state.db_pool)
         .await
         .unwrap_or_default()
     } else {
@@ -316,14 +300,13 @@ pub async fn unified_search(
         else {
             continue;
         };
-        let Ok(Some(hit)) = sqlx::query_as::<_, MeetingActionSearchHit>(
-            "SELECT title, description, updated_at, calendar_event_id FROM meeting_actions WHERE id=$1 AND meeting_id=$2 AND tenant_id=$3 AND to_tsvector('simple', title || ' ' || coalesce(description,'')) @@ plainto_tsquery('simple', $4)",
+        let Ok(Some(hit)) = meeting_actions::search_hit(
+            &state.db_pool,
+            auth.tenant_id,
+            candidate.meeting_id,
+            candidate.action_id,
+            query,
         )
-        .bind(candidate.action_id)
-        .bind(candidate.meeting_id)
-        .bind(auth.tenant_id)
-        .bind(query)
-        .fetch_optional(&state.db_pool)
         .await
         else {
             continue;

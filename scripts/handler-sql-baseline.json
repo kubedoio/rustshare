@@ -103,14 +103,7 @@
   "backend/server/src/handlers/public_shares.rs": [],
   "backend/server/src/handlers/scim.rs": [],
   "backend/server/src/handlers/scim_v2.rs": [],
-  "backend/server/src/handlers/search.rs": [
-    "Executor.fetch_all:a8f0fc558bfc27e505b5f6573f53d248ce6c494efe748ed9b1f3f3b51cebe093",
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "Executor.fetch_optional:0a4e7c2df8dd56af35b7f3b17d82348fa531b36bd297913746be9ee340b4a4e4",
-    "query_as:0b5d574872f510c47a0e41208fb6ff16dc485598029cb75c487fbcc7df19fbdd",
-    "query_as:54f29e01100ff83825c532165a092bb3d05f432b9cdf800aed4fc252c9d42d29",
-    "query_scalar:b4c7020a66969598192fa04ed887419d755024328401bb84c77baf024bed182e"
-  ],
+  "backend/server/src/handlers/search.rs": [],
   "backend/server/src/handlers/shares.rs": [],
   "backend/server/src/handlers/standups.rs": [],
   "backend/server/src/handlers/sync.rs": [],
