@@ -40,28 +40,42 @@ def violations(name, text, exceptions=None):
                 cargo_flags = re.split(r"\s+--(?:\s|$)", command, maxsplit=1)[0].split()
                 if "--locked" not in cargo_flags:
                     yield f"{number}: cargo build requires --locked"
-            if docker and re.search(r"\bnpm\s+(?:ci|i|install|rebuild)\b", command):
+            if docker and re.search(r"\bnpm\b", command):
                 try:
                     flags = shlex.split(command, comments=True)
                 except ValueError:
                     yield f"{number}: invalid shell quoting"
                     continue
-                install = re.search(r"\bnpm\s+(ci|i|install)\b", command)
-                rebuild_command = re.search(r"\bnpm\s+rebuild\b", command)
-                separator = flags.index("--") if "--" in flags else len(flags)
-                npm_args = flags[:separator]
-                script_flag = next((index for index, flag in enumerate(npm_args)
-                                    if flag == "--ignore-scripts" or flag.startswith("--ignore-scripts=")), None)
-                scripts_disabled = (script_flag is not None
-                                    and npm_args[script_flag] != "--ignore-scripts=false"
-                                    and "--no-ignore-scripts" not in npm_args
-                                    and not (npm_args[script_flag] == "--ignore-scripts"
-                                             and npm_args[script_flag + 1:script_flag + 2] == ["false"]))
-                rebuild = re.fullmatch(r"(?:RUN\s+)?npm\s+rebuild\s+([@\w./-]+)", command.strip())
-                if rebuild_command and (not rebuild or not (exceptions or {}).get(name, {}).get(rebuild[1], "").strip()):
+                try:
+                    npm_index = flags.index("npm")
+                except ValueError:
+                    continue
+                separator = flags.index("--", npm_index + 1) if "--" in flags[npm_index + 1:] else len(flags)
+                npm_args = flags[npm_index + 1:separator]
+                subcommand_index = next((index for index, value in enumerate(npm_args)
+                                         if not value.startswith("-")), None)
+                if subcommand_index is None:
+                    continue
+                subcommand = npm_args[subcommand_index]
+                install = subcommand in {"ci", "i", "install", "add"}
+                rebuild = subcommand == "rebuild"
+                if rebuild:
+                    package = npm_args[subcommand_index + 1:]
+                    exception = package[0] if len(package) == 1 else None
+                    if exception and (exceptions or {}).get(name, {}).get(exception, "").strip():
+                        continue
                     yield f"{number}: npm rebuild requires an exact package-specific reason"
-                elif install and not scripts_disabled:
-                    yield f"{number}: use npm ci --ignore-scripts or a reviewed package rebuild"
+                elif install:
+                    args = npm_args[:subcommand_index] + npm_args[subcommand_index + 1:]
+                    script_flag = next((index for index, flag in enumerate(args)
+                                        if flag == "--ignore-scripts" or flag.startswith("--ignore-scripts=")), None)
+                    scripts_disabled = (script_flag is not None
+                                        and args[script_flag] != "--ignore-scripts=false"
+                                        and not any(flag.startswith("--no-ignore-scripts") for flag in args)
+                                        and not (args[script_flag] == "--ignore-scripts"
+                                                 and args[script_flag + 1:script_flag + 2] == ["false"]))
+                    if not scripts_disabled or subcommand != "ci":
+                        yield f"{number}: use npm ci --ignore-scripts or a reviewed package rebuild"
 
 
 if __name__ == "__main__":
