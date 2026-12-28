@@ -36,26 +36,28 @@ def violations(name, text, exceptions=None):
         if image is not None and not PIN.fullmatch(image):
             yield f"{number}: pin image by digest"
         for command in re.split(r"[;&|]", line):
-            try:
-                flags = shlex.split(command, comments=True)
-            except ValueError:
-                yield f"{number}: invalid shell quoting"
-                continue
-            separator = flags.index("--") if "--" in flags else len(flags)
-            flags = flags[:separator]
-            if re.search(r"\bcargo\s+(?:\+\S+\s+)?build\b", command) and "--locked" not in flags:
-                yield f"{number}: cargo build requires --locked"
+            if re.search(r"\bcargo\s+(?:\+\S+\s+)?build\b", command):
+                cargo_flags = command.split("--", maxsplit=1)[0].split()
+                if "--locked" not in cargo_flags:
+                    yield f"{number}: cargo build requires --locked"
             if docker and re.search(r"\bnpm\s+(?:ci|i|install|rebuild)\b", command):
-                rebuild = re.fullmatch(r"(?:RUN\s+)?npm\s+rebuild\s+([@\w./-]+)", command.strip())
-                if rebuild and (exceptions or {}).get(name, {}).get(rebuild[1], "").strip():
+                try:
+                    flags = shlex.split(command, comments=True)
+                except ValueError:
+                    yield f"{number}: invalid shell quoting"
                     continue
+                install = re.search(r"\bnpm\s+(?:ci|i|install)\b", command)
                 script_flag = next((index for index, flag in enumerate(flags)
                                     if flag == "--ignore-scripts" or flag.startswith("--ignore-scripts=")), None)
                 scripts_disabled = (script_flag is not None
                                     and flags[script_flag] != "--ignore-scripts=false"
+                                    and "--no-ignore-scripts" not in flags
                                     and not (flags[script_flag] == "--ignore-scripts"
                                              and flags[script_flag + 1:script_flag + 2] == ["false"]))
-                if not re.search(r"\bnpm\s+ci\b", command) or not scripts_disabled:
+                rebuild = re.fullmatch(r"(?:RUN\s+)?npm\s+rebuild\s+([@\w./-]+)", command.strip())
+                if rebuild and (exceptions or {}).get(name, {}).get(rebuild[1], "").strip():
+                    continue
+                if install and not scripts_disabled:
                     yield f"{number}: use npm ci --ignore-scripts or a reviewed package rebuild"
 
 
