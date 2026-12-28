@@ -19,10 +19,13 @@ class BuildPins(unittest.TestCase):
             "RUN /usr/bin/env npm install",
             "RUN npx --yes --package=npm npm install",
             "RUN echo '#' && npm install",
+            "RUN CI=1 npm install",
+            "RUN sh -c \"$(printf '%s' 'npm install')\"",
         ):
             with self.subTest(line=line):
                 self.assertTrue(list(violations("backend.Dockerfile", line)))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN echo npm install")))
+        self.assertFalse(list(violations("backend.Dockerfile", "RUN npm run install")))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN /usr/bin/npm ci --ignore-scripts")))
 
     def test_build_inputs(self):

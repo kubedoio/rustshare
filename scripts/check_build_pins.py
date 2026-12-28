@@ -23,7 +23,9 @@ def npm_invocations(command):
         tokens.pop(0)
     if tokens and tokens[0].startswith(("{", "(")):
         tokens[0] = tokens[0].lstrip("{(")
-    while tokens and os.path.basename(tokens[0]) in {"env", "command", "exec", "sudo", "nice", "npx"}:
+    while tokens and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tokens[0]):
+        tokens.pop(0)
+    while tokens and os.path.basename(tokens[0]) in {"env", "command", "exec", "sudo", "nice", "npx", "eval"}:
         wrapper = tokens.pop(0)
         option_values = {"-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt",
                          "-C", "--close-from", "-T", "--command-timeout", "-R", "--chroot",
@@ -35,6 +37,9 @@ def npm_invocations(command):
             if call_index is not None and call_index + 1 < len(tokens):
                 yield from npm_invocations(tokens[call_index + 1])
                 return
+        if os.path.basename(wrapper) == "eval":
+            yield from npm_invocations(" ".join(tokens))
+            return
         while tokens and tokens[0].startswith("-"):
             raw_option = tokens.pop(0)
             option = raw_option.split("=", 1)[0]
@@ -49,7 +54,11 @@ def npm_invocations(command):
                               if value == "--command" or value == "-c" or
                               (value.startswith("-") and not value.startswith("--") and "c" in value)), None)
         if command_index is not None and command_index + 1 < len(tokens):
-            yield from npm_invocations(tokens[command_index + 1])
+            command = tokens[command_index + 1]
+            if NPM_COMMAND.search(command):
+                yield None
+            else:
+                yield from npm_invocations(command)
         return
     if tokens and os.path.basename(tokens[0]) == "npm":
         yield tokens
@@ -106,13 +115,24 @@ def violations(name, text, exceptions=None):
                                      if os.path.basename(value) == "npm")
                     separator = flags.index("--", npm_index + 1) if "--" in flags[npm_index + 1:] else len(flags)
                     npm_args = [value.rstrip(")}") for value in flags[npm_index + 1:separator]]
-                    subcommand_index = next((index for index, value in enumerate(npm_args)
-                                             if value in {
+                    subcommand_index = None
+                    option_values = {"--prefix", "-C", "--workspace", "-w", "--registry", "--cache",
+                                     "--userconfig", "--globalconfig", "--loglevel", "--tag", "--otp",
+                                     "--fetch-retries", "--script-shell", "--scope", "--before"}
+                    index = 0
+                    while index < len(npm_args):
+                        value = npm_args[index]
+                        if value.startswith("-"):
+                            index += 2 if "=" not in value and value in option_values else 1
+                            continue
+                        if value in {
                                                  "ci", "clean-install", "ic", "install-clean",
                                                  "i", "in", "ins", "inst", "insta", "instal",
                                                  "install", "add", "install-ci-test", "it",
                                                  "install-test", "rebuild",
-                                             }), None)
+                                         }:
+                            subcommand_index = index
+                        break
                     if subcommand_index is None:
                         continue
                     subcommand = npm_args[subcommand_index]
