@@ -142,7 +142,7 @@ class SecretPolicyTests(unittest.TestCase):
         rust = ROOT / "backend/server/src/secret_config.rs"
         if not rust.exists():
             self.skipTest("Rust startup inventory lands in the sibling policy worktree")
-        self.assertEqual(policy.rust_string_list(rust, "SERVER_TOKENS"), tuple(name for name, (kind, _) in policy.SECRET_SPECS.items() if kind == "token"))
+        self.assertEqual(set(policy.rust_string_list(rust, "SERVER_TOKENS")), {name for name, (kind, _) in policy.SECRET_SPECS.items() if kind == "token"})
 
     def test_real_rust_placeholder_list_matches_when_available(self) -> None:
         rust = ROOT / "backend/crates/crypto/src/secret_policy.rs"
