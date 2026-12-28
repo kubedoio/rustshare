@@ -1,8 +1,8 @@
 # =============================================================================
 # Stage 1: Frontend Builder
 # =============================================================================
-ARG NODE_BUILDER_IMAGE=node:26-bookworm-slim
-ARG RUST_BUILDER_IMAGE=rust:1.97.1-bookworm
+ARG NODE_BUILDER_IMAGE=node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
+ARG RUST_BUILDER_IMAGE=rust:1.97.1-bookworm@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97
 FROM --platform=$BUILDPLATFORM ${NODE_BUILDER_IMAGE} AS frontend-builder
 
 WORKDIR /app/frontend
@@ -16,13 +16,7 @@ ENV VITE_WS_URL=$VITE_WS_URL
 COPY frontend/package*.json ./
 
 # Install dependencies (cached if package.json hasn't changed)
-RUN npm install --legacy-peer-deps \
-    && ARCH="$(dpkg --print-architecture)" \
-    && case "$ARCH" in \
-        amd64) npm install --no-save "@rolldown/binding-linux-x64-gnu@1.0.0-rc.12" "lightningcss-linux-x64-gnu@1.32.0" ;; \
-        arm64) npm install --no-save "@rolldown/binding-linux-arm64-gnu@1.0.0-rc.12" "lightningcss-linux-arm64-gnu@1.32.0" ;; \
-        *) echo "Unsupported frontend builder architecture: ${ARCH}" >&2; exit 1 ;; \
-    esac
+RUN npm ci --ignore-scripts
 
 # Branding ARGs/ENVs live below the dependency install so changing them does
 # not invalidate the npm cache layer; they are still set before the build.
@@ -47,6 +41,8 @@ FROM ${RUST_BUILDER_IMAGE} AS builder
 
 ARG TARGETPLATFORM
 ARG USE_PRECOMPILED=false
+ARG RUSTSHARE_SERVER_SHA256_AMD64
+ARG RUSTSHARE_SERVER_SHA256_ARM64
 WORKDIR /app
 
 # Install build dependencies
@@ -78,13 +74,16 @@ ENV CARGO_NET_RETRY=10
 RUN mkdir -p target/release \
     && if [ "$USE_PRECOMPILED" = "true" ]; then \
         case "$TARGETPLATFORM" in \
-            "linux/amd64") cp rustshare-server-x86_64-unknown-linux-gnu target/release/rustshare-server ;; \
-            "linux/arm64") cp rustshare-server-aarch64-unknown-linux-gnu target/release/rustshare-server ;; \
+            "linux/amd64") binary=rustshare-server-x86_64-unknown-linux-gnu; expected="$RUSTSHARE_SERVER_SHA256_AMD64" ;; \
+            "linux/arm64") binary=rustshare-server-aarch64-unknown-linux-gnu; expected="$RUSTSHARE_SERVER_SHA256_ARM64" ;; \
             *) echo "Unsupported target platform for precompiled: $TARGETPLATFORM" >&2; exit 1 ;; \
         esac; \
+        test -n "$expected" || { echo "Missing SHA-256 for precompiled binary on $TARGETPLATFORM" >&2; exit 1; }; \
+        printf '%s  %s\n' "$expected" "$binary" | sha256sum --check --strict - || exit 1; \
+        cp "$binary" target/release/rustshare-server; \
         chmod +x target/release/rustshare-server; \
     else \
-        SWAGGER_UI_DOWNLOAD_URL=http://127.0.0.1:9/swagger-ui.zip cargo build --release --bin rustshare-server; \
+        SWAGGER_UI_DOWNLOAD_URL=http://127.0.0.1:9/swagger-ui.zip cargo build --locked --release --bin rustshare-server; \
     fi \
     && strip target/release/rustshare-server
 

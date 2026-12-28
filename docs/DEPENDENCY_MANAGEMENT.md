@@ -237,3 +237,21 @@ Last updated: 2026-03-26
 | Axum/Tower | ✅ Latest (0.8.x) |
 | Tokio | ✅ Latest (1.50.x) |
 | SQLx | ✅ Latest (0.8.x) |
+
+## Builder updates
+
+The weekly Dependencies Check resolves the existing Node and Rust tags and
+reports drift in the job summary and uploads a `builder-digests.patch` artifact. Review the upstream
+images, run `bash scripts/refresh-builder-digests.sh` from the repository root
+on Linux and submit the diff for review. Coordinate Rust tag changes with
+`rust-toolchain.toml`. Run `python3 scripts/check_build_pins.py` and the
+toolchain check before committing. The image build uses the npm lockfile's
+optional platform packages. Keep both Linux x64 and arm64 GNU entries with
+integrity hashes when regenerating it.
+
+The npm rebuild exception registry `scripts/build_pin_exceptions.json` is
+empty by default. An exception must name the Dockerfile and exact package
+and give a reviewable reason, for example
+`{"example.Dockerfile": {"native": "requires local compilation"}}`.
+It permits only a separate `npm rebuild native` command after the locked
+install. Image digest and Cargo checks have no exceptions.
