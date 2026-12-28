@@ -54,6 +54,12 @@ class BuildPins(unittest.TestCase):
             'RUN npm ci --ignore-scripts "$(printf %s --ignore-scripts=false)"',
             'RUN npx --package "$PKG" some-cli',
             'RUN npm exec --package="$PKG" -- some-cli',
+            "RUN timeout 30 npm install",
+            "RUN nohup npm install",
+            "RUN command -p npm install",
+            "RUN npm --auth-type ci install --ignore-scripts",
+            "RUN bash -lc 'echo safe; npm install'",
+            "RUN sh -c 'true && npm install'",
         ):
             with self.subTest(line=line):
                 self.assertTrue(list(violations("backend.Dockerfile", line)))

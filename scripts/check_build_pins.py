@@ -15,7 +15,11 @@ NPM_VALUE_OPTIONS = {
     "--prefix", "-C", "--workspace", "-w", "--registry", "--cache", "--userconfig",
     "--globalconfig", "--loglevel", "--tag", "--otp", "--fetch-retries", "--script-shell",
     "--scope", "--before", "--location", "--install-strategy", "--install-links",
-    "--workspaces-update", "--save-prefix",
+    "--workspaces-update", "--save-prefix", "--auth-type", "--omit", "--include",
+}
+NPM_BOOLEAN_OPTIONS = {
+    "--ignore-scripts", "--no-ignore-scripts", "--global", "-g", "--no-audit", "--no-fund",
+    "--force", "--offline", "--prefer-offline", "--yes", "-y", "--dry-run",
 }
 
 
@@ -64,6 +68,12 @@ def shell_segments(command):
 def npm_invocations(command):
     """Return npm command tokens from simple shell statements and substitutions."""
     command = shell_without_comment(command)
+    segments = list(shell_segments(command))
+    if len(segments) > 1:
+        for segment in segments:
+            if segment.strip():
+                yield from npm_invocations(segment)
+        return
     try:
         docker_run = re.match(r"\s*RUN\s+(\[.*\])\s*$", command)
         tokens = json.loads(docker_run[1]) if docker_run else shlex.split(command, comments=True)
@@ -79,13 +89,17 @@ def npm_invocations(command):
         tokens[0] = tokens[0].lstrip("{(")
     while tokens and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tokens[0]):
         tokens.pop(0)
-    while tokens and os.path.basename(tokens[0]) in {"env", "command", "exec", "sudo", "nice", "npx", "eval", "corepack", "time", "busybox"}:
+    while tokens and os.path.basename(tokens[0]) in {"env", "command", "exec", "sudo", "nice", "npx", "eval", "corepack", "time", "busybox", "timeout", "nohup"}:
         wrapper = tokens.pop(0)
         wrapper_name = os.path.basename(wrapper)
-        option_values = {"-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt",
-                         "-C", "--close-from", "-T", "--command-timeout", "-R", "--chroot",
-                         "-D", "--chdir", "-r", "--role", "-t", "--type", "-n", "--adjustment",
-                         "--package", "-c", "--call", "-f", "--format", "-o", "--output"}
+        option_values = {
+            "sudo": {"-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-C", "--close-from", "-T", "--command-timeout", "-R", "--chroot", "-D", "--chdir", "-r", "--role", "-t", "--type"},
+            "nice": {"-n", "--adjustment"},
+            "npx": {"--package", "-p"},
+            "time": {"-f", "--format", "-o", "--output"},
+            "timeout": {"-k", "--kill-after", "-s", "--signal"},
+            "env": {"-u", "--unset", "-C", "--chdir"},
+        }.get(wrapper_name, set())
         if wrapper_name == "env" and tokens and tokens[0] in {"-S", "--split-string"}:
             if len(tokens) > 1:
                 yield from npm_invocations(tokens[1])
@@ -113,6 +127,8 @@ def npm_invocations(command):
         if wrapper_name == "env":
             while tokens and "=" in tokens[0] and not tokens[0].startswith("="):
                 tokens.pop(0)
+        if wrapper_name == "timeout" and tokens:
+            tokens.pop(0)
     if tokens and dynamic_command_value(tokens[0]):
         yield None
         return
@@ -205,11 +221,18 @@ def violations(name, text, exceptions=None):
                     separator = flags.index("--", npm_index + 1) if "--" in all_npm_args else len(flags)
                     npm_args = [value.rstrip(";)}") for value in flags[npm_index + 1:separator]]
                     subcommand_index = None
+                    option_error = False
                     index = 0
                     while index < len(npm_args):
                         value = npm_args[index]
                         if value.startswith("-"):
-                            index += 2 if "=" not in value and value in NPM_VALUE_OPTIONS else 1
+                            if "=" in value or value in NPM_BOOLEAN_OPTIONS:
+                                index += 1
+                            elif value in NPM_VALUE_OPTIONS:
+                                index += 2
+                            else:
+                                option_error = True
+                                break
                             continue
                         if value in {
                                                  "ci", "clean-install", "ic", "install-clean",
@@ -219,6 +242,9 @@ def violations(name, text, exceptions=None):
                                          }:
                             subcommand_index = index
                         break
+                    if option_error:
+                        yield f"{number}: unrecognized npm option before command"
+                        continue
                     if subcommand_index is None:
                         continue
                     subcommand = npm_args[subcommand_index]
