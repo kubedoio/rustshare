@@ -32,6 +32,12 @@ class BuildPins(unittest.TestCase):
             "RUN npm --location global install",
             "RUN npm --install-strategy hoisted ci",
             "RUN eval \"$(printf '%s' 'npm install')\"",
+            "RUN time npm install",
+            "RUN /usr/bin/time -f %e npm install",
+            "RUN node /usr/local/lib/node_modules/npm/bin/npm-cli.js install",
+            "RUN busybox sh -c 'npm install'",
+            "RUN npm exec -- npm install",
+            "RUN npm exec -- npm ci",
         ):
             with self.subTest(line=line):
                 self.assertTrue(list(violations("backend.Dockerfile", line)))
@@ -44,6 +50,7 @@ class BuildPins(unittest.TestCase):
         self.assertFalse(list(violations("backend.Dockerfile", "RUN npx -p npm -- npm ci --ignore-scripts")))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN npm ci --ignore-scripts=false --ignore-scripts")))
         self.assertTrue(list(violations("backend.Dockerfile", "RUN npm ci --ignore-scripts --ignore-scripts=false")))
+        self.assertFalse(list(violations("backend.Dockerfile", "RUN npm exec -- npm ci --ignore-scripts")))
 
     def test_build_inputs(self):
         pin = "rust:1-bookworm@sha256:" + "a" * 64

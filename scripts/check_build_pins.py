@@ -48,13 +48,13 @@ def npm_invocations(command):
         tokens[0] = tokens[0].lstrip("{(")
     while tokens and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tokens[0]):
         tokens.pop(0)
-    while tokens and os.path.basename(tokens[0]) in {"env", "command", "exec", "sudo", "nice", "npx", "eval", "corepack"}:
+    while tokens and os.path.basename(tokens[0]) in {"env", "command", "exec", "sudo", "nice", "npx", "eval", "corepack", "time", "busybox"}:
         wrapper = tokens.pop(0)
         wrapper_name = os.path.basename(wrapper)
         option_values = {"-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt",
                          "-C", "--close-from", "-T", "--command-timeout", "-R", "--chroot",
                          "-D", "--chdir", "-r", "--role", "-t", "--type", "-n", "--adjustment",
-                         "--package", "-c", "--call"}
+                         "--package", "-c", "--call", "-f", "--format", "-o", "--output"}
         if wrapper_name == "env" and tokens and tokens[0] in {"-S", "--split-string"}:
             if len(tokens) > 1:
                 yield from npm_invocations(tokens[1])
@@ -97,8 +97,17 @@ def npm_invocations(command):
             else:
                 yield from npm_invocations(command)
         return
+    if len(tokens) > 1 and os.path.basename(tokens[0]) == "node" and os.path.basename(tokens[1]) == "npm-cli.js":
+        tokens = ["npm", *tokens[2:]]
     if tokens and os.path.basename(tokens[0]) == "npm":
         yield tokens
+        args = tokens[1:]
+        exec_index = next((index for index, value in enumerate(args) if value in {"exec", "x"}), None)
+        if exec_index is not None:
+            separator = args.index("--", exec_index + 1) if "--" in args[exec_index + 1:] else None
+            nested = args[separator + 1:] if separator is not None else args[exec_index + 1:]
+            if nested:
+                yield from npm_invocations(" ".join(nested))
     for match in NPM_COMMAND.finditer(command):
         nested = match[1] or match[2]
         yield from npm_invocations(nested)
@@ -167,7 +176,7 @@ def violations(name, text, exceptions=None):
                                                  "ci", "clean-install", "ic", "install-clean",
                                                  "i", "in", "ins", "inst", "insta", "instal",
                                                  "install", "add", "install-ci-test", "it",
-                                                 "install-test", "rebuild", "rb", "rbn",
+                                                 "install-test", "rebuild", "rb", "rbn", "exec", "x",
                                          }:
                             subcommand_index = index
                         break
