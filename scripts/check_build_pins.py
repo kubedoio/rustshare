@@ -30,6 +30,15 @@ def shell_without_comment(command):
     return command
 
 
+def call_command(args):
+    for index, value in enumerate(args):
+        if value in {"-c", "--call"} and index + 1 < len(args):
+            return args[index + 1]
+        if value.startswith("--call=") or value.startswith("-c="):
+            return value.split("=", 1)[1]
+    return None
+
+
 def npm_invocations(command):
     """Return npm command tokens from simple shell statements and substitutions."""
     command = shell_without_comment(command)
@@ -63,10 +72,9 @@ def npm_invocations(command):
             yield from npm_invocations(tokens[0].split("=", 1)[1])
             return
         if wrapper_name == "npx":
-            call_index = next((index for index, value in enumerate(tokens)
-                               if value in {"-c", "--call"}), None)
-            if call_index is not None and call_index + 1 < len(tokens):
-                yield from npm_invocations(tokens[call_index + 1])
+            call = call_command(tokens)
+            if call is not None:
+                yield from npm_invocations(call)
                 return
         if wrapper_name == "eval":
             yield None
@@ -104,10 +112,15 @@ def npm_invocations(command):
         args = tokens[1:]
         exec_index = next((index for index, value in enumerate(args) if value in {"exec", "x"}), None)
         if exec_index is not None:
-            separator = args.index("--", exec_index + 1) if "--" in args[exec_index + 1:] else None
-            nested = args[separator + 1:] if separator is not None else args[exec_index + 1:]
-            if nested:
-                yield from npm_invocations(" ".join(nested))
+            exec_args = args[exec_index + 1:]
+            call = call_command(exec_args)
+            if call is not None:
+                yield from npm_invocations(call)
+            else:
+                separator = exec_args.index("--") if "--" in exec_args else None
+                nested = exec_args[separator + 1:] if separator is not None else exec_args
+                if nested:
+                    yield from npm_invocations(" ".join(nested))
     for match in NPM_COMMAND.finditer(command):
         nested = match[1] or match[2]
         yield from npm_invocations(nested)
