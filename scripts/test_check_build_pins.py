@@ -51,6 +51,9 @@ class BuildPins(unittest.TestCase):
             "RUN npm $(printf install)",
             'RUN npm exec -c "$1"',
             "RUN sh -c 'npm exec -c \"$1\"' sh 'npm install'",
+            'RUN npm ci --ignore-scripts "$(printf %s --ignore-scripts=false)"',
+            'RUN npx --package "$PKG" some-cli',
+            'RUN npm exec --package="$PKG" -- some-cli',
         ):
             with self.subTest(line=line):
                 self.assertTrue(list(violations("backend.Dockerfile", line)))
@@ -61,11 +64,12 @@ class BuildPins(unittest.TestCase):
         self.assertFalse(list(violations("backend.Dockerfile", "RUN echo ok # && npm install")))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN /usr/bin/npm ci --ignore-scripts")))
         self.assertFalse(list(violations("backend.Dockerfile", 'RUN ["npm", "ci", "--ignore-scripts"]')))
-        self.assertFalse(list(violations("backend.Dockerfile", "RUN npx -p npm -- npm ci --ignore-scripts")))
+        self.assertFalse(list(violations("backend.Dockerfile", 'RUN echo "ok; npm install"')))
+        self.assertTrue(list(violations("backend.Dockerfile", "RUN npx -p npm -- npm ci --ignore-scripts")))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN npm ci --ignore-scripts=false --ignore-scripts")))
         self.assertTrue(list(violations("backend.Dockerfile", "RUN npm ci --ignore-scripts --ignore-scripts=false")))
-        self.assertFalse(list(violations("backend.Dockerfile", "RUN npm exec -- npm ci --ignore-scripts")))
-        self.assertFalse(list(violations("backend.Dockerfile", 'RUN npm exec -c "npm ci --ignore-scripts"')))
+        self.assertTrue(list(violations("backend.Dockerfile", "RUN npm exec -- npm ci --ignore-scripts")))
+        self.assertTrue(list(violations("backend.Dockerfile", 'RUN npm exec -c "npm ci --ignore-scripts"')))
 
     def test_build_inputs(self):
         pin = "rust:1-bookworm@sha256:" + "a" * 64

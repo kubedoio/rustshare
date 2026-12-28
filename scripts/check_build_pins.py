@@ -41,13 +41,24 @@ def shell_without_comment(command):
     return command
 
 
-def call_command(args):
-    for index, value in enumerate(args):
-        if value in {"-c", "--call"} and index + 1 < len(args):
-            return args[index + 1]
-        if value.startswith("--call=") or value.startswith("-c="):
-            return value.split("=", 1)[1]
-    return None
+def shell_segments(command):
+    quote = None
+    escaped = False
+    start = 0
+    for index, char in enumerate(command):
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+        elif char in ";&|":
+            yield command[start:index]
+            start = index + 1
+    yield command[start:]
 
 
 def npm_invocations(command):
@@ -83,13 +94,8 @@ def npm_invocations(command):
             yield from npm_invocations(tokens[0].split("=", 1)[1])
             return
         if wrapper_name == "npx":
-            call = call_command(tokens)
-            if call is not None:
-                if dynamic_command_value(call):
-                    yield None
-                else:
-                    yield from npm_invocations(call)
-                return
+            yield None
+            return
         if wrapper_name == "eval":
             yield None
             return
@@ -117,7 +123,7 @@ def npm_invocations(command):
                               (value.startswith("-") and not value.startswith("--") and "c" in value)), None)
         if command_index is not None and command_index + 1 < len(tokens):
             command = tokens[command_index + 1]
-            if NPM_COMMAND.search(command) or DYNAMIC_VALUE.search(command):
+            if dynamic_command_value(command):
                 yield None
             else:
                 yield from npm_invocations(command)
@@ -136,23 +142,10 @@ def npm_invocations(command):
                 yield None
                 return
             break
+        if index < len(args) and args[index] in {"exec", "x"}:
+            yield None
+            return
         yield tokens
-        exec_index = next((index for index, value in enumerate(args) if value in {"exec", "x"}), None)
-        if exec_index is not None:
-            exec_args = args[exec_index + 1:]
-            call = call_command(exec_args)
-            if call is not None:
-                if dynamic_command_value(call):
-                    yield None
-                else:
-                    yield from npm_invocations(call)
-            else:
-                separator = exec_args.index("--") if "--" in exec_args else None
-                nested = exec_args[separator + 1:] if separator is not None else exec_args
-                if nested and any(dynamic_command_value(value) for value in nested):
-                    yield None
-                elif nested:
-                    yield from npm_invocations(" ".join(nested))
     for match in NPM_COMMAND.finditer(command):
         nested = match[1] or match[2]
         yield from npm_invocations(nested)
@@ -183,7 +176,7 @@ def violations(name, text, exceptions=None):
                 image = line.partition(":")[2].strip().strip("\"'")
         if image is not None and not PIN.fullmatch(image):
             yield f"{number}: pin image by digest"
-        for command in re.split(r"[;&|]", shell_without_comment(line)):
+        for command in shell_segments(shell_without_comment(line)):
             docker_run = docker and re.match(r"RUN(?:\s|$)", line, re.I)
             if re.search(r"\bcargo\s+(?:\+\S+\s+)?build\b", command):
                 try:
@@ -205,8 +198,12 @@ def violations(name, text, exceptions=None):
                         continue
                     npm_index = next(index for index, value in enumerate(flags)
                                      if os.path.basename(value) == "npm")
-                    separator = flags.index("--", npm_index + 1) if "--" in flags[npm_index + 1:] else len(flags)
-                    npm_args = [value.rstrip(")}") for value in flags[npm_index + 1:separator]]
+                    all_npm_args = flags[npm_index + 1:]
+                    if any(dynamic_command_value(value) for value in all_npm_args):
+                        yield f"{number}: dynamic npm arguments are not allowed"
+                        continue
+                    separator = flags.index("--", npm_index + 1) if "--" in all_npm_args else len(flags)
+                    npm_args = [value.rstrip(";)}") for value in flags[npm_index + 1:separator]]
                     subcommand_index = None
                     index = 0
                     while index < len(npm_args):
