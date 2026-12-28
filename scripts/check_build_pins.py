@@ -1,6 +1,7 @@
 """Check Docker build inputs and Cargo commands in CI."""
 import json
 import re
+import shlex
 import sys
 import unittest
 from pathlib import Path
@@ -35,7 +36,13 @@ def violations(name, text, exceptions=None):
         if image is not None and not PIN.fullmatch(image):
             yield f"{number}: pin image by digest"
         for command in re.split(r"[;&|]", line):
-            flags = re.split(r"\s+--(?:\s|$)", command, maxsplit=1)[0].split()
+            try:
+                flags = shlex.split(command, comments=True)
+            except ValueError:
+                yield f"{number}: invalid shell quoting"
+                continue
+            separator = flags.index("--") if "--" in flags else len(flags)
+            flags = flags[:separator]
             if re.search(r"\bcargo\s+(?:\+\S+\s+)?build\b", command) and "--locked" not in flags:
                 yield f"{number}: cargo build requires --locked"
             if docker and re.search(r"\bnpm\s+(?:ci|i|install|rebuild)\b", command):
