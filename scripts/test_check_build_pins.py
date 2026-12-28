@@ -42,11 +42,16 @@ class BuildPins(unittest.TestCase):
             'RUN npm exec --call="npm install"',
             'RUN npm exec --call "npm install"',
             'RUN npx --call="npm install"',
+            'RUN npm exec -c "$CMD"',
+            'RUN npx -c "$CMD"',
+            'RUN sh -c "$CMD"',
+            'RUN $CMD',
         ):
             with self.subTest(line=line):
                 self.assertTrue(list(violations("backend.Dockerfile", line)))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN echo npm install")))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN npm run install")))
+        self.assertFalse(list(violations("backend.Dockerfile", 'RUN echo "$CMD"')))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN echo ok # $(npm install)")))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN echo ok # && npm install")))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN /usr/bin/npm ci --ignore-scripts")))

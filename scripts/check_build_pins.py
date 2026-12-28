@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PIN = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
 NPM_COMMAND = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
+DYNAMIC_VALUE = re.compile(r"\$(?:\{[^}]+\}|[A-Za-z_][A-Za-z0-9_]*)")
 
 
 def shell_without_comment(command):
@@ -74,7 +75,10 @@ def npm_invocations(command):
         if wrapper_name == "npx":
             call = call_command(tokens)
             if call is not None:
-                yield from npm_invocations(call)
+                if DYNAMIC_VALUE.search(call):
+                    yield None
+                else:
+                    yield from npm_invocations(call)
                 return
         if wrapper_name == "eval":
             yield None
@@ -93,6 +97,9 @@ def npm_invocations(command):
         if wrapper_name == "env":
             while tokens and "=" in tokens[0] and not tokens[0].startswith("="):
                 tokens.pop(0)
+    if tokens and DYNAMIC_VALUE.search(tokens[0]):
+        yield None
+        return
     if tokens and os.path.basename(tokens[0]) in {"sh", "bash", "dash"}:
         tokens.pop(0)
         command_index = next((index for index, value in enumerate(tokens)
@@ -100,7 +107,7 @@ def npm_invocations(command):
                               (value.startswith("-") and not value.startswith("--") and "c" in value)), None)
         if command_index is not None and command_index + 1 < len(tokens):
             command = tokens[command_index + 1]
-            if NPM_COMMAND.search(command):
+            if NPM_COMMAND.search(command) or DYNAMIC_VALUE.search(command):
                 yield None
             else:
                 yield from npm_invocations(command)
@@ -115,11 +122,16 @@ def npm_invocations(command):
             exec_args = args[exec_index + 1:]
             call = call_command(exec_args)
             if call is not None:
-                yield from npm_invocations(call)
+                if DYNAMIC_VALUE.search(call):
+                    yield None
+                else:
+                    yield from npm_invocations(call)
             else:
                 separator = exec_args.index("--") if "--" in exec_args else None
                 nested = exec_args[separator + 1:] if separator is not None else exec_args
-                if nested:
+                if nested and any(DYNAMIC_VALUE.search(value) for value in nested):
+                    yield None
+                elif nested:
                     yield from npm_invocations(" ".join(nested))
     for match in NPM_COMMAND.finditer(command):
         nested = match[1] or match[2]
@@ -152,6 +164,7 @@ def violations(name, text, exceptions=None):
         if image is not None and not PIN.fullmatch(image):
             yield f"{number}: pin image by digest"
         for command in re.split(r"[;&|]", shell_without_comment(line)):
+            docker_run = docker and re.match(r"RUN(?:\s|$)", line, re.I)
             if re.search(r"\bcargo\s+(?:\+\S+\s+)?build\b", command):
                 try:
                     cargo_flags = shlex.split(command, comments=True)
@@ -162,7 +175,7 @@ def violations(name, text, exceptions=None):
                     cargo_flags = cargo_flags[:cargo_flags.index("--")]
                 if "--locked" not in cargo_flags:
                     yield f"{number}: cargo build requires --locked"
-            if docker and re.search(r"\bnpm\b", command):
+            if docker_run:
                 invocations = list(npm_invocations(command))
                 if None in invocations:
                     yield f"{number}: invalid shell quoting"
