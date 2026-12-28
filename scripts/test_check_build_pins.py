@@ -4,6 +4,18 @@ from check_build_pins import violations
 
 
 class BuildPins(unittest.TestCase):
+    def test_npm_executable_paths_and_shell_substitutions(self):
+        for line in (
+            "RUN /usr/bin/npm install",
+            "RUN env PATH=/usr/bin /usr/bin/npm install",
+            'RUN echo "$(npm install)"',
+            "RUN sh -c 'npm install'",
+        ):
+            with self.subTest(line=line):
+                self.assertTrue(list(violations("backend.Dockerfile", line)))
+        self.assertFalse(list(violations("backend.Dockerfile", "RUN echo npm install")))
+        self.assertFalse(list(violations("backend.Dockerfile", "RUN /usr/bin/npm ci --ignore-scripts")))
+
     def test_build_inputs(self):
         pin = "rust:1-bookworm@sha256:" + "a" * 64
         for line in ["FROM rust:1", "ARG RUST_BUILDER_IMAGE=rust:1",

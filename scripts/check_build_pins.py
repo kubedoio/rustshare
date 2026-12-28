@@ -1,5 +1,6 @@
 """Check Docker build inputs and Cargo commands in CI."""
 import json
+import os
 import re
 import shlex
 import sys
@@ -8,6 +9,29 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
+NPM_COMMAND = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
+
+
+def npm_invocations(command):
+    """Return npm command tokens from simple shell statements and substitutions."""
+    try:
+        tokens = shlex.split(command, comments=True)
+    except ValueError:
+        yield None
+        return
+    while tokens and tokens[0] in {"RUN", "if", "then", "do", "!"}:
+        tokens.pop(0)
+    if tokens and tokens[0] in {"env", "command", "exec", "sudo"}:
+        tokens.pop(0)
+    while tokens and ("=" in tokens[0] or tokens[0].startswith("-")):
+        tokens.pop(0)
+    if tokens and os.path.basename(tokens[0]) == "npm":
+        yield tokens
+    elif len(tokens) > 2 and os.path.basename(tokens[0]) in {"sh", "bash", "dash"} and tokens[1] == "-c":
+        yield from npm_invocations(tokens[2])
+    for match in NPM_COMMAND.finditer(command):
+        nested = match[1] or match[2]
+        yield from npm_invocations(nested)
 
 
 def violations(name, text, exceptions=None):
@@ -41,58 +65,58 @@ def violations(name, text, exceptions=None):
                 if "--locked" not in cargo_flags:
                     yield f"{number}: cargo build requires --locked"
             if docker and re.search(r"\bnpm\b", command):
-                try:
-                    flags = shlex.split(command, comments=True)
-                except ValueError:
+                invocations = list(npm_invocations(command))
+                if None in invocations:
                     yield f"{number}: invalid shell quoting"
                     continue
-                try:
-                    npm_index = flags.index("npm")
-                except ValueError:
-                    continue
-                separator = flags.index("--", npm_index + 1) if "--" in flags[npm_index + 1:] else len(flags)
-                npm_args = flags[npm_index + 1:separator]
-                subcommand_index = next((index for index, value in enumerate(npm_args)
-                                         if value in {
-                                             "ci", "clean-install", "ic", "install-clean",
-                                             "i", "in", "ins", "inst", "insta", "instal",
-                                             "install", "add", "install-ci-test", "it",
-                                             "install-test", "rebuild",
-                                         }), None)
-                if subcommand_index is None:
-                    continue
-                subcommand = npm_args[subcommand_index]
-                install = subcommand in {
-                    "ci", "clean-install", "ic", "install-clean", "i", "in", "ins",
-                    "inst", "insta", "instal", "install", "add", "install-ci-test",
-                    "it", "install-test",
-                }
-                rebuild = subcommand == "rebuild"
-                if rebuild:
-                    package = [value for index, value in enumerate(npm_args)
-                               if index != subcommand_index and not value.startswith("-")]
-                    exception = package[0] if len(package) == 1 else None
-                    if exception and (exceptions or {}).get(name, {}).get(exception, "").strip():
+                for flags in invocations:
+                    if flags is None:
                         continue
-                    yield f"{number}: npm rebuild requires an exact package-specific reason"
-                elif install:
-                    args = [value for index, value in enumerate(npm_args)
-                            if index != subcommand_index]
-                    has_scripts_disabled = any(
-                        flag == "--ignore-scripts" or flag == "--ignore-scripts=true"
-                        for flag in args
-                    )
-                    overrides = any(
-                        flag.startswith("--no-ignore-scripts")
-                        or flag == "--ignore-scripts=false"
-                        for flag in args
-                    ) or any(
-                        flag == "--ignore-scripts" and args[index + 1:index + 2] == ["false"]
-                        for index, flag in enumerate(args)
-                    )
-                    scripts_disabled = has_scripts_disabled and not overrides
-                    if not scripts_disabled or subcommand != "ci":
-                        yield f"{number}: use npm ci --ignore-scripts or a reviewed package rebuild"
+                    npm_index = next(index for index, value in enumerate(flags)
+                                     if os.path.basename(value) == "npm")
+                    separator = flags.index("--", npm_index + 1) if "--" in flags[npm_index + 1:] else len(flags)
+                    npm_args = flags[npm_index + 1:separator]
+                    subcommand_index = next((index for index, value in enumerate(npm_args)
+                                             if value in {
+                                                 "ci", "clean-install", "ic", "install-clean",
+                                                 "i", "in", "ins", "inst", "insta", "instal",
+                                                 "install", "add", "install-ci-test", "it",
+                                                 "install-test", "rebuild",
+                                             }), None)
+                    if subcommand_index is None:
+                        continue
+                    subcommand = npm_args[subcommand_index]
+                    install = subcommand in {
+                        "ci", "clean-install", "ic", "install-clean", "i", "in", "ins",
+                        "inst", "insta", "instal", "install", "add", "install-ci-test",
+                        "it", "install-test",
+                    }
+                    rebuild = subcommand == "rebuild"
+                    if rebuild:
+                        package = [value for index, value in enumerate(npm_args)
+                                   if index != subcommand_index and not value.startswith("-")]
+                        exception = package[0] if len(package) == 1 else None
+                        if exception and (exceptions or {}).get(name, {}).get(exception, "").strip():
+                            continue
+                        yield f"{number}: npm rebuild requires an exact package-specific reason"
+                    elif install:
+                        args = [value for index, value in enumerate(npm_args)
+                                if index != subcommand_index]
+                        has_scripts_disabled = any(
+                            flag == "--ignore-scripts" or flag == "--ignore-scripts=true"
+                            for flag in args
+                        )
+                        overrides = any(
+                            flag.startswith("--no-ignore-scripts")
+                            or flag == "--ignore-scripts=false"
+                            for flag in args
+                        ) or any(
+                            flag == "--ignore-scripts" and args[index + 1:index + 2] == ["false"]
+                            for index, flag in enumerate(args)
+                        )
+                        scripts_disabled = has_scripts_disabled and not overrides
+                        if not scripts_disabled or subcommand != "ci":
+                            yield f"{number}: use npm ci --ignore-scripts or a reviewed package rebuild"
 
 
 if __name__ == "__main__":
