@@ -88,7 +88,7 @@ class SecretPolicyTests(unittest.TestCase):
             )
             self.assertIn("RUSTSHARE_CHAT_BRIDGE_SECRET_KEY: missing", policy.check_env(env, False))
             env.write_text(
-                "JWT_SECRET=" + token + "\nRUSTSHARE_MEMORY_WORKER_ENABLED=true\n",
+                "JWT_SECRET=" + token + "\nRUSTSHARE_MEMORY_EXECUTION_MODE=external\n",
                 encoding="utf-8",
             )
             self.assertIn("RUSTSHARE_MEMORY_WORKER_SECRET: missing", policy.check_env(env, False))
@@ -190,7 +190,7 @@ class SecretPolicyTests(unittest.TestCase):
             )
 
             with (copy / ".env").open("a", encoding="utf-8") as env:
-                env.write("RUSTSHARE_CHAT_AUTHORITY=buzz\nRUSTSHARE_MEMORY_WORKER_ENABLED=true\n")
+                env.write("RUSTSHARE_CHAT_AUTHORITY=buzz\nRUSTSHARE_MEMORY_EXECUTION_MODE=external\n")
             enabled = subprocess.run(
                 ["bash", str(copy / "scripts/pre-flight.sh")],
                 capture_output=True,

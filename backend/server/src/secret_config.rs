@@ -19,8 +19,51 @@ pub const SERVER_TOKENS: &[&str] = &[
 pub fn validate_memory_worker_secret() -> Result<(), &'static str> {
     let value = std::env::var("RUSTSHARE_MEMORY_WORKER_SECRET")
         .map_err(|_| "RUSTSHARE_MEMORY_WORKER_SECRET: missing")?;
+    let mut inputs: Vec<(&'static str, SecretPolicy, String)> = SERVER_TOKENS
+        .iter()
+        .filter_map(|&name| {
+            let configured = std::env::var(name).ok()?;
+            (!configured.trim().is_empty()).then_some((
+                name,
+                SecretPolicy::Token,
+                configured.trim().to_owned(),
+            ))
+        })
+        .collect();
+    if let Ok(key) = std::env::var("RUSTSHARE_SECRET_ENCRYPTION_KEY") {
+        if !key.trim().is_empty() {
+            inputs.push((
+                "RUSTSHARE_SECRET_ENCRYPTION_KEY",
+                SecretPolicy::Key,
+                key.trim().to_owned(),
+            ));
+        }
+    }
+    let refs: Vec<_> = inputs
+        .iter()
+        .map(|(name, policy, value)| (*name, *policy, value.as_str()))
+        .collect();
+    validate_worker_secret(&value, &refs)
+}
+
+fn validate_worker_secret(
+    value: &str,
+    refs: &[(&'static str, SecretPolicy, &str)],
+) -> Result<(), &'static str> {
+    if let Some((_, reason)) = violations(refs)
+        .into_iter()
+        .find(|(name, _)| *name == "RUSTSHARE_MEMORY_WORKER_SECRET")
+    {
+        return Err(match reason {
+            SecretViolation::TooShort => "RUSTSHARE_MEMORY_WORKER_SECRET: too short",
+            SecretViolation::InvalidKey => "RUSTSHARE_MEMORY_WORKER_SECRET: invalid key",
+            SecretViolation::Placeholder => "RUSTSHARE_MEMORY_WORKER_SECRET: placeholder",
+            SecretViolation::LowEntropy => "RUSTSHARE_MEMORY_WORKER_SECRET: low entropy",
+            SecretViolation::Reused => "RUSTSHARE_MEMORY_WORKER_SECRET: reused",
+        });
+    }
     SecretPolicy::Token
-        .validate(&value)
+        .validate(value)
         .map_err(|reason| match reason {
             SecretViolation::TooShort => "RUSTSHARE_MEMORY_WORKER_SECRET: too short",
             SecretViolation::InvalidKey => "RUSTSHARE_MEMORY_WORKER_SECRET: invalid key",
@@ -74,6 +117,11 @@ pub fn validate_machine_secrets() -> Vec<String> {
             ));
         }
     }
+    let alias = std::env::var("AWS_SECRET_ACCESS_KEY").ok().as_deref()
+        == std::env::var("RUSTFS_ROOT_PASSWORD").ok().as_deref();
+    if alias {
+        inputs.retain(|(name, _, _)| *name != "AWS_SECRET_ACCESS_KEY");
+    }
     let refs: Vec<_> = inputs
         .iter()
         .map(|(name, policy, value)| (*name, *policy, value.as_str()))
@@ -83,18 +131,6 @@ pub fn validate_machine_secrets() -> Vec<String> {
             .into_iter()
             .map(|(name, reason)| format!("{name}: {}", describe(reason))),
     );
-    // Object storage intentionally derives the AWS secret from the RustFS root
-    // password. Treat that one configured alias as an allowed pair.
-    let mut no_alias = refs.clone();
-    if std::env::var("AWS_SECRET_ACCESS_KEY").ok().as_deref()
-        == std::env::var("RUSTFS_ROOT_PASSWORD").ok().as_deref()
-    {
-        no_alias.retain(|(name, _, _)| *name != "AWS_SECRET_ACCESS_KEY");
-        errors = violations(&no_alias)
-            .into_iter()
-            .map(|(name, reason)| format!("{name}: {}", describe(reason)))
-            .collect();
-    }
     errors
 }
 
@@ -125,5 +161,16 @@ mod tests {
         std::env::remove_var(name);
         assert!(error.contains(name));
         assert!(!error.contains(&value));
+    }
+
+    #[test]
+    fn external_worker_rejects_reused_server_token() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let inputs = [
+            ("JWT_SECRET", SecretPolicy::Token, token),
+            ("RUSTSHARE_MEMORY_WORKER_SECRET", SecretPolicy::Token, token),
+        ];
+        let result = validate_worker_secret(token, &inputs);
+        assert_eq!(result, Err("RUSTSHARE_MEMORY_WORKER_SECRET: reused"));
     }
 }

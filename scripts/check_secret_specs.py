@@ -100,7 +100,7 @@ def check_env(path: Path, allow_missing: bool) -> list[str]:
     chat_bridge_enabled = values.get("RUSTSHARE_CHAT_AUTHORITY", "local").strip() == "buzz"
     if chat_bridge_enabled:
         required_names.add("RUSTSHARE_CHAT_BRIDGE_SECRET_KEY")
-    if values.get("RUSTSHARE_MEMORY_WORKER_ENABLED", "").strip().casefold() in {"true", "1", "yes", "on"}:
+    if values.get("RUSTSHARE_MEMORY_EXECUTION_MODE", "").strip().casefold() == "external":
         required_names.add("RUSTSHARE_MEMORY_WORKER_SECRET")
     for name, (kind, _) in SECRET_SPECS.items():
         if name == "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY" and not chat_bridge_enabled:

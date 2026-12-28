@@ -374,7 +374,7 @@ if [[ "$(env_get "RUSTSHARE_CHAT_AUTHORITY" 2>/dev/null || true)" == "buzz" ]] &
 	warn "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY was missing for buzz authority — generated and added to .env"
 	GENERATED_COUNT=$((GENERATED_COUNT + 1))
 fi
-if [[ "$(env_get "RUSTSHARE_MEMORY_WORKER_ENABLED" 2>/dev/null || true)" =~ ^(true|1|yes|on)$ ]] && [[ -z "$(env_get "RUSTSHARE_MEMORY_WORKER_SECRET" 2>/dev/null || true)" ]]; then
+if [[ "$(env_get "RUSTSHARE_MEMORY_EXECUTION_MODE" 2>/dev/null || true)" == "external" ]] && [[ -z "$(env_get "RUSTSHARE_MEMORY_WORKER_SECRET" 2>/dev/null || true)" ]]; then
 	env_update_or_set "RUSTSHARE_MEMORY_WORKER_SECRET" "$(generate_secret)"
 	warn "RUSTSHARE_MEMORY_WORKER_SECRET was missing for enabled memory worker — generated and added to .env"
 	GENERATED_COUNT=$((GENERATED_COUNT + 1))
