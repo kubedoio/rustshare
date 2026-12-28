@@ -1,0 +1,129 @@
+use rustshare_crypto::secret_policy::{violations, SecretPolicy, SecretViolation};
+
+pub const SERVER_TOKENS: &[&str] = &[
+    "JWT_SECRET",
+    "RUSTSHARE_CHAT_WEBHOOK_SECRET",
+    "RUSTSHARE_SCIM_BEARER_TOKEN",
+    "METRICS_API_TOKEN",
+    "RUSTSHARE_MEMORY_WORKER_SECRET",
+    "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY",
+    "AWS_SECRET_ACCESS_KEY",
+    "OIDC_CLIENT_SECRET",
+    "OIDC_MOBILE_CLIENT_SECRET",
+    "RUSTSHARE_CALENDAR_GOOGLE_CLIENT_SECRET",
+    "RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET",
+    "ELEMBRA_LLM_API_KEY",
+];
+
+/// Validate the external worker credential before its first database connection.
+pub fn validate_memory_worker_secret() -> Result<(), &'static str> {
+    let value = std::env::var("RUSTSHARE_MEMORY_WORKER_SECRET")
+        .map_err(|_| "RUSTSHARE_MEMORY_WORKER_SECRET: missing")?;
+    SecretPolicy::Token
+        .validate(&value)
+        .map_err(|reason| match reason {
+            SecretViolation::TooShort => "RUSTSHARE_MEMORY_WORKER_SECRET: too short",
+            SecretViolation::InvalidKey => "RUSTSHARE_MEMORY_WORKER_SECRET: invalid key",
+            SecretViolation::Placeholder => "RUSTSHARE_MEMORY_WORKER_SECRET: placeholder",
+            SecretViolation::LowEntropy => "RUSTSHARE_MEMORY_WORKER_SECRET: low entropy",
+            SecretViolation::Reused => "RUSTSHARE_MEMORY_WORKER_SECRET: reused",
+        })
+}
+
+/// Validate configured machine credentials without including their contents in errors.
+pub fn validate_machine_secrets() -> Vec<String> {
+    let mut errors = Vec::new();
+    let mut required_secrets = vec![
+        "JWT_SECRET",
+        "RUSTSHARE_SECRET_ENCRYPTION_KEY",
+        "RUSTSHARE_CHAT_WEBHOOK_SECRET",
+    ];
+    if std::env::var("RUSTSHARE_MEMORY_EXECUTION_MODE").as_deref() == Ok("external") {
+        required_secrets.push("RUSTSHARE_MEMORY_WORKER_SECRET");
+    }
+    for required in required_secrets {
+        if std::env::var(required)
+            .map(|value| value.trim().is_empty())
+            .unwrap_or(true)
+        {
+            errors.push(format!("{required}: missing"));
+        }
+    }
+    let mut inputs: Vec<(&'static str, SecretPolicy, String)> = SERVER_TOKENS
+        .iter()
+        .filter_map(|&name| {
+            let value = std::env::var(name).ok()?;
+            let value = value.trim().to_owned();
+            if value.is_empty() {
+                return None;
+            }
+            if name == "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY"
+                && std::env::var("RUSTSHARE_CHAT_AUTHORITY").as_deref() != Ok("buzz")
+            {
+                return None;
+            }
+            Some((name, SecretPolicy::Token, value))
+        })
+        .collect();
+    if let Ok(value) = std::env::var("RUSTSHARE_SECRET_ENCRYPTION_KEY") {
+        if !value.trim().is_empty() {
+            inputs.push((
+                "RUSTSHARE_SECRET_ENCRYPTION_KEY",
+                SecretPolicy::Key,
+                value.trim().to_owned(),
+            ));
+        }
+    }
+    let refs: Vec<_> = inputs
+        .iter()
+        .map(|(name, policy, value)| (*name, *policy, value.as_str()))
+        .collect();
+    errors.extend(
+        violations(&refs)
+            .into_iter()
+            .map(|(name, reason)| format!("{name}: {}", describe(reason))),
+    );
+    // Object storage intentionally derives the AWS secret from the RustFS root
+    // password. Treat that one configured alias as an allowed pair.
+    let mut no_alias = refs.clone();
+    if std::env::var("AWS_SECRET_ACCESS_KEY").ok().as_deref()
+        == std::env::var("RUSTFS_ROOT_PASSWORD").ok().as_deref()
+    {
+        no_alias.retain(|(name, _, _)| *name != "AWS_SECRET_ACCESS_KEY");
+        errors = violations(&no_alias)
+            .into_iter()
+            .map(|(name, reason)| format!("{name}: {}", describe(reason)))
+            .collect();
+    }
+    errors
+}
+
+fn describe(reason: SecretViolation) -> &'static str {
+    match reason {
+        SecretViolation::TooShort => "must contain at least 32 characters",
+        SecretViolation::InvalidKey => "must be a nonuniform base64-encoded 32-byte key",
+        SecretViolation::Placeholder => "uses a reserved placeholder",
+        SecretViolation::LowEntropy => "does not meet the entropy screen",
+        SecretViolation::Reused => "duplicates another configured machine secret",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn configured_validation_does_not_render_values() {
+        let name = "SECRET_CONFIG_TEST_RANDOM_VALUE";
+        std::env::set_var(name, "sensitive-test-value");
+        let value = std::env::var(name).unwrap();
+        let error = vec![(name, SecretPolicy::Token, value.as_str())]
+            .into_iter()
+            .flat_map(|x| violations(&[x]))
+            .map(|(n, r)| format!("{n}: {}", describe(r)))
+            .collect::<Vec<_>>()
+            .join(" ");
+        std::env::remove_var(name);
+        assert!(error.contains(name));
+        assert!(!error.contains(&value));
+    }
+}

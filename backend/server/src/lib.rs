@@ -10,6 +10,7 @@ pub mod buzz_observation;
 pub mod calendar_import_worker;
 pub mod calendar_sync_worker;
 pub mod config;
+pub mod secret_config;
 #[cfg(test)]
 mod device_auth_test_support;
 #[cfg(test)]

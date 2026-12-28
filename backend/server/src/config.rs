@@ -768,6 +768,9 @@ impl AppConfig {
                 // redirect URIs without a doubled slash.
                 config.public_url = normalize_public_url(&config.public_url);
                 let mut errors = Vec::new();
+                if !cfg!(debug_assertions) {
+                    errors.extend(crate::secret_config::validate_machine_secrets());
+                }
                 if config.database_url.is_empty() {
                     errors.push("DATABASE_URL is required".to_string());
                 }

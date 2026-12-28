@@ -68,7 +68,7 @@ cp .env.example .env
 ./scripts/pre-flight.sh
 ```
 
-The script appends the generated values to `.env`. If you prefer to edit
+The script adds missing required values to `.env`. It validates configured machine secrets before and after generation. An invalid existing credential is preserved and reported by variable name for deliberate replacement. Optional demo and disabled Buzz values remain unset. If you prefer to edit
 `.env` manually, generate real values with `openssl rand -base64 32` (or
 `openssl rand -hex 32` where noted in `.env.example`) for at least:
 

@@ -251,7 +251,7 @@ See the [deployment secret guidance](DEPLOYMENT.md#required-production-secrets) 
 
 ### Secret Hygiene
 
-Use the [deployment secret guidance](DEPLOYMENT.md#required-production-secrets) and follow your organization's secret storage and rotation procedures.
+Production startup applies a shared validator to configured machine credentials before the server opens listeners or connects to dependencies. It enforces token length, placeholder and entropy screening, prevents reuse, and checks the encryption key's decoded length and uniform-byte condition. Errors list variable names only. `scripts/pre-flight.sh` uses the matching policy and rejects drift in the Rust placeholder and token inventories. Human account passwords and database URI parsing use separate policies.
 
 ### Rotation Impact Summary
 
