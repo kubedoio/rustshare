@@ -218,6 +218,7 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_ci_verification_gates.py'
           python3 scripts/check_build_pins.py
           python3 scripts/check_build_pins.py --self-test
+          python3 scripts/test_precompiled_verification.py
           python3 scripts/check_action_pins.py
           python3 scripts/check_action_pins.py --self-test
           python3 -m unittest discover -s scripts -p 'test_check_action_pins.py'

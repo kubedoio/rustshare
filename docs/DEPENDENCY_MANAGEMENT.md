@@ -241,7 +241,7 @@ Last updated: 2026-03-26
 ## Builder updates
 
 The weekly Dependencies Check resolves the existing Node and Rust tags and
-prints a failing diff when their registry digests change. Review the upstream
+prints a failing diff and uploads a `builder-digests.patch` artifact on drift. Review the upstream
 images, run `bash scripts/refresh-builder-digests.sh` from the repository root
 on Linux and submit the diff for review. Coordinate Rust tag changes with
 `rust-toolchain.toml`. Run `python3 scripts/check_build_pins.py` and the

@@ -31,7 +31,15 @@ jobs:
       - name: Propose same-tag builder digest updates
         run: |
           bash scripts/refresh-builder-digests.sh
+          git diff > "$RUNNER_TEMP/builder-digests.patch"
           git diff --exit-code
+      - name: Save proposed digest changes
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: builder-digests
+          path: ${{ runner.temp }}/builder-digests.patch
+          if-no-files-found: ignore
 
   check-frontend-dependencies:
     name: Check Frontend Dependencies

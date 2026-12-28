@@ -20,22 +20,24 @@ class PrecompiledVerificationTests(unittest.TestCase):
         self.assertIn('sha256sum --check --strict - || exit 1', dockerfile)
 
     def test_checksum_mismatch_fails_closed(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            binary = Path(temp_dir) / "rustshare-server"
-            binary.write_bytes(b"synthetic precompiled binary")
-            good_hash = hashlib.sha256(binary.read_bytes()).hexdigest()
-
-            def check(expected):
-                return subprocess.run(
-                    ["sha256sum", "--check", "--strict", "-"],
-                    input=f"{expected}  {binary}\n",
-                    text=True,
-                    capture_output=True,
-                    check=False,
-                )
-
-            self.assertEqual(check(good_hash).returncode, 0)
-            self.assertNotEqual(check("0" * 64).returncode, 0)
+        dockerfile = (ROOT / "docker/backend.Dockerfile").read_text()
+        start = dockerfile.index("RUN mkdir -p target/release") + len("RUN ")
+        command = dockerfile[start:dockerfile.index("&& strip", start)].rstrip().removesuffix(chr(92))
+        for arch, target in [("amd64", "x86_64"), ("arm64", "aarch64")]:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                binary = Path(temp_dir) / f"rustshare-server-{target}-unknown-linux-gnu"
+                binary.write_bytes(b"synthetic precompiled binary")
+                output = Path(temp_dir) / "target/release/rustshare-server"
+                digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+                for expected in ["", "0" * 64, digest]:
+                    result = subprocess.run(
+                        ["sh", "-c", command], cwd=temp_dir, capture_output=True,
+                        env={"TARGETPLATFORM": f"linux/{arch}", "USE_PRECOMPILED": "true",
+                             f"RUSTSHARE_SERVER_SHA256_{arch.upper()}": expected},
+                    )
+                    self.assertEqual(result.returncode == 0, expected == digest, result.stderr)
+                    self.assertEqual(output.exists(), expected == digest)
+                self.assertEqual(output.read_bytes(), binary.read_bytes())
 
     def test_release_verifies_attestation_before_build_and_passes_verified_hashes(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
