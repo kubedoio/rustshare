@@ -124,14 +124,19 @@ def executes_downloaded_script(line):
             except ValueError:
                 continue
             commands.append((segment, tokens))
-            command = tokens[0].upper() if tokens and tokens[0].upper() == "RUN" else (os.path.basename(tokens[0]) if tokens else "")
-            if any(os.path.basename(token) in {"curl", "wget"} or re.match(r"<\((?:/\S*/)?(?:curl|wget)\b", token) for token in tokens):
+            command = command_executable(tokens)
+            if command in {"curl", "wget"} or any(re.match(r"<\((?:/\S*/)?(?:curl|wget)\b", token) for token in tokens):
                 downloaded = True
-                for index, token in enumerate(tokens[:-1]):
+                for index, token in enumerate(tokens):
                     if token in {"-o", "-O", "--output", "--output-document", ">", ">>"}:
-                        outputs.add(tokens[index + 1])
+                        if index + 1 < len(tokens):
+                            outputs.add(tokens[index + 1])
                     elif token.startswith("--output=") or token.startswith("--output-document="):
                         outputs.add(token.split("=", 1)[1])
+                    elif token.startswith(">") and len(token) > 1:
+                        outputs.add(token.lstrip(">"))
+                    elif token.startswith(("-o", "-O")) and len(token) > 2:
+                        outputs.add(token[2:].lstrip("="))
             if command == "dd":
                 outputs.update(token.split("=", 1)[1] for token in tokens[1:] if token.startswith("of="))
             elif command == "tee":
@@ -145,11 +150,34 @@ def executes_downloaded_script(line):
                 continue
             if is_shell_invocation(segment) or invokes_downloaded_path(tokens, outputs):
                 return True
+            if tokens and os.path.basename(tokens[0]) in {"cp", "mv", "install"} and len(tokens) > 1:
+                outputs.add(tokens[-1])
     return False
 
 
+def command_executable(tokens):
+    tokens = list(tokens)
+    if tokens and tokens[0].upper() == "RUN":
+        tokens.pop(0)
+    while tokens and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tokens[0]):
+        tokens.pop(0)
+    wrappers = {"sudo", "env", "nohup", "command", "exec", "busybox", "nice", "time", "timeout"}
+    while tokens and os.path.basename(tokens[0]) in wrappers:
+        wrapper = os.path.basename(tokens.pop(0))
+        while tokens and tokens[0].startswith("-"):
+            option = tokens.pop(0).split("=", 1)[0]
+            if wrapper == "sudo" and option in {"-u", "--user", "-g", "--group", "-p", "--prompt"} and tokens:
+                tokens.pop(0)
+        if wrapper == "timeout" and tokens:
+            tokens.pop(0)
+        if wrapper == "env":
+            while tokens and "=" in tokens[0]:
+                tokens.pop(0)
+    return os.path.basename(tokens[0]) if tokens else ""
+
+
 def invokes_downloaded_path(tokens, outputs):
-    while tokens and os.path.basename(tokens[0]) in {"sudo", "env", "nohup", "command", "busybox", "nice", "time", "timeout"}:
+    while tokens and os.path.basename(tokens[0]) in {"sudo", "env", "nohup", "command", "exec", "busybox", "nice", "time", "timeout"}:
         wrapper = os.path.basename(tokens.pop(0))
         while tokens and tokens[0].startswith("-"):
             option = tokens.pop(0).split("=", 1)[0]
@@ -216,7 +244,7 @@ def has_heredoc_operator(command):
                 quote = None
         elif char in "'\"":
             quote = char
-        elif command.startswith("<<", index):
+        elif command.startswith("<<", index) and not command.startswith("<<<", index) and (index == 0 or command[index - 1] != "<"):
             return True
         index += 1
     return False
@@ -232,8 +260,12 @@ def docker_run_command(line):
         return line
     if not isinstance(argv, list) or not all(isinstance(value, str) for value in argv):
         return line
-    if argv and os.path.basename(argv[0]) in {"sh", "bash", "dash", "zsh"} and "-c" in argv[1:]:
-        return "RUN " + argv[argv.index("-c", 1) + 1]
+    for index, value in enumerate(argv[:-1]):
+        if os.path.basename(value) not in {"sh", "bash", "dash", "zsh"}:
+            continue
+        command = next((position for position in range(index + 1, len(argv)) if argv[position] == "-c" or argv[position].startswith("-") and "c" in argv[position][1:]), None)
+        if command is not None and command + 1 < len(argv):
+            return "RUN " + argv[command + 1]
     return "RUN " + shlex.join(argv)
 
 

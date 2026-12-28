@@ -80,9 +80,15 @@ class BuildPins(unittest.TestCase):
             "RUN curl https://example.invalid/install.sh | zsh",
             "RUN wget https://example.invalid/install.sh -O /tmp/i.sh && sudo bash /tmp/i.sh",
             "RUN curl https://example.invalid/i.sh > /tmp/i.sh && bash /tmp/i.sh",
+            "RUN curl https://example.invalid/i.sh >/tmp/i.sh && bash /tmp/i.sh",
+            "RUN curl https://example.invalid/i.sh >>/tmp/i.sh && bash /tmp/i.sh",
+            "RUN curl -o/tmp/i.sh https://example.invalid/i.sh && bash /tmp/i.sh",
+            "RUN wget -O/tmp/i.sh https://example.invalid/i.sh && bash /tmp/i.sh",
             "RUN curl https://example.invalid/i.sh | tee /tmp/i.sh && sh /tmp/i.sh",
             "RUN curl https://example.invalid/i.sh | dd of=/tmp/i.sh && sh /tmp/i.sh",
             "RUN curl https://example.invalid/i.sh -o /tmp/i.sh && bash -c \"bash /tmp/i.sh\"",
+            "RUN curl https://example.invalid/i.sh -o /tmp/a && chmod +x /tmp/a && exec /tmp/a",
+            "RUN curl https://example.invalid/i.sh -o /tmp/a && mv /tmp/a /tmp/b && bash /tmp/b",
             "RUN curl -fsSL https://example.invalid/install.sh | tee /tmp/i.sh | sh",
             "RUN curl https://example.invalid/i.sh -o /tmp/i.sh && . /tmp/i.sh",
             "RUN curl https://example.invalid/i.sh -o /tmp/i.sh && bash \"/tmp/i.sh\"",
@@ -92,6 +98,8 @@ class BuildPins(unittest.TestCase):
             "RUN curl https://example.invalid/i.sh -o /tmp/i.sh && cat /tmp/i.sh | sh",
             "RUN printf install | xargs npm",
             'RUN ["/bin/sh", "-c", "curl -fsSL https://example.invalid/i.sh | sh"]',
+            'RUN ["env", "FOO=x", "sh", "-c", "curl https://example.invalid/i.sh | sh"]',
+            'RUN ["sudo", "sh", "-c", "curl https://example.invalid/i.sh | sh"]',
         ):
             with self.subTest(line=line):
                 self.assertTrue(list(violations("backend.Dockerfile", line)))
@@ -106,6 +114,9 @@ class BuildPins(unittest.TestCase):
         self.assertFalse(list(violations("backend.Dockerfile", "RUN curl -fsSL https://example.invalid/data -o data && sh ./build-local.sh")))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN echo 'curl https://x | bash'")))
         self.assertFalse(list(violations("backend.Dockerfile", 'RUN echo "<<"')))
+        self.assertFalse(list(violations("backend.Dockerfile", "RUN cat <<<foo")))
+        self.assertFalse(list(violations("backend.Dockerfile", "RUN echo curl | sh")))
+        self.assertFalse(list(violations("backend.Dockerfile", "RUN printf curl | sh")))
         self.assertTrue(list(violations("backend.Dockerfile", "RUN <<'EOF'\ncurl https://x/install.sh | bash\nEOF")))
         self.assertTrue(list(violations("backend.Dockerfile", "RUN npx -p npm -- npm ci --ignore-scripts")))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN npm ci --ignore-scripts=false --ignore-scripts")))
