@@ -9,7 +9,7 @@ class BuildPins(unittest.TestCase):
         for line in ["FROM rust:1", "ARG RUST_BUILDER_IMAGE=rust:1",
                      "FROM ${UNKNOWN}", "RUN npm install", "RUN npm ci",
                      "RUN cargo build --release # --locked", "cargo build -- --locked",
-                     "RUN npm ci -- --ignore-scripts", "RUN npm ci --ignore-scripts=false", "RUN npm ci --ignore-scripts false", "RUN npm ci --ignore-scripts=true", "RUN npm ci --ignore-scripts true", "RUN npm rebuild native",
+                     "RUN npm ci -- --ignore-scripts", "RUN npm ci --ignore-scripts=false", "RUN npm ci --ignore-scripts false", "RUN npm rebuild native",
                      "cargo build && cargo build --locked", "cargo build --locked=false"]:
             with self.subTest(line=line):
                 self.assertTrue(list(violations("backend.Dockerfile", line)))
@@ -17,6 +17,8 @@ class BuildPins(unittest.TestCase):
         self.assertFalse(list(violations("backend.Dockerfile", f"""ARG RUST_BUILDER_IMAGE={pin}
 FROM ${{RUST_BUILDER_IMAGE}} AS builder
 RUN npm ci --ignore-scripts && cargo build --release --locked
+RUN npm ci --ignore-scripts=true
+RUN npm ci --ignore-scripts true
 FROM {pin}""")))
 
     def test_only_named_rebuild_with_reason_is_allowed(self):
