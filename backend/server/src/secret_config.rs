@@ -92,37 +92,46 @@ pub fn validate_machine_secrets() -> Vec<String> {
             errors.push(format!("{required}: missing"));
         }
     }
-    let mut inputs: Vec<(&'static str, SecretPolicy, String)> = SERVER_TOKENS
+    let tokens: Vec<_> = SERVER_TOKENS
+        .iter()
+        .map(|&name| (name, std::env::var(name).ok()))
+        .collect();
+    let encryption_key = std::env::var("RUSTSHARE_SECRET_ENCRYPTION_KEY").ok();
+    let chat_authority = std::env::var("RUSTSHARE_CHAT_AUTHORITY").ok();
+    errors.extend(validate_machine_secret_values(
+        &tokens,
+        encryption_key.as_deref(),
+        chat_authority.as_deref(),
+    ));
+    errors
+}
+
+fn validate_machine_secret_values(
+    tokens: &[(&'static str, Option<String>)],
+    encryption_key: Option<&str>,
+    chat_authority: Option<&str>,
+) -> Vec<String> {
+    let mut inputs: Vec<(&'static str, SecretPolicy, &str)> = SERVER_TOKENS
         .iter()
         .filter_map(|&name| {
-            let value = std::env::var(name).ok()?;
-            let value = value.trim().to_owned();
-            if value.is_empty() {
-                return None;
-            }
-            if name == "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY"
-                && std::env::var("RUSTSHARE_CHAT_AUTHORITY").as_deref() != Ok("buzz")
+            let value = tokens
+                .iter()
+                .find(|entry| entry.0 == name)?
+                .1
+                .as_deref()?
+                .trim();
+            if value.is_empty()
+                || (name == "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY" && chat_authority != Some("buzz"))
             {
                 return None;
             }
             Some((name, SecretPolicy::Token, value))
         })
         .collect();
-    if let Ok(value) = std::env::var("RUSTSHARE_SECRET_ENCRYPTION_KEY") {
-        if !value.trim().is_empty() {
-            inputs.push((
-                "RUSTSHARE_SECRET_ENCRYPTION_KEY",
-                SecretPolicy::Key,
-                value.trim().to_owned(),
-            ));
-        }
+    if let Some(key) = encryption_key.map(str::trim).filter(|key| !key.is_empty()) {
+        inputs.push(("RUSTSHARE_SECRET_ENCRYPTION_KEY", SecretPolicy::Key, key));
     }
-    let refs: Vec<_> = inputs
-        .iter()
-        .map(|(name, policy, value)| (*name, *policy, value.as_str()))
-        .collect();
-    errors.extend(validate_configured_secrets(&refs));
-    errors
+    validate_configured_secrets(&inputs)
 }
 
 fn validate_configured_secrets(inputs: &[(&'static str, SecretPolicy, &str)]) -> Vec<String> {
@@ -175,10 +184,13 @@ mod tests {
     #[test]
     fn rustfs_alias_does_not_hide_aws_reuse_with_server_tokens() {
         let token = "0123456789abcdef0123456789abcdef";
-        let errors = validate_configured_secrets(&[
-            ("JWT_SECRET", SecretPolicy::Token, token),
-            ("AWS_SECRET_ACCESS_KEY", SecretPolicy::Token, token),
-        ]);
+        let tokens = [
+            ("JWT_SECRET", Some(token.to_owned())),
+            ("AWS_SECRET_ACCESS_KEY", Some(token.to_owned())),
+            ("RUSTFS_ROOT_PASSWORD", Some(token.to_owned())),
+            ("RUSTSHARE_CHAT_BRIDGE_SECRET_KEY", None),
+        ];
+        let errors = validate_machine_secret_values(&tokens, None, None);
         assert_eq!(
             errors,
             vec![
