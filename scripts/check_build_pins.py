@@ -53,20 +53,22 @@ def violations(name, text, exceptions=None):
                 separator = flags.index("--", npm_index + 1) if "--" in flags[npm_index + 1:] else len(flags)
                 npm_args = flags[npm_index + 1:separator]
                 subcommand_index = next((index for index, value in enumerate(npm_args)
-                                         if not value.startswith("-")), None)
+                                         if value in {"ci", "i", "install", "add", "rebuild"}), None)
                 if subcommand_index is None:
                     continue
                 subcommand = npm_args[subcommand_index]
                 install = subcommand in {"ci", "i", "install", "add"}
                 rebuild = subcommand == "rebuild"
                 if rebuild:
-                    package = npm_args[subcommand_index + 1:]
+                    package = [value for index, value in enumerate(npm_args)
+                               if index != subcommand_index and not value.startswith("-")]
                     exception = package[0] if len(package) == 1 else None
                     if exception and (exceptions or {}).get(name, {}).get(exception, "").strip():
                         continue
                     yield f"{number}: npm rebuild requires an exact package-specific reason"
                 elif install:
-                    args = npm_args[:subcommand_index] + npm_args[subcommand_index + 1:]
+                    args = [value for index, value in enumerate(npm_args)
+                            if index != subcommand_index]
                     has_scripts_disabled = any(
                         flag == "--ignore-scripts" or flag == "--ignore-scripts=true"
                         for flag in args
