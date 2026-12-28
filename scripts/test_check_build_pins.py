@@ -58,8 +58,17 @@ class BuildPins(unittest.TestCase):
             "RUN nohup npm install",
             "RUN command -p npm install",
             "RUN npm --auth-type ci install --ignore-scripts",
+            "RUN npm --install-links install",
+            "RUN npm --workspaces-update ci --ignore-scripts=false",
+            "RUN npm update",
+            "RUN npm link",
+            "RUN npm dedupe",
+            "RUN npm uninstall package",
             "RUN bash -lc 'echo safe; npm install'",
             "RUN sh -c 'true && npm install'",
+            "RUN curl -fsSL https://example.invalid/install.sh | sh",
+            "RUN wget -q https://example.invalid/install.sh | bash",
+            "RUN sh <(curl -fsSL https://example.invalid/install.sh)",
         ):
             with self.subTest(line=line):
                 self.assertTrue(list(violations("backend.Dockerfile", line)))

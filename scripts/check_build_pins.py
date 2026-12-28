@@ -20,7 +20,14 @@ NPM_VALUE_OPTIONS = {
 NPM_BOOLEAN_OPTIONS = {
     "--ignore-scripts", "--no-ignore-scripts", "--global", "-g", "--no-audit", "--no-fund",
     "--force", "--offline", "--prefer-offline", "--yes", "-y", "--dry-run",
+    "--install-links", "--workspaces-update",
 }
+NPM_DEPENDENCY_COMMANDS = {
+    "ci", "clean-install", "ic", "install-clean", "i", "in", "ins", "inst", "insta",
+    "instal", "install", "add", "install-ci-test", "it", "install-test", "update", "up",
+    "upgrade", "link", "ln", "dedupe", "ddp", "uninstall", "un", "remove", "rm", "prune",
+}
+NPM_REBUILD_COMMANDS = {"rebuild", "rb", "rbn"}
 
 
 def dynamic_command_value(value):
@@ -63,6 +70,16 @@ def shell_segments(command):
             yield command[start:index]
             start = index + 1
     yield command[start:]
+
+
+def executes_downloaded_script(segments, line):
+    downloaded = False
+    for segment in segments:
+        if re.search(r"\b(?:curl|wget)\b", segment):
+            downloaded = True
+        if downloaded and re.match(r"\s*(?:/\S*/)?(?:sh|bash)\b", segment):
+            return True
+    return bool(re.search(r"\b(?:sh|bash)\b[^;&|]*<\(\s*(?:curl|wget)\b", line))
 
 
 def npm_invocations(command):
@@ -192,8 +209,12 @@ def violations(name, text, exceptions=None):
                 image = line.partition(":")[2].strip().strip("\"'")
         if image is not None and not PIN.fullmatch(image):
             yield f"{number}: pin image by digest"
-        for command in shell_segments(shell_without_comment(line)):
-            docker_run = docker and re.match(r"RUN(?:\s|$)", line, re.I)
+        shell_line = shell_without_comment(line)
+        segments = list(shell_segments(shell_line))
+        docker_run = docker and re.match(r"RUN(?:\s|$)", line, re.I)
+        if docker_run and executes_downloaded_script(segments, shell_line):
+            yield f"{number}: downloaded shell scripts are not permitted in build instructions"
+        for command in segments:
             if re.search(r"\bcargo\s+(?:\+\S+\s+)?build\b", command):
                 try:
                     cargo_flags = shlex.split(command, comments=True)
@@ -234,12 +255,7 @@ def violations(name, text, exceptions=None):
                                 option_error = True
                                 break
                             continue
-                        if value in {
-                                                 "ci", "clean-install", "ic", "install-clean",
-                                                 "i", "in", "ins", "inst", "insta", "instal",
-                                                 "install", "add", "install-ci-test", "it",
-                                                 "install-test", "rebuild", "rb", "rbn", "exec", "x",
-                                         }:
+                        if value in NPM_DEPENDENCY_COMMANDS | NPM_REBUILD_COMMANDS | {"exec", "x"}:
                             subcommand_index = index
                         break
                     if option_error:
@@ -248,12 +264,8 @@ def violations(name, text, exceptions=None):
                     if subcommand_index is None:
                         continue
                     subcommand = npm_args[subcommand_index]
-                    install = subcommand in {
-                        "ci", "clean-install", "ic", "install-clean", "i", "in", "ins",
-                        "inst", "insta", "instal", "install", "add", "install-ci-test",
-                        "it", "install-test",
-                    }
-                    rebuild = subcommand in {"rebuild", "rb", "rbn"}
+                    install = subcommand in NPM_DEPENDENCY_COMMANDS
+                    rebuild = subcommand in NPM_REBUILD_COMMANDS
                     if rebuild:
                         package = [value for index, value in enumerate(npm_args)
                                    if index != subcommand_index and not value.startswith("-")]
