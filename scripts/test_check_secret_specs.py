@@ -220,7 +220,7 @@ class SecretPolicyTests(unittest.TestCase):
             )
 
             with (copy / ".env").open("a", encoding="utf-8") as env:
-                env.write("RUSTSHARE_CHAT_AUTHORITY=buzz\nRUSTSHARE_MEMORY_EXECUTION_MODE=external\n")
+                env.write("RUSTSHARE_CHAT_AUTHORITY=buzz\nRUSTSHARE_MEMORY_EXECUTION_MODE=external\nELEMBRA_CORE_ONLY=false\n")
             enabled = subprocess.run(
                 ["bash", str(copy / "scripts/pre-flight.sh")],
                 capture_output=True,
@@ -231,6 +231,9 @@ class SecretPolicyTests(unittest.TestCase):
             values = policy.read_env(copy / ".env")
             for name in ("RUSTSHARE_CHAT_BRIDGE_SECRET_KEY", "RUSTSHARE_MEMORY_WORKER_SECRET"):
                 self.assertIsNone(policy.validate(values[name], "token"))
+            for name in ("BUZZ_POSTGRES_PASSWORD", "BUZZ_RUSTFS_ACCESS_KEY", "BUZZ_RUSTFS_SECRET_KEY"):
+                self.assertGreaterEqual(len(values[name]), 16 if name != "BUZZ_RUSTFS_ACCESS_KEY" else 4)
+                self.assertNotIn(values[name], enabled.stdout + enabled.stderr)
             for name in ("RUSTSHARE_CHAT_BRIDGE_SECRET_KEY", "RUSTSHARE_MEMORY_WORKER_SECRET"):
                 self.assertNotIn(values[name], enabled.stdout + enabled.stderr)
 

@@ -233,6 +233,11 @@ jobs:
           python3 scripts/check_security_claims.py
           python3 scripts/check_security_claims.py --self-test
           python3 -m unittest discover -s scripts -p 'test_check_security_claims.py'
+      - name: Check deployment secret policy and Rust inventory drift
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_check_secret_specs.py'
+          python3 scripts/check_secret_specs.py check-rust-placeholders backend/crates/crypto/src/secret_policy.rs
+          python3 scripts/check_secret_specs.py check-rust-server-tokens backend/server/src/secret_config.rs
       - name: Check registered test targets and CI verification gates
         run: |
           python3 scripts/check_registered_tests.py

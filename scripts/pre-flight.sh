@@ -255,6 +255,10 @@ fi
 GENERATED_COUNT=0
 DERIVED_COUNT=0
 OK_COUNT=0
+CHAT_PROFILE_ENABLED=false
+if [[ "$(env_get "ELEMBRA_CORE_ONLY" 2>/dev/null || true)" == "false" ]]; then
+	CHAT_PROFILE_ENABLED=true
+fi
 
 for spec in "${SECRET_SPECS[@]}"; do
 	IFS='|' read -r var_name var_type min_len weak_defaults <<< "${spec}"
@@ -293,7 +297,10 @@ for spec in "${SECRET_SPECS[@]}"; do
 
 	if [[ "${is_missing}" -eq 1 ]]; then
 		if [[ "${var_type}" == optional_* ]]; then
-			continue
+			if [[ "${CHAT_PROFILE_ENABLED}" != true || "${var_name}" != BUZZ_* ]]; then
+				continue
+			fi
+			var_type="${var_type#optional_}"
 		fi
 		new_value=""
 		if [[ "${var_type}" == "secret" ]]; then
