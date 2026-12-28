@@ -41,6 +41,8 @@ FROM ${RUST_BUILDER_IMAGE} AS builder
 
 ARG TARGETPLATFORM
 ARG USE_PRECOMPILED=false
+ARG RUSTSHARE_SERVER_SHA256_AMD64
+ARG RUSTSHARE_SERVER_SHA256_ARM64
 WORKDIR /app
 
 # Install build dependencies
@@ -72,10 +74,13 @@ ENV CARGO_NET_RETRY=10
 RUN mkdir -p target/release \
     && if [ "$USE_PRECOMPILED" = "true" ]; then \
         case "$TARGETPLATFORM" in \
-            "linux/amd64") cp rustshare-server-x86_64-unknown-linux-gnu target/release/rustshare-server ;; \
-            "linux/arm64") cp rustshare-server-aarch64-unknown-linux-gnu target/release/rustshare-server ;; \
+            "linux/amd64") binary=rustshare-server-x86_64-unknown-linux-gnu; expected="$RUSTSHARE_SERVER_SHA256_AMD64" ;; \
+            "linux/arm64") binary=rustshare-server-aarch64-unknown-linux-gnu; expected="$RUSTSHARE_SERVER_SHA256_ARM64" ;; \
             *) echo "Unsupported target platform for precompiled: $TARGETPLATFORM" >&2; exit 1 ;; \
         esac; \
+        test -n "$expected" || { echo "Missing SHA-256 for precompiled binary on $TARGETPLATFORM" >&2; exit 1; }; \
+        printf '%s  %s\n' "$expected" "$binary" | sha256sum --check --strict - || exit 1; \
+        cp "$binary" target/release/rustshare-server; \
         chmod +x target/release/rustshare-server; \
     else \
         SWAGGER_UI_DOWNLOAD_URL=http://127.0.0.1:9/swagger-ui.zip cargo build --locked --release --bin rustshare-server; \
