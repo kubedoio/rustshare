@@ -67,13 +67,19 @@ def violations(name, text, exceptions=None):
                     yield f"{number}: npm rebuild requires an exact package-specific reason"
                 elif install:
                     args = npm_args[:subcommand_index] + npm_args[subcommand_index + 1:]
-                    script_flag = next((index for index, flag in enumerate(args)
-                                        if flag == "--ignore-scripts" or flag.startswith("--ignore-scripts=")), None)
-                    scripts_disabled = (script_flag is not None
-                                        and args[script_flag] != "--ignore-scripts=false"
-                                        and not any(flag.startswith("--no-ignore-scripts") for flag in args)
-                                        and not (args[script_flag] == "--ignore-scripts"
-                                                 and args[script_flag + 1:script_flag + 2] == ["false"]))
+                    has_scripts_disabled = any(
+                        flag == "--ignore-scripts" or flag == "--ignore-scripts=true"
+                        for flag in args
+                    )
+                    overrides = any(
+                        flag.startswith("--no-ignore-scripts")
+                        or flag == "--ignore-scripts=false"
+                        for flag in args
+                    ) or any(
+                        flag == "--ignore-scripts" and args[index + 1:index + 2] == ["false"]
+                        for index, flag in enumerate(args)
+                    )
+                    scripts_disabled = has_scripts_disabled and not overrides
                     if not scripts_disabled or subcommand != "ci":
                         yield f"{number}: use npm ci --ignore-scripts or a reviewed package rebuild"
 
