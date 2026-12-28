@@ -117,21 +117,19 @@ pub fn validate_machine_secrets() -> Vec<String> {
             ));
         }
     }
-    let alias = std::env::var("AWS_SECRET_ACCESS_KEY").ok().as_deref()
-        == std::env::var("RUSTFS_ROOT_PASSWORD").ok().as_deref();
-    if alias {
-        inputs.retain(|(name, _, _)| *name != "AWS_SECRET_ACCESS_KEY");
-    }
     let refs: Vec<_> = inputs
         .iter()
         .map(|(name, policy, value)| (*name, *policy, value.as_str()))
         .collect();
-    errors.extend(
-        violations(&refs)
-            .into_iter()
-            .map(|(name, reason)| format!("{name}: {}", describe(reason))),
-    );
+    errors.extend(validate_configured_secrets(&refs));
     errors
+}
+
+fn validate_configured_secrets(inputs: &[(&'static str, SecretPolicy, &str)]) -> Vec<String> {
+    violations(inputs)
+        .into_iter()
+        .map(|(name, reason)| format!("{name}: {}", describe(reason)))
+        .collect()
 }
 
 fn describe(reason: SecretViolation) -> &'static str {
@@ -172,5 +170,21 @@ mod tests {
         ];
         let result = validate_worker_secret(token, &inputs);
         assert_eq!(result, Err("RUSTSHARE_MEMORY_WORKER_SECRET: reused"));
+    }
+
+    #[test]
+    fn rustfs_alias_does_not_hide_aws_reuse_with_server_tokens() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let errors = validate_configured_secrets(&[
+            ("JWT_SECRET", SecretPolicy::Token, token),
+            ("AWS_SECRET_ACCESS_KEY", SecretPolicy::Token, token),
+        ]);
+        assert_eq!(
+            errors,
+            vec![
+                "JWT_SECRET: duplicates another configured machine secret",
+                "AWS_SECRET_ACCESS_KEY: duplicates another configured machine secret",
+            ]
+        );
     }
 }
