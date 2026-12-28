@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 - Validate production machine secrets at startup and in pre-flight, with value-free errors, a shared Rust/Python policy, and fail-fast Compose requirements.
+- Validate alpha Buzz key aliases and external-relay credentials in pre-flight, and generate the memory-worker token when external execution mode is enabled.
 
 - Enforce HTTPS for desktop and sync-engine server URLs, allowing loopback HTTP for development and requiring `--allow-insecure-http` with a warning for non-loopback HTTP.
 - **Upgrade note:** IMAP and SMTP now verify certificate chains and hostnames by default. Deployments relying on invalid or hostname-mismatched certificates for internal mail servers must explicitly set `RUSTSHARE_MAIL_TLS_ACCEPT_INVALID_CERTS=true` in addition to `RUSTSHARE_ALLOW_INTERNAL_MAIL_SERVERS=true`; only internal/private resolved addresses can use relaxed verification. Prefer a trusted private CA.
