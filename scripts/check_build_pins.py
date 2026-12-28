@@ -72,29 +72,91 @@ def shell_segments(command):
     yield command[start:]
 
 
-def executes_downloaded_script(segments, line):
-    if re.search(
-        r"\b(?:curl|wget)\b[^;&|]*\|\s*\(?\s*(?:(?:sudo|env|nohup|command|busybox)\s+|timeout\s+\S+\s+)?(?:/\S*/)?(?:sh|bash)\b",
-        line,
-    ):
-        return True
-    if re.search(r"\b(?:sh|bash)\b[^;&|]*<\(\s*(?:curl|wget)\b", line):
-        return True
+def executes_downloaded_script(line):
     outputs = set()
-    for segment in segments:
-        try:
-            tokens = shlex.split(segment, comments=True)
-        except ValueError:
-            continue
-        if any(os.path.basename(token) in {"curl", "wget"} for token in tokens):
-            for index, token in enumerate(tokens[:-1]):
-                if token in {"-o", "-O", "--output", "--output-document"}:
-                    outputs.add(tokens[index + 1])
-                elif token.startswith("--output=") or token.startswith("--output-document="):
-                    outputs.add(token.split("=", 1)[1])
-        if outputs and is_shell_invocation(segment) and outputs.intersection(tokens):
+    pipeline = []
+    current = []
+    groups = []
+    quote = None
+    escaped = False
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if escaped:
+            current.append(char)
+            escaped = False
+        elif char == "\\" and quote != "'":
+            current.append(char)
+            escaped = True
+        elif quote:
+            current.append(char)
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+            current.append(char)
+        elif char in "|;&":
+            if current:
+                pipeline.append("".join(current).strip())
+                current = []
+            if char == "|" and (index + 1 == len(line) or line[index + 1] != "|"):
+                pass
+            else:
+                if pipeline:
+                    groups.append(pipeline)
+                    pipeline = []
+                if index + 1 < len(line) and line[index + 1] == char:
+                    index += 1
+        else:
+            current.append(char)
+        index += 1
+    if current:
+        pipeline.append("".join(current).strip())
+    if pipeline:
+        groups.append(pipeline)
+
+    for group in groups:
+        commands = []
+        downloaded = False
+        for segment in group:
+            try:
+                tokens = shlex.split(segment, comments=True)
+            except ValueError:
+                continue
+            commands.append((segment, tokens))
+            if any(os.path.basename(token) in {"curl", "wget"} or re.match(r"<\((?:/\S*/)?(?:curl|wget)\b", token) for token in tokens):
+                downloaded = True
+                for index, token in enumerate(tokens[:-1]):
+                    if token in {"-o", "-O", "--output", "--output-document"}:
+                        outputs.add(tokens[index + 1])
+                    elif token.startswith("--output=") or token.startswith("--output-document="):
+                        outputs.add(token.split("=", 1)[1])
+        if (downloaded or outputs.intersection(token for _, tokens in commands for token in tokens)) and len(commands) > 1 and any(is_shell_invocation(segment) for segment, _ in commands[1:]):
             return True
+        if downloaded and any(is_shell_invocation(segment) and any(token.startswith("<(") for token in tokens) for segment, tokens in commands):
+            return True
+        for segment, tokens in commands:
+            if not outputs.intersection(tokens):
+                continue
+            if is_shell_invocation(segment) or invokes_downloaded_path(tokens, outputs):
+                return True
     return False
+
+
+def invokes_downloaded_path(tokens, outputs):
+    while tokens and os.path.basename(tokens[0]) in {"sudo", "env", "nohup", "command", "busybox", "nice", "time", "timeout"}:
+        wrapper = os.path.basename(tokens.pop(0))
+        while tokens and tokens[0].startswith("-"):
+            option = tokens.pop(0).split("=", 1)[0]
+            if wrapper == "sudo" and option in {"-u", "--user", "-g", "--group", "-p", "--prompt"} and tokens:
+                tokens.pop(0)
+        if wrapper == "timeout" and tokens:
+            tokens.pop(0)
+        if wrapper == "env":
+            while tokens and "=" in tokens[0]:
+                tokens.pop(0)
+    return bool(tokens and (tokens[0] in outputs or tokens[0] in {".", "source"} and len(tokens) > 1 and tokens[1] in outputs
+                            or os.path.basename(tokens[0]) in {"python", "python3", "node", "perl", "ruby"} and len(tokens) > 1 and tokens[1] in outputs))
 
 
 def is_shell_invocation(command):
@@ -104,8 +166,8 @@ def is_shell_invocation(command):
         return False
     if tokens and tokens[0].upper() == "RUN":
         tokens.pop(0)
-    if tokens and tokens[0].startswith("("):
-        tokens[0] = tokens[0].lstrip("(")
+    if tokens:
+        tokens[0] = tokens[0].lstrip("(").rstrip(")")
     while tokens and os.path.basename(tokens[0]) in {"sudo", "env", "nohup", "command", "busybox", "nice", "time", "timeout"}:
         wrapper = os.path.basename(tokens.pop(0))
         while tokens and tokens[0].startswith("-"):
@@ -253,7 +315,9 @@ def violations(name, text, exceptions=None):
         shell_line = shell_without_comment(line)
         segments = list(shell_segments(shell_line))
         docker_run = docker and re.match(r"RUN(?:\s|$)", line, re.I)
-        if docker_run and executes_downloaded_script(segments, shell_line):
+        if docker_run and "<<" in line:
+            yield f"{number}: Docker RUN heredocs are not permitted in build instructions"
+        if docker_run and executes_downloaded_script(shell_line):
             yield f"{number}: downloaded shell scripts are not permitted in build instructions"
         for command in segments:
             if re.search(r"\bcargo\s+(?:\+\S+\s+)?build\b", command):

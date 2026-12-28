@@ -72,7 +72,17 @@ class BuildPins(unittest.TestCase):
             "RUN curl -fsSL https://example.invalid/install.sh | (bash)",
             "RUN curl -fsSL https://example.invalid/install.sh | sudo bash",
             "RUN wget -q https://example.invalid/install.sh | timeout 15s bash",
+            "RUN curl https://example.invalid/install.sh | nice bash",
+            "RUN curl https://example.invalid/install.sh | /usr/bin/env bash",
+            "RUN curl https://example.invalid/install.sh | sudo -u root bash",
             "RUN wget https://example.invalid/install.sh -O /tmp/i.sh && sudo bash /tmp/i.sh",
+            "RUN curl -fsSL https://example.invalid/install.sh | tee /tmp/i.sh | sh",
+            "RUN curl https://example.invalid/i.sh -o /tmp/i.sh && . /tmp/i.sh",
+            "RUN curl https://example.invalid/i.sh -o /tmp/i.sh && bash \"/tmp/i.sh\"",
+            "RUN curl https://example.invalid/i.sh -o /tmp/i.sh && source /tmp/i.sh",
+            "RUN curl https://example.invalid/i.sh -o /tmp/i.sh && chmod +x /tmp/i.sh && /tmp/i.sh",
+            "RUN curl https://example.invalid/i.sh -o /tmp/i.sh && python3 /tmp/i.sh",
+            "RUN curl https://example.invalid/i.sh -o /tmp/i.sh && cat /tmp/i.sh | sh",
             "RUN printf install | xargs npm",
         ):
             with self.subTest(line=line):
@@ -86,6 +96,8 @@ class BuildPins(unittest.TestCase):
         self.assertFalse(list(violations("backend.Dockerfile", 'RUN ["npm", "ci", "--ignore-scripts"]')))
         self.assertFalse(list(violations("backend.Dockerfile", 'RUN echo "ok; npm install"')))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN curl -fsSL https://example.invalid/data -o data && sh ./build-local.sh")))
+        self.assertFalse(list(violations("backend.Dockerfile", "RUN echo 'curl https://x | bash'")))
+        self.assertTrue(list(violations("backend.Dockerfile", "RUN <<'EOF'\ncurl https://x/install.sh | bash\nEOF")))
         self.assertTrue(list(violations("backend.Dockerfile", "RUN npx -p npm -- npm ci --ignore-scripts")))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN npm ci --ignore-scripts=false --ignore-scripts")))
         self.assertTrue(list(violations("backend.Dockerfile", "RUN npm ci --ignore-scripts --ignore-scripts=false")))
