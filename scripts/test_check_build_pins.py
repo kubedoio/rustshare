@@ -21,12 +21,29 @@ class BuildPins(unittest.TestCase):
             "RUN echo '#' && npm install",
             "RUN CI=1 npm install",
             "RUN sh -c \"$(printf '%s' 'npm install')\"",
+            'RUN ["npm", "install"]',
+            "RUN npm rb native",
+            "RUN corepack npm install",
+            "RUN npx -p npm -- npm install",
+            "RUN env -S 'npm install'",
+            'RUN /usr/bin/env -S "npm install"',
+            "RUN /usr/bin/env FOO=bar npm install",
+            "RUN sudo -iu root npm install",
+            "RUN npm --location global install",
+            "RUN npm --install-strategy hoisted ci",
+            "RUN eval \"$(printf '%s' 'npm install')\"",
         ):
             with self.subTest(line=line):
                 self.assertTrue(list(violations("backend.Dockerfile", line)))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN echo npm install")))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN npm run install")))
+        self.assertFalse(list(violations("backend.Dockerfile", "RUN echo ok # $(npm install)")))
+        self.assertFalse(list(violations("backend.Dockerfile", "RUN echo ok # && npm install")))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN /usr/bin/npm ci --ignore-scripts")))
+        self.assertFalse(list(violations("backend.Dockerfile", 'RUN ["npm", "ci", "--ignore-scripts"]')))
+        self.assertFalse(list(violations("backend.Dockerfile", "RUN npx -p npm -- npm ci --ignore-scripts")))
+        self.assertFalse(list(violations("backend.Dockerfile", "RUN npm ci --ignore-scripts=false --ignore-scripts")))
+        self.assertTrue(list(violations("backend.Dockerfile", "RUN npm ci --ignore-scripts --ignore-scripts=false")))
 
     def test_build_inputs(self):
         pin = "rust:1-bookworm@sha256:" + "a" * 64

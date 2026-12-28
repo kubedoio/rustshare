@@ -12,10 +12,33 @@ PIN = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
 NPM_COMMAND = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 
 
+def shell_without_comment(command):
+    quote = None
+    escaped = False
+    for index, char in enumerate(command):
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+        elif char == "#":
+            return command[:index]
+    return command
+
+
 def npm_invocations(command):
     """Return npm command tokens from simple shell statements and substitutions."""
+    command = shell_without_comment(command)
     try:
-        tokens = shlex.split(command, comments=True)
+        docker_run = re.match(r"\s*RUN\s+(\[.*\])\s*$", command)
+        tokens = json.loads(docker_run[1]) if docker_run else shlex.split(command, comments=True)
+        if not isinstance(tokens, list) or not all(isinstance(token, str) for token in tokens):
+            yield None
+            return
     except ValueError:
         yield None
         return
@@ -25,27 +48,41 @@ def npm_invocations(command):
         tokens[0] = tokens[0].lstrip("{(")
     while tokens and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tokens[0]):
         tokens.pop(0)
-    while tokens and os.path.basename(tokens[0]) in {"env", "command", "exec", "sudo", "nice", "npx", "eval"}:
+    while tokens and os.path.basename(tokens[0]) in {"env", "command", "exec", "sudo", "nice", "npx", "eval", "corepack"}:
         wrapper = tokens.pop(0)
+        wrapper_name = os.path.basename(wrapper)
         option_values = {"-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt",
                          "-C", "--close-from", "-T", "--command-timeout", "-R", "--chroot",
                          "-D", "--chdir", "-r", "--role", "-t", "--type", "-n", "--adjustment",
                          "--package", "-c", "--call"}
-        if os.path.basename(wrapper) == "npx":
+        if wrapper_name == "env" and tokens and tokens[0] in {"-S", "--split-string"}:
+            if len(tokens) > 1:
+                yield from npm_invocations(tokens[1])
+            return
+        if wrapper_name == "env" and tokens and tokens[0].startswith("--split-string="):
+            yield from npm_invocations(tokens[0].split("=", 1)[1])
+            return
+        if wrapper_name == "npx":
             call_index = next((index for index, value in enumerate(tokens)
                                if value in {"-c", "--call"}), None)
             if call_index is not None and call_index + 1 < len(tokens):
                 yield from npm_invocations(tokens[call_index + 1])
                 return
-        if os.path.basename(wrapper) == "eval":
-            yield from npm_invocations(" ".join(tokens))
+        if wrapper_name == "eval":
+            yield None
             return
         while tokens and tokens[0].startswith("-"):
             raw_option = tokens.pop(0)
             option = raw_option.split("=", 1)[0]
             if "=" not in raw_option and option in option_values and tokens:
                 tokens.pop(0)
-        if wrapper == "env":
+            if wrapper_name == "sudo" and len(raw_option) > 2 and raw_option.startswith("-") and not raw_option.startswith("--"):
+                short = raw_option[1:]
+                value_option = next((index for index, flag in enumerate(short)
+                                     if flag in {"u", "g", "h", "p", "C", "T", "R", "D", "r", "t"}), None)
+                if value_option is not None and value_option == len(short) - 1 and tokens:
+                    tokens.pop(0)
+        if wrapper_name == "env":
             while tokens and "=" in tokens[0] and not tokens[0].startswith("="):
                 tokens.pop(0)
     if tokens and os.path.basename(tokens[0]) in {"sh", "bash", "dash"}:
@@ -92,7 +129,7 @@ def violations(name, text, exceptions=None):
                 image = line.partition(":")[2].strip().strip("\"'")
         if image is not None and not PIN.fullmatch(image):
             yield f"{number}: pin image by digest"
-        for command in re.split(r"[;&|]", line):
+        for command in re.split(r"[;&|]", shell_without_comment(line)):
             if re.search(r"\bcargo\s+(?:\+\S+\s+)?build\b", command):
                 try:
                     cargo_flags = shlex.split(command, comments=True)
@@ -118,7 +155,8 @@ def violations(name, text, exceptions=None):
                     subcommand_index = None
                     option_values = {"--prefix", "-C", "--workspace", "-w", "--registry", "--cache",
                                      "--userconfig", "--globalconfig", "--loglevel", "--tag", "--otp",
-                                     "--fetch-retries", "--script-shell", "--scope", "--before"}
+                                     "--fetch-retries", "--script-shell", "--scope", "--before", "--location",
+                                     "--install-strategy", "--install-links", "--workspaces-update", "--save-prefix"}
                     index = 0
                     while index < len(npm_args):
                         value = npm_args[index]
@@ -129,7 +167,7 @@ def violations(name, text, exceptions=None):
                                                  "ci", "clean-install", "ic", "install-clean",
                                                  "i", "in", "ins", "inst", "insta", "instal",
                                                  "install", "add", "install-ci-test", "it",
-                                                 "install-test", "rebuild",
+                                                 "install-test", "rebuild", "rb", "rbn",
                                          }:
                             subcommand_index = index
                         break
@@ -141,7 +179,7 @@ def violations(name, text, exceptions=None):
                         "inst", "insta", "instal", "install", "add", "install-ci-test",
                         "it", "install-test",
                     }
-                    rebuild = subcommand == "rebuild"
+                    rebuild = subcommand in {"rebuild", "rb", "rbn"}
                     if rebuild:
                         package = [value for index, value in enumerate(npm_args)
                                    if index != subcommand_index and not value.startswith("-")]
@@ -152,19 +190,22 @@ def violations(name, text, exceptions=None):
                     elif install:
                         args = [value for index, value in enumerate(npm_args)
                                 if index != subcommand_index]
-                        has_scripts_disabled = any(
-                            flag == "--ignore-scripts" or flag == "--ignore-scripts=true"
-                            for flag in args
-                        )
-                        overrides = any(
-                            flag.startswith("--no-ignore-scripts")
-                            or flag == "--ignore-scripts=false"
-                            for flag in args
-                        ) or any(
-                            flag == "--ignore-scripts" and args[index + 1:index + 2] == ["false"]
-                            for index, flag in enumerate(args)
-                        )
-                        scripts_disabled = has_scripts_disabled and not overrides
+                        scripts_disabled = None
+                        index = 0
+                        while index < len(args):
+                            flag = args[index]
+                            if flag.startswith("--no-ignore-scripts"):
+                                scripts_disabled = False
+                            elif flag.startswith("--ignore-scripts="):
+                                scripts_disabled = flag.split("=", 1)[1].casefold() == "true"
+                            elif flag == "--ignore-scripts":
+                                value = args[index + 1:index + 2]
+                                if value and value[0].casefold() in {"true", "false"}:
+                                    scripts_disabled = value[0].casefold() == "true"
+                                    index += 1
+                                else:
+                                    scripts_disabled = True
+                            index += 1
                         if not scripts_disabled or subcommand != "ci":
                             yield f"{number}: use npm ci --ignore-scripts or a reviewed package rebuild"
 
