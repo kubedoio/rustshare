@@ -8,7 +8,8 @@ class BuildPins(unittest.TestCase):
         pin = "rust:1-bookworm@sha256:" + "a" * 64
         for line in ["FROM rust:1", "ARG RUST_BUILDER_IMAGE=rust:1",
                      "FROM ${UNKNOWN}", "RUN npm install", "RUN npm ci",
-                     "RUN cargo build --release # --locked",
+                     "RUN cargo build --release # --locked", "cargo build -- --locked",
+                     "RUN npm ci -- --ignore-scripts", "RUN npm rebuild native",
                      "cargo build && cargo build --locked", "cargo build --locked=false"]:
             with self.subTest(line=line):
                 self.assertTrue(list(violations("backend.Dockerfile", line)))
@@ -17,3 +18,12 @@ class BuildPins(unittest.TestCase):
 FROM ${{RUST_BUILDER_IMAGE}} AS builder
 RUN npm ci --ignore-scripts && cargo build --release --locked
 FROM {pin}""")))
+
+    def test_only_named_rebuild_with_reason_is_allowed(self):
+        exceptions = {"backend.Dockerfile": {"native": "native binding needs compilation"}}
+        line = "RUN npm rebuild native"
+        self.assertFalse(list(violations("backend.Dockerfile", line, exceptions)))
+        self.assertTrue(list(violations("other.Dockerfile", line, exceptions)))
+        self.assertTrue(list(violations("backend.Dockerfile", line + " other", exceptions)))
+        exceptions["backend.Dockerfile"]["native"] = " "
+        self.assertTrue(list(violations("backend.Dockerfile", line, exceptions)))

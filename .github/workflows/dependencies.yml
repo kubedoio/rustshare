@@ -29,17 +29,21 @@ jobs:
         with:
           persist-credentials: false
       - name: Propose same-tag builder digest updates
+        id: refresh
         run: |
           bash scripts/refresh-builder-digests.sh
           git diff > "$RUNNER_TEMP/builder-digests.patch"
-          git diff --exit-code
+          if ! git diff --quiet; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "Builder updates available in the builder-digests artifact." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Save proposed digest changes
-        if: failure()
+        if: steps.refresh.outputs.changed == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: builder-digests
           path: ${{ runner.temp }}/builder-digests.patch
-          if-no-files-found: ignore
+          if-no-files-found: error
 
   check-frontend-dependencies:
     name: Check Frontend Dependencies
