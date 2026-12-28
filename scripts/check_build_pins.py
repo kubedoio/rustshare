@@ -6,6 +6,7 @@ import shlex
 import sys
 import unittest
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
@@ -115,6 +116,16 @@ def executes_downloaded_script(line):
     if pipeline:
         groups.append(pipeline)
 
+    for segment in shell_segments(line):
+        try:
+            tokens = shlex.split(segment, comments=True)
+        except ValueError:
+            continue
+        for index, token in enumerate(tokens[:-2]):
+            if os.path.basename(token) == "env" and tokens[index + 1] in {"-S", "--split-string"}:
+                if executes_downloaded_script(tokens[index + 2]):
+                    return True
+
     for group in groups:
         commands = []
         downloaded = False
@@ -123,36 +134,65 @@ def executes_downloaded_script(line):
                 tokens = shlex.split(segment, comments=True)
             except ValueError:
                 continue
+            env_index = 1 if tokens and tokens[0].upper() == "RUN" else 0
+            if len(tokens) > env_index and os.path.basename(tokens[env_index]) == "env":
+                split = next((index for index, token in enumerate(tokens[:-1]) if token in {"-S", "--split-string"}), None)
+                if split is not None:
+                    nested = tokens[split + 1]
+                    if executes_downloaded_script(nested):
+                        return True
+                    try:
+                        tokens = shlex.split(nested, comments=True)
+                    except ValueError:
+                        continue
+                    segment = shlex.join(tokens)
             commands.append((segment, tokens))
             command = command_executable(tokens)
             if command in {"curl", "wget"} or any(re.match(r"<\((?:/\S*/)?(?:curl|wget)\b", token) for token in tokens):
                 downloaded = True
                 for index, token in enumerate(tokens):
-                    if token in {"-o", "-O", "--output", "--output-document", ">", ">>"}:
+                    if token in {"-o", "--output", "--output-document", ">", ">>"}:
                         if index + 1 < len(tokens):
-                            outputs.add(tokens[index + 1])
+                            outputs.add(normalize_output_path(tokens[index + 1]))
+                    elif token == "-O" and command == "curl" and index + 1 < len(tokens):
+                        outputs.add(normalize_output_path(Path(urlparse(tokens[index + 1]).path).name))
+                    elif token in {"-O", "--output-document"} and index + 1 < len(tokens):
+                        outputs.add(normalize_output_path(tokens[index + 1]))
                     elif token.startswith("--output=") or token.startswith("--output-document="):
-                        outputs.add(token.split("=", 1)[1])
+                        outputs.add(normalize_output_path(token.split("=", 1)[1]))
                     elif token.startswith(">") and len(token) > 1:
-                        outputs.add(token.lstrip(">"))
+                        outputs.add(normalize_output_path(token.lstrip(">")))
                     elif token.startswith(("-o", "-O")) and len(token) > 2:
-                        outputs.add(token[2:].lstrip("="))
+                        outputs.add(normalize_output_path(token[2:].lstrip("=")))
+                if command == "wget" and not any(token in {"-O", "--output-document"} or token.startswith("--output-document=") for token in tokens):
+                    outputs.update(normalize_output_path(Path(urlparse(token).path).name) for token in tokens if token.startswith(("http://", "https://")))
             if command == "dd":
-                outputs.update(token.split("=", 1)[1] for token in tokens[1:] if token.startswith("of="))
+                outputs.update(normalize_output_path(token.split("=", 1)[1]) for token in tokens[1:] if token.startswith("of="))
             elif command == "tee":
-                outputs.update(token for token in tokens[1:] if not token.startswith("-"))
-        if (downloaded or outputs.intersection(token for _, tokens in commands for token in tokens)) and len(commands) > 1 and any(is_script_interpreter(segment) for segment, _ in commands[1:]):
+                outputs.update(normalize_output_path(token) for token in tokens[1:] if not token.startswith("-"))
+        if (downloaded or outputs.intersection(normalize_output_path(token) for _, tokens in commands for token in tokens)) and len(commands) > 1 and any(is_script_interpreter(segment) for segment, _ in commands[1:]):
             return True
         if downloaded and any(is_shell_invocation(segment) and any(token.startswith("<(") for token in tokens) for segment, tokens in commands):
             return True
         for segment, tokens in commands:
-            if not outputs.intersection(tokens) and not any(output in segment for output in outputs):
+            if not outputs.intersection(normalize_output_path(token) for token in tokens) and not any(output in segment for output in outputs):
                 continue
             if is_shell_invocation(segment) or invokes_downloaded_path(tokens, outputs):
                 return True
-            if tokens and os.path.basename(tokens[0]) in {"cp", "mv", "install"} and len(tokens) > 1:
-                outputs.add(tokens[-1])
+            if command_executable(tokens) in {"cp", "mv", "install", "ln"} and len(tokens) > 1:
+                outputs.add(normalize_output_path(tokens[-1]))
+            if ">" in tokens or any(token.startswith(">") and len(token) > 1 for token in tokens):
+                redirect = next((token.lstrip(">") for token in tokens if token.startswith(">") and len(token) > 1), None)
+                if redirect is None:
+                    redirect_index = tokens.index(">")
+                    redirect = tokens[redirect_index + 1] if redirect_index + 1 < len(tokens) else None
+                if redirect:
+                    outputs.add(normalize_output_path(redirect))
     return False
+
+
+def normalize_output_path(path):
+    return os.path.normpath(path) if path and path != "-" and not path.startswith(("http://", "https://")) else path
 
 
 def command_executable(tokens):
@@ -165,8 +205,8 @@ def command_executable(tokens):
     while tokens and os.path.basename(tokens[0]) in wrappers:
         wrapper = os.path.basename(tokens.pop(0))
         while tokens and tokens[0].startswith("-"):
-            option = tokens.pop(0).split("=", 1)[0]
-            if wrapper == "sudo" and option in {"-u", "--user", "-g", "--group", "-p", "--prompt"} and tokens:
+            option = tokens.pop(0)
+            if wrapper == "sudo" and sudo_option_takes_value(option) and tokens:
                 tokens.pop(0)
         if wrapper == "timeout" and tokens:
             tokens.pop(0)
@@ -180,16 +220,24 @@ def invokes_downloaded_path(tokens, outputs):
     while tokens and os.path.basename(tokens[0]) in {"sudo", "env", "nohup", "command", "exec", "busybox", "nice", "time", "timeout"}:
         wrapper = os.path.basename(tokens.pop(0))
         while tokens and tokens[0].startswith("-"):
-            option = tokens.pop(0).split("=", 1)[0]
-            if wrapper == "sudo" and option in {"-u", "--user", "-g", "--group", "-p", "--prompt"} and tokens:
+            option = tokens.pop(0)
+            if wrapper == "sudo" and sudo_option_takes_value(option) and tokens:
                 tokens.pop(0)
         if wrapper == "timeout" and tokens:
             tokens.pop(0)
         if wrapper == "env":
             while tokens and "=" in tokens[0]:
                 tokens.pop(0)
-    return bool(tokens and (tokens[0] in outputs or tokens[0] in {".", "source"} and len(tokens) > 1 and tokens[1] in outputs
-                            or os.path.basename(tokens[0]) in {"python", "python3", "node", "perl", "ruby", "zsh"} and len(tokens) > 1 and tokens[1] in outputs))
+    return bool(tokens and (normalize_output_path(tokens[0]) in outputs or tokens[0] in {".", "source"} and len(tokens) > 1 and normalize_output_path(tokens[1]) in outputs
+                            or os.path.basename(tokens[0]) in {"python", "python3", "node", "perl", "ruby", "zsh"} and len(tokens) > 1 and normalize_output_path(tokens[1]) in outputs))
+
+
+def sudo_option_takes_value(option):
+    if option in {"-u", "--user", "-g", "--group", "-p", "--prompt"}:
+        return True
+    if option.startswith("--"):
+        return False
+    return option.startswith("-") and any(letter in option[1:] for letter in "ugp") and option[-1] in "ugp"
 
 
 def is_script_interpreter(command):
@@ -218,8 +266,8 @@ def is_shell_invocation(command):
     while tokens and os.path.basename(tokens[0]) in {"sudo", "env", "nohup", "command", "busybox", "nice", "time", "timeout"}:
         wrapper = os.path.basename(tokens.pop(0))
         while tokens and tokens[0].startswith("-"):
-            option = tokens.pop(0).split("=", 1)[0]
-            if wrapper == "sudo" and option in {"-u", "--user", "-g", "--group", "-p", "--prompt"} and tokens:
+            option = tokens.pop(0)
+            if wrapper == "sudo" and sudo_option_takes_value(option) and tokens:
                 tokens.pop(0)
         if wrapper == "timeout" and tokens:
             tokens.pop(0)
