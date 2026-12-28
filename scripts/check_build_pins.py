@@ -53,11 +53,20 @@ def violations(name, text, exceptions=None):
                 separator = flags.index("--", npm_index + 1) if "--" in flags[npm_index + 1:] else len(flags)
                 npm_args = flags[npm_index + 1:separator]
                 subcommand_index = next((index for index, value in enumerate(npm_args)
-                                         if value in {"ci", "i", "install", "add", "rebuild"}), None)
+                                         if value in {
+                                             "ci", "clean-install", "ic", "install-clean",
+                                             "i", "in", "ins", "inst", "insta", "instal",
+                                             "install", "add", "install-ci-test", "it",
+                                             "install-test", "rebuild",
+                                         }), None)
                 if subcommand_index is None:
                     continue
                 subcommand = npm_args[subcommand_index]
-                install = subcommand in {"ci", "i", "install", "add"}
+                install = subcommand in {
+                    "ci", "clean-install", "ic", "install-clean", "i", "in", "ins",
+                    "inst", "insta", "instal", "install", "add", "install-ci-test",
+                    "it", "install-test",
+                }
                 rebuild = subcommand == "rebuild"
                 if rebuild:
                     package = [value for index, value in enumerate(npm_args)

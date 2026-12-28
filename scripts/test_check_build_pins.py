@@ -9,7 +9,7 @@ class BuildPins(unittest.TestCase):
         for line in ["FROM rust:1", "ARG RUST_BUILDER_IMAGE=rust:1",
                      "FROM ${UNKNOWN}", "RUN npm install", "RUN npm ci",
                      "RUN cargo build --release # --locked", "cargo build -- --locked",
-                     "RUN npm ci -- --ignore-scripts", "RUN npm ci --ignore-scripts=false", "RUN npm ci --ignore-scripts false", "RUN npm ci --ignore-scripts \"false\"", "RUN npm ci --ignore-scripts \'false\'", "RUN npm ci --ignore-scripts --no-ignore-scripts", "RUN npm ci --ignore-scripts --no-ignore-scripts=true", "RUN npm ci --ignore-scripts --ignore-scripts=false", "RUN npm ci --ignore-scripts=true --ignore-scripts=false", "RUN npm --ignore-scripts=false ci", "RUN npm --prefix frontend ci", "RUN npm --registry https://registry.npmjs.org ci", "RUN npm add package", "RUN npm rebuild native",
+                     "RUN npm ci -- --ignore-scripts", "RUN npm ci --ignore-scripts=false", "RUN npm ci --ignore-scripts false", "RUN npm ci --ignore-scripts \"false\"", "RUN npm ci --ignore-scripts \'false\'", "RUN npm ci --ignore-scripts --no-ignore-scripts", "RUN npm ci --ignore-scripts --no-ignore-scripts=true", "RUN npm ci --ignore-scripts --ignore-scripts=false", "RUN npm ci --ignore-scripts=true --ignore-scripts=false", "RUN npm --ignore-scripts=false ci", "RUN npm --prefix frontend ci", "RUN npm --registry https://registry.npmjs.org ci", "RUN npm ins", "RUN npm clean-install", "RUN npm install-ci-test", "RUN npm add package", "RUN npm rebuild native",
                      "cargo build && cargo build --locked", "cargo build --locked=false"]:
             with self.subTest(line=line):
                 self.assertTrue(list(violations("backend.Dockerfile", line)))
