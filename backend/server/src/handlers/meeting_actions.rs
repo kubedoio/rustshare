@@ -15,6 +15,8 @@ use crate::{
     AppState,
 };
 
+pub use crate::services::meeting_actions::ActionAssignee;
+
 #[derive(Debug, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateMeetingActionRequest {
@@ -50,12 +52,6 @@ pub struct UpdateMeetingActionRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub related_decision_id: Option<Option<Uuid>>,
-}
-
-#[derive(Debug, Serialize, utoipa::ToSchema, sqlx::FromRow)]
-pub struct ActionAssignee {
-    pub id: Uuid,
-    pub display_name: String,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -146,8 +142,9 @@ async fn validate_assignee(
     assignee: Option<Uuid>,
 ) -> Result<(), AppError> {
     if let Some(id) = assignee {
-        let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND tenant_id=$2 AND disabled_at IS NULL)")
-            .bind(id).bind(auth.tenant_id).fetch_one(&state.db_pool).await.map_err(|_|AppError::internal("Assignment validation failed"))?;
+        let exists = store::assignee_is_active(&state.db_pool, auth.tenant_id, id)
+            .await
+            .map_err(|_| AppError::internal("Assignment validation failed"))?;
         if !exists {
             return Err(AppError::bad_request("Assignee unavailable"));
         }
@@ -173,8 +170,9 @@ async fn view(
     row: MeetingAction,
 ) -> Result<MeetingActionView, AppError> {
     let assignee = if let Some(id) = row.assignee_id {
-        sqlx::query_as("SELECT id,COALESCE(NULLIF(display_name,''),username) AS display_name FROM users WHERE id=$1 AND tenant_id=$2 AND disabled_at IS NULL")
-            .bind(id).bind(auth.tenant_id).fetch_optional(&state.db_pool).await.map_err(|_|AppError::internal("Assignment lookup failed"))?
+        store::assignee(&state.db_pool, auth.tenant_id, id)
+            .await
+            .map_err(|_| AppError::internal("Assignment lookup failed"))?
     } else {
         None
     };
@@ -285,12 +283,8 @@ pub async fn action_assignees(
     Query(page): Query<PaginationQuery>,
 ) -> Result<Json<ActionAssigneePage>, AppError> {
     meeting(&state, &auth, id, true).await?;
-    let items=sqlx::query_as("SELECT id,COALESCE(NULLIF(display_name,''),username) AS display_name FROM users WHERE tenant_id=$1 AND disabled_at IS NULL ORDER BY id LIMIT $2 OFFSET $3")
-        .bind(auth.tenant_id).bind(page.limit()).bind(page.offset()).fetch_all(&state.db_pool).await.map_err(|_|AppError::internal("Assignee list unavailable"))?;
-    let total =
-        sqlx::query_scalar("SELECT count(*) FROM users WHERE tenant_id=$1 AND disabled_at IS NULL")
-            .bind(auth.tenant_id)
-            .fetch_one(&state.db_pool)
+    let (items, total) =
+        store::list_assignees(&state.db_pool, auth.tenant_id, page.limit(), page.offset())
             .await
             .map_err(|_| AppError::internal("Assignee list unavailable"))?;
     Ok(Json(ActionAssigneePage {
@@ -335,8 +329,9 @@ pub async fn create_meeting_action(
         super::meeting_decisions::authorize_decision(&state, &auth, decision).await?;
     }
     // Canonical relation is authoritative; copied sidecar provenance cannot create event authority.
-    let event_id=sqlx::query_scalar("SELECT event_id FROM calendar_event_meeting_links WHERE tenant_id=$1 AND meeting_folder_id=$2 AND state='ready'")
-        .bind(auth.tenant_id).bind(id).fetch_optional(&state.db_pool).await.map_err(|_|AppError::internal("Meeting provenance unavailable"))?;
+    let event_id = store::ready_calendar_event(&state.db_pool, auth.tenant_id, id)
+        .await
+        .map_err(|_| AppError::internal("Meeting provenance unavailable"))?;
     let mut tx = state
         .event_store
         .begin_transaction()

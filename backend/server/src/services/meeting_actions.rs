@@ -6,6 +6,12 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
+#[derive(Debug, Serialize, utoipa::ToSchema, sqlx::FromRow)]
+pub struct ActionAssignee {
+    pub id: Uuid,
+    pub display_name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionState {
@@ -53,6 +59,70 @@ pub enum ActionError {
     Database(#[from] sqlx::Error),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
+}
+
+pub async fn assignee_is_active(
+    pool: &PgPool,
+    tenant: Uuid,
+    id: Uuid,
+) -> Result<bool, ActionError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND tenant_id=$2 AND disabled_at IS NULL)",
+    )
+    .bind(id)
+    .bind(tenant)
+    .fetch_one(pool)
+    .await?)
+}
+
+pub async fn assignee(
+    pool: &PgPool,
+    tenant: Uuid,
+    id: Uuid,
+) -> Result<Option<ActionAssignee>, ActionError> {
+    Ok(sqlx::query_as(
+        "SELECT id,COALESCE(NULLIF(display_name,''),username) AS display_name FROM users WHERE id=$1 AND tenant_id=$2 AND disabled_at IS NULL",
+    )
+    .bind(id)
+    .bind(tenant)
+    .fetch_optional(pool)
+    .await?)
+}
+
+pub async fn list_assignees(
+    pool: &PgPool,
+    tenant: Uuid,
+    limit: i64,
+    offset: i64,
+) -> Result<(Vec<ActionAssignee>, i64), ActionError> {
+    let rows = sqlx::query_as(
+        "SELECT id,COALESCE(NULLIF(display_name,''),username) AS display_name FROM users WHERE tenant_id=$1 AND disabled_at IS NULL ORDER BY id LIMIT $2 OFFSET $3",
+    )
+    .bind(tenant)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await?;
+    let total =
+        sqlx::query_scalar("SELECT count(*) FROM users WHERE tenant_id=$1 AND disabled_at IS NULL")
+            .bind(tenant)
+            .fetch_one(pool)
+            .await?;
+    Ok((rows, total))
+}
+
+pub async fn ready_calendar_event(
+    pool: &PgPool,
+    tenant: Uuid,
+    meeting: Uuid,
+) -> Result<Option<Uuid>, ActionError> {
+    Ok(sqlx::query_scalar(
+        "SELECT event_id FROM calendar_event_meeting_links WHERE tenant_id=$1 AND meeting_folder_id=$2 AND state='ready'",
+    )
+    .bind(tenant)
+    .bind(meeting)
+    .fetch_optional(pool)
+    .await?)
 }
 
 pub async fn get(
