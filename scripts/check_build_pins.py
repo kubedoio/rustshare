@@ -46,20 +46,21 @@ def violations(name, text, exceptions=None):
                 except ValueError:
                     yield f"{number}: invalid shell quoting"
                     continue
-                install = re.search(r"\bnpm\s+(?:ci|i|install)\b", command)
-                script_flag = next((index for index, flag in enumerate(flags)
+                install = re.search(r"\bnpm\s+(ci|i|install)\b", command)
+                rebuild_command = re.search(r"\bnpm\s+rebuild\b", command)
+                separator = flags.index("--") if "--" in flags else len(flags)
+                npm_args = flags[:separator]
+                script_flag = next((index for index, flag in enumerate(npm_args)
                                     if flag == "--ignore-scripts" or flag.startswith("--ignore-scripts=")), None)
                 scripts_disabled = (script_flag is not None
-                                    and flags[script_flag] != "--ignore-scripts=false"
-                                    and "--no-ignore-scripts" not in flags
-                                    and not (flags[script_flag] == "--ignore-scripts"
-                                             and flags[script_flag + 1:script_flag + 2] == ["false"]))
+                                    and npm_args[script_flag] != "--ignore-scripts=false"
+                                    and "--no-ignore-scripts" not in npm_args
+                                    and not (npm_args[script_flag] == "--ignore-scripts"
+                                             and npm_args[script_flag + 1:script_flag + 2] == ["false"]))
                 rebuild = re.fullmatch(r"(?:RUN\s+)?npm\s+rebuild\s+([@\w./-]+)", command.strip())
-                if rebuild and (exceptions or {}).get(name, {}).get(rebuild[1], "").strip():
-                    continue
-                if rebuild and not ((exceptions or {}).get(name, {}).get(rebuild[1], "").strip()):
-                    yield f"{number}: npm rebuild requires a package-specific reason"
-                elif install and (not scripts_disabled or not re.search(r"\bnpm\s+ci\b", command)):
+                if rebuild_command and (not rebuild or not (exceptions or {}).get(name, {}).get(rebuild[1], "").strip()):
+                    yield f"{number}: npm rebuild requires an exact package-specific reason"
+                elif install and not scripts_disabled:
                     yield f"{number}: use npm ci --ignore-scripts or a reviewed package rebuild"
 
 

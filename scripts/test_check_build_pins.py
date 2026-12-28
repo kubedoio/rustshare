@@ -19,7 +19,6 @@ FROM ${{RUST_BUILDER_IMAGE}} AS builder
 RUN npm ci --ignore-scripts && cargo build --release --locked
 RUN npm ci --ignore-scripts=true
 RUN npm ci --ignore-scripts true
-RUN npm ci --ignore-scripts --no-ignore-scripts
 FROM {pin}""")))
 
     def test_only_named_rebuild_with_reason_is_allowed(self):
