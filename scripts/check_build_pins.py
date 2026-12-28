@@ -42,11 +42,13 @@ def violations(name, text, exceptions=None):
                 rebuild = re.fullmatch(r"(?:RUN\s+)?npm\s+rebuild\s+([@\w./-]+)", command.strip())
                 if rebuild and (exceptions or {}).get(name, {}).get(rebuild[1], "").strip():
                     continue
-                if (not re.search(r"\bnpm\s+ci\b", command)
-                    or "--ignore-scripts" not in flags
-                    or "--ignore-scripts=false" in flags
-                    or any(flag == "--ignore-scripts" and flags[index + 1:index + 2] == ["false"]
-                           for index, flag in enumerate(flags))):
+                script_flag = next((index for index, flag in enumerate(flags)
+                                    if flag == "--ignore-scripts" or flag.startswith("--ignore-scripts=")), None)
+                scripts_disabled = (script_flag is not None
+                                    and flags[script_flag] != "--ignore-scripts=false"
+                                    and not (flags[script_flag] == "--ignore-scripts"
+                                             and flags[script_flag + 1:script_flag + 2] == ["false"]))
+                if not re.search(r"\bnpm\s+ci\b", command) or not scripts_disabled:
                     yield f"{number}: use npm ci --ignore-scripts or a reviewed package rebuild"
 
 
