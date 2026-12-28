@@ -37,7 +37,7 @@ def violations(name, text, exceptions=None):
             yield f"{number}: pin image by digest"
         for command in re.split(r"[;&|]", line):
             if re.search(r"\bcargo\s+(?:\+\S+\s+)?build\b", command):
-                cargo_flags = command.split("--", maxsplit=1)[0].split()
+                cargo_flags = re.split(r"\s+--(?:\s|$)", command, maxsplit=1)[0].split()
                 if "--locked" not in cargo_flags:
                     yield f"{number}: cargo build requires --locked"
             if docker and re.search(r"\bnpm\s+(?:ci|i|install|rebuild)\b", command):
@@ -57,7 +57,9 @@ def violations(name, text, exceptions=None):
                 rebuild = re.fullmatch(r"(?:RUN\s+)?npm\s+rebuild\s+([@\w./-]+)", command.strip())
                 if rebuild and (exceptions or {}).get(name, {}).get(rebuild[1], "").strip():
                     continue
-                if install and not scripts_disabled:
+                if rebuild and not ((exceptions or {}).get(name, {}).get(rebuild[1], "").strip()):
+                    yield f"{number}: npm rebuild requires a package-specific reason"
+                elif install and (not scripts_disabled or not re.search(r"\bnpm\s+ci\b", command)):
                     yield f"{number}: use npm ci --ignore-scripts or a reviewed package rebuild"
 
 
