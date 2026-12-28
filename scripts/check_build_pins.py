@@ -19,16 +19,40 @@ def npm_invocations(command):
     except ValueError:
         yield None
         return
-    while tokens and tokens[0] in {"RUN", "if", "then", "do", "!"}:
+    while tokens and tokens[0] in {"RUN", "if", "then", "do", "!", "{", "("}:
         tokens.pop(0)
-    if tokens and tokens[0] in {"env", "command", "exec", "sudo"}:
+    if tokens and tokens[0].startswith(("{", "(")):
+        tokens[0] = tokens[0].lstrip("{(")
+    while tokens and os.path.basename(tokens[0]) in {"env", "command", "exec", "sudo", "nice", "npx"}:
+        wrapper = tokens.pop(0)
+        option_values = {"-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt",
+                         "-C", "--close-from", "-T", "--command-timeout", "-R", "--chroot",
+                         "-D", "--chdir", "-r", "--role", "-t", "--type", "-n", "--adjustment",
+                         "--package", "-c", "--call"}
+        if os.path.basename(wrapper) == "npx":
+            call_index = next((index for index, value in enumerate(tokens)
+                               if value in {"-c", "--call"}), None)
+            if call_index is not None and call_index + 1 < len(tokens):
+                yield from npm_invocations(tokens[call_index + 1])
+                return
+        while tokens and tokens[0].startswith("-"):
+            raw_option = tokens.pop(0)
+            option = raw_option.split("=", 1)[0]
+            if "=" not in raw_option and option in option_values and tokens:
+                tokens.pop(0)
+        if wrapper == "env":
+            while tokens and "=" in tokens[0] and not tokens[0].startswith("="):
+                tokens.pop(0)
+    if tokens and os.path.basename(tokens[0]) in {"sh", "bash", "dash"}:
         tokens.pop(0)
-    while tokens and ("=" in tokens[0] or tokens[0].startswith("-")):
-        tokens.pop(0)
+        command_index = next((index for index, value in enumerate(tokens)
+                              if value == "--command" or value == "-c" or
+                              (value.startswith("-") and not value.startswith("--") and "c" in value)), None)
+        if command_index is not None and command_index + 1 < len(tokens):
+            yield from npm_invocations(tokens[command_index + 1])
+        return
     if tokens and os.path.basename(tokens[0]) == "npm":
         yield tokens
-    elif len(tokens) > 2 and os.path.basename(tokens[0]) in {"sh", "bash", "dash"} and tokens[1] == "-c":
-        yield from npm_invocations(tokens[2])
     for match in NPM_COMMAND.finditer(command):
         nested = match[1] or match[2]
         yield from npm_invocations(nested)
@@ -39,7 +63,7 @@ def violations(name, text, exceptions=None):
     builders = {}
     container_indent = None
     for number, raw in enumerate(text.replace("\\\n", " ").splitlines(), 1):
-        line = raw.partition("#")[0].strip()
+        line = raw.strip()
         image = None
         if docker:
             arg = re.match(r"ARG\s+(\w+_BUILDER_IMAGE)(?:=(.*))?$", line, re.I)
@@ -61,7 +85,13 @@ def violations(name, text, exceptions=None):
             yield f"{number}: pin image by digest"
         for command in re.split(r"[;&|]", line):
             if re.search(r"\bcargo\s+(?:\+\S+\s+)?build\b", command):
-                cargo_flags = re.split(r"\s+--(?:\s|$)", command, maxsplit=1)[0].split()
+                try:
+                    cargo_flags = shlex.split(command, comments=True)
+                except ValueError:
+                    yield f"{number}: invalid shell quoting"
+                    continue
+                if "--" in cargo_flags:
+                    cargo_flags = cargo_flags[:cargo_flags.index("--")]
                 if "--locked" not in cargo_flags:
                     yield f"{number}: cargo build requires --locked"
             if docker and re.search(r"\bnpm\b", command):
@@ -75,7 +105,7 @@ def violations(name, text, exceptions=None):
                     npm_index = next(index for index, value in enumerate(flags)
                                      if os.path.basename(value) == "npm")
                     separator = flags.index("--", npm_index + 1) if "--" in flags[npm_index + 1:] else len(flags)
-                    npm_args = flags[npm_index + 1:separator]
+                    npm_args = [value.rstrip(")}") for value in flags[npm_index + 1:separator]]
                     subcommand_index = next((index for index, value in enumerate(npm_args)
                                              if value in {
                                                  "ci", "clean-install", "ic", "install-clean",

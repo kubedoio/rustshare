@@ -10,6 +10,15 @@ class BuildPins(unittest.TestCase):
             "RUN env PATH=/usr/bin /usr/bin/npm install",
             'RUN echo "$(npm install)"',
             "RUN sh -c 'npm install'",
+            "RUN (npm install)",
+            "RUN { npm install; }",
+            "RUN ( /usr/bin/npm install )",
+            "RUN sudo -u root npm install",
+            "RUN nice npm install",
+            "RUN bash -lc 'npm install'",
+            "RUN /usr/bin/env npm install",
+            "RUN npx --yes --package=npm npm install",
+            "RUN echo '#' && npm install",
         ):
             with self.subTest(line=line):
                 self.assertTrue(list(violations("backend.Dockerfile", line)))
