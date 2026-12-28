@@ -42,7 +42,9 @@ def violations(name, text, exceptions=None):
                 rebuild = re.fullmatch(r"(?:RUN\s+)?npm\s+rebuild\s+([@\w./-]+)", command.strip())
                 if rebuild and (exceptions or {}).get(name, {}).get(rebuild[1], "").strip():
                     continue
-                if not re.search(r"\bnpm\s+ci\b", command) or "--ignore-scripts" not in flags:
+                if (not re.search(r"\bnpm\s+ci\b", command)
+                    or "--ignore-scripts" not in flags
+                    or "--ignore-scripts=false" in flags):
                     yield f"{number}: use npm ci --ignore-scripts or a reviewed package rebuild"
 
 
