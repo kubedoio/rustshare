@@ -19,7 +19,7 @@ ENV SQLX_OFFLINE=true \
 RUN cargo build --release --locked -p rustshare-server --bin elembra-memory-worker
 
 # debian:bookworm-slim
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
