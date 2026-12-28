@@ -480,6 +480,12 @@ jobs:
       - name: Start clean bundled Chat deployment
         timeout-minutes: 90
         run: |
+          # Compose supplies the demo viewer name and email by default; give
+          # this disposable acceptance stack a password so bootstrap can seed
+          # the optional account without weakening the normal opt-in behavior.
+          cp .env.example .env
+          chmod 600 .env
+          printf 'RUSTSHARE_DEMO_VIEWER_PASSWORD=%s\n' "$(openssl rand -hex 32)" >> .env
           # Keep image build/pull and Compose startup failures bounded inside
           # the step so the diagnostic and cleanup steps always get a chance
           # to run when a registry or dependency stalls.
