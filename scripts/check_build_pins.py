@@ -124,19 +124,24 @@ def executes_downloaded_script(line):
             except ValueError:
                 continue
             commands.append((segment, tokens))
+            command = tokens[0].upper() if tokens and tokens[0].upper() == "RUN" else (os.path.basename(tokens[0]) if tokens else "")
             if any(os.path.basename(token) in {"curl", "wget"} or re.match(r"<\((?:/\S*/)?(?:curl|wget)\b", token) for token in tokens):
                 downloaded = True
                 for index, token in enumerate(tokens[:-1]):
-                    if token in {"-o", "-O", "--output", "--output-document"}:
+                    if token in {"-o", "-O", "--output", "--output-document", ">", ">>"}:
                         outputs.add(tokens[index + 1])
                     elif token.startswith("--output=") or token.startswith("--output-document="):
                         outputs.add(token.split("=", 1)[1])
-        if (downloaded or outputs.intersection(token for _, tokens in commands for token in tokens)) and len(commands) > 1 and any(is_shell_invocation(segment) for segment, _ in commands[1:]):
+            if command == "dd":
+                outputs.update(token.split("=", 1)[1] for token in tokens[1:] if token.startswith("of="))
+            elif command == "tee":
+                outputs.update(token for token in tokens[1:] if not token.startswith("-"))
+        if (downloaded or outputs.intersection(token for _, tokens in commands for token in tokens)) and len(commands) > 1 and any(is_script_interpreter(segment) for segment, _ in commands[1:]):
             return True
         if downloaded and any(is_shell_invocation(segment) and any(token.startswith("<(") for token in tokens) for segment, tokens in commands):
             return True
         for segment, tokens in commands:
-            if not outputs.intersection(tokens):
+            if not outputs.intersection(tokens) and not any(output in segment for output in outputs):
                 continue
             if is_shell_invocation(segment) or invokes_downloaded_path(tokens, outputs):
                 return True
@@ -156,7 +161,19 @@ def invokes_downloaded_path(tokens, outputs):
             while tokens and "=" in tokens[0]:
                 tokens.pop(0)
     return bool(tokens and (tokens[0] in outputs or tokens[0] in {".", "source"} and len(tokens) > 1 and tokens[1] in outputs
-                            or os.path.basename(tokens[0]) in {"python", "python3", "node", "perl", "ruby"} and len(tokens) > 1 and tokens[1] in outputs))
+                            or os.path.basename(tokens[0]) in {"python", "python3", "node", "perl", "ruby", "zsh"} and len(tokens) > 1 and tokens[1] in outputs))
+
+
+def is_script_interpreter(command):
+    if is_shell_invocation(command):
+        return True
+    try:
+        tokens = shlex.split(command, comments=True)
+    except ValueError:
+        return False
+    while tokens and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tokens[0]):
+        tokens.pop(0)
+    return bool(tokens and os.path.basename(tokens[0]) in {"python", "python3", "node", "perl", "ruby", "zsh"})
 
 
 def is_shell_invocation(command):
@@ -165,6 +182,8 @@ def is_shell_invocation(command):
     except ValueError:
         return False
     if tokens and tokens[0].upper() == "RUN":
+        tokens.pop(0)
+    while tokens and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tokens[0]):
         tokens.pop(0)
     if tokens:
         tokens[0] = tokens[0].lstrip("(").rstrip(")")
@@ -179,7 +198,43 @@ def is_shell_invocation(command):
         if wrapper == "env":
             while tokens and "=" in tokens[0]:
                 tokens.pop(0)
-    return bool(tokens and os.path.basename(tokens[0]) in {"sh", "bash", "dash"})
+    return bool(tokens and os.path.basename(tokens[0]) in {"sh", "bash", "dash", "zsh"})
+
+
+def has_heredoc_operator(command):
+    quote = None
+    escaped = False
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+        elif command.startswith("<<", index):
+            return True
+        index += 1
+    return False
+
+
+def docker_run_command(line):
+    command = re.sub(r"^RUN\s+", "", line, count=1, flags=re.I)
+    if not command.startswith("["):
+        return line
+    try:
+        argv = json.loads(command)
+    except json.JSONDecodeError:
+        return line
+    if not isinstance(argv, list) or not all(isinstance(value, str) for value in argv):
+        return line
+    if argv and os.path.basename(argv[0]) in {"sh", "bash", "dash", "zsh"} and "-c" in argv[1:]:
+        return "RUN " + argv[argv.index("-c", 1) + 1]
+    return "RUN " + shlex.join(argv)
 
 
 def npm_invocations(command):
@@ -313,9 +368,11 @@ def violations(name, text, exceptions=None):
         if image is not None and not PIN.fullmatch(image):
             yield f"{number}: pin image by digest"
         shell_line = shell_without_comment(line)
-        segments = list(shell_segments(shell_line))
         docker_run = docker and re.match(r"RUN(?:\s|$)", line, re.I)
-        if docker_run and "<<" in line:
+        if docker_run:
+            shell_line = docker_run_command(shell_line)
+        segments = list(shell_segments(shell_line))
+        if docker_run and has_heredoc_operator(line):
             yield f"{number}: Docker RUN heredocs are not permitted in build instructions"
         if docker_run and executes_downloaded_script(shell_line):
             yield f"{number}: downloaded shell scripts are not permitted in build instructions"
