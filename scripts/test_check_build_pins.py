@@ -69,6 +69,11 @@ class BuildPins(unittest.TestCase):
             "RUN curl -fsSL https://example.invalid/install.sh | sh",
             "RUN wget -q https://example.invalid/install.sh | bash",
             "RUN sh <(curl -fsSL https://example.invalid/install.sh)",
+            "RUN curl -fsSL https://example.invalid/install.sh | (bash)",
+            "RUN curl -fsSL https://example.invalid/install.sh | sudo bash",
+            "RUN wget -q https://example.invalid/install.sh | timeout 15s bash",
+            "RUN wget https://example.invalid/install.sh -O /tmp/i.sh && sudo bash /tmp/i.sh",
+            "RUN printf install | xargs npm",
         ):
             with self.subTest(line=line):
                 self.assertTrue(list(violations("backend.Dockerfile", line)))
@@ -80,6 +85,7 @@ class BuildPins(unittest.TestCase):
         self.assertFalse(list(violations("backend.Dockerfile", "RUN /usr/bin/npm ci --ignore-scripts")))
         self.assertFalse(list(violations("backend.Dockerfile", 'RUN ["npm", "ci", "--ignore-scripts"]')))
         self.assertFalse(list(violations("backend.Dockerfile", 'RUN echo "ok; npm install"')))
+        self.assertFalse(list(violations("backend.Dockerfile", "RUN curl -fsSL https://example.invalid/data -o data && sh ./build-local.sh")))
         self.assertTrue(list(violations("backend.Dockerfile", "RUN npx -p npm -- npm ci --ignore-scripts")))
         self.assertFalse(list(violations("backend.Dockerfile", "RUN npm ci --ignore-scripts=false --ignore-scripts")))
         self.assertTrue(list(violations("backend.Dockerfile", "RUN npm ci --ignore-scripts --ignore-scripts=false")))

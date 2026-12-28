@@ -73,13 +73,51 @@ def shell_segments(command):
 
 
 def executes_downloaded_script(segments, line):
-    downloaded = False
+    if re.search(
+        r"\b(?:curl|wget)\b[^;&|]*\|\s*\(?\s*(?:(?:sudo|env|nohup|command|busybox)\s+|timeout\s+\S+\s+)?(?:/\S*/)?(?:sh|bash)\b",
+        line,
+    ):
+        return True
+    if re.search(r"\b(?:sh|bash)\b[^;&|]*<\(\s*(?:curl|wget)\b", line):
+        return True
+    outputs = set()
     for segment in segments:
-        if re.search(r"\b(?:curl|wget)\b", segment):
-            downloaded = True
-        if downloaded and re.match(r"\s*(?:/\S*/)?(?:sh|bash)\b", segment):
+        try:
+            tokens = shlex.split(segment, comments=True)
+        except ValueError:
+            continue
+        if any(os.path.basename(token) in {"curl", "wget"} for token in tokens):
+            for index, token in enumerate(tokens[:-1]):
+                if token in {"-o", "-O", "--output", "--output-document"}:
+                    outputs.add(tokens[index + 1])
+                elif token.startswith("--output=") or token.startswith("--output-document="):
+                    outputs.add(token.split("=", 1)[1])
+        if outputs and is_shell_invocation(segment) and outputs.intersection(tokens):
             return True
-    return bool(re.search(r"\b(?:sh|bash)\b[^;&|]*<\(\s*(?:curl|wget)\b", line))
+    return False
+
+
+def is_shell_invocation(command):
+    try:
+        tokens = shlex.split(command, comments=True)
+    except ValueError:
+        return False
+    if tokens and tokens[0].upper() == "RUN":
+        tokens.pop(0)
+    if tokens and tokens[0].startswith("("):
+        tokens[0] = tokens[0].lstrip("(")
+    while tokens and os.path.basename(tokens[0]) in {"sudo", "env", "nohup", "command", "busybox", "nice", "time", "timeout"}:
+        wrapper = os.path.basename(tokens.pop(0))
+        while tokens and tokens[0].startswith("-"):
+            option = tokens.pop(0).split("=", 1)[0]
+            if wrapper == "sudo" and option in {"-u", "--user", "-g", "--group", "-p", "--prompt"} and tokens:
+                tokens.pop(0)
+        if wrapper == "timeout" and tokens:
+            tokens.pop(0)
+        if wrapper == "env":
+            while tokens and "=" in tokens[0]:
+                tokens.pop(0)
+    return bool(tokens and os.path.basename(tokens[0]) in {"sh", "bash", "dash"})
 
 
 def npm_invocations(command):
@@ -106,9 +144,12 @@ def npm_invocations(command):
         tokens[0] = tokens[0].lstrip("{(")
     while tokens and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tokens[0]):
         tokens.pop(0)
-    while tokens and os.path.basename(tokens[0]) in {"env", "command", "exec", "sudo", "nice", "npx", "eval", "corepack", "time", "busybox", "timeout", "nohup"}:
+    while tokens and os.path.basename(tokens[0]) in {"env", "command", "exec", "sudo", "nice", "npx", "eval", "corepack", "time", "busybox", "timeout", "nohup", "xargs"}:
         wrapper = tokens.pop(0)
         wrapper_name = os.path.basename(wrapper)
+        if wrapper_name == "xargs":
+            yield None
+            return
         option_values = {
             "sudo": {"-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-C", "--close-from", "-T", "--command-timeout", "-R", "--chroot", "-D", "--chdir", "-r", "--role", "-t", "--type"},
             "nice": {"-n", "--adjustment"},
