@@ -10,7 +10,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PIN = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
 NPM_COMMAND = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
-DYNAMIC_VALUE = re.compile(r"\$(?:\{[^}]+\}|[A-Za-z_][A-Za-z0-9_]*)")
+DYNAMIC_VALUE = re.compile(r"\$(?:\{[^}]+\}|[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*?#$!_-])")
+NPM_VALUE_OPTIONS = {
+    "--prefix", "-C", "--workspace", "-w", "--registry", "--cache", "--userconfig",
+    "--globalconfig", "--loglevel", "--tag", "--otp", "--fetch-retries", "--script-shell",
+    "--scope", "--before", "--location", "--install-strategy", "--install-links",
+    "--workspaces-update", "--save-prefix",
+}
+
+
+def dynamic_command_value(value):
+    return bool(DYNAMIC_VALUE.search(value) or "$((" in value or "$(" in value or "`" in value)
 
 
 def shell_without_comment(command):
@@ -75,7 +85,7 @@ def npm_invocations(command):
         if wrapper_name == "npx":
             call = call_command(tokens)
             if call is not None:
-                if DYNAMIC_VALUE.search(call):
+                if dynamic_command_value(call):
                     yield None
                 else:
                     yield from npm_invocations(call)
@@ -97,7 +107,7 @@ def npm_invocations(command):
         if wrapper_name == "env":
             while tokens and "=" in tokens[0] and not tokens[0].startswith("="):
                 tokens.pop(0)
-    if tokens and DYNAMIC_VALUE.search(tokens[0]):
+    if tokens and dynamic_command_value(tokens[0]):
         yield None
         return
     if tokens and os.path.basename(tokens[0]) in {"sh", "bash", "dash"}:
@@ -115,21 +125,31 @@ def npm_invocations(command):
     if len(tokens) > 1 and os.path.basename(tokens[0]) == "node" and os.path.basename(tokens[1]) == "npm-cli.js":
         tokens = ["npm", *tokens[2:]]
     if tokens and os.path.basename(tokens[0]) == "npm":
-        yield tokens
         args = tokens[1:]
+        index = 0
+        while index < len(args):
+            value = args[index]
+            if value.startswith("-"):
+                index += 2 if "=" not in value and value in NPM_VALUE_OPTIONS else 1
+                continue
+            if dynamic_command_value(value):
+                yield None
+                return
+            break
+        yield tokens
         exec_index = next((index for index, value in enumerate(args) if value in {"exec", "x"}), None)
         if exec_index is not None:
             exec_args = args[exec_index + 1:]
             call = call_command(exec_args)
             if call is not None:
-                if DYNAMIC_VALUE.search(call):
+                if dynamic_command_value(call):
                     yield None
                 else:
                     yield from npm_invocations(call)
             else:
                 separator = exec_args.index("--") if "--" in exec_args else None
                 nested = exec_args[separator + 1:] if separator is not None else exec_args
-                if nested and any(DYNAMIC_VALUE.search(value) for value in nested):
+                if nested and any(dynamic_command_value(value) for value in nested):
                     yield None
                 elif nested:
                     yield from npm_invocations(" ".join(nested))
@@ -188,15 +208,11 @@ def violations(name, text, exceptions=None):
                     separator = flags.index("--", npm_index + 1) if "--" in flags[npm_index + 1:] else len(flags)
                     npm_args = [value.rstrip(")}") for value in flags[npm_index + 1:separator]]
                     subcommand_index = None
-                    option_values = {"--prefix", "-C", "--workspace", "-w", "--registry", "--cache",
-                                     "--userconfig", "--globalconfig", "--loglevel", "--tag", "--otp",
-                                     "--fetch-retries", "--script-shell", "--scope", "--before", "--location",
-                                     "--install-strategy", "--install-links", "--workspaces-update", "--save-prefix"}
                     index = 0
                     while index < len(npm_args):
                         value = npm_args[index]
                         if value.startswith("-"):
-                            index += 2 if "=" not in value and value in option_values else 1
+                            index += 2 if "=" not in value and value in NPM_VALUE_OPTIONS else 1
                             continue
                         if value in {
                                                  "ci", "clean-install", "ic", "install-clean",

@@ -46,6 +46,11 @@ class BuildPins(unittest.TestCase):
             'RUN npx -c "$CMD"',
             'RUN sh -c "$CMD"',
             'RUN $CMD',
+            'RUN npm "$CMD"',
+            "RUN npm $SUBCOMMAND",
+            "RUN npm $(printf install)",
+            'RUN npm exec -c "$1"',
+            "RUN sh -c 'npm exec -c \"$1\"' sh 'npm install'",
         ):
             with self.subTest(line=line):
                 self.assertTrue(list(violations("backend.Dockerfile", line)))
