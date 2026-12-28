@@ -187,12 +187,12 @@ SECRET_SPECS=(
 	"POSTGRES_PASSWORD|password|16|changeme"
 	"RUSTFS_ROOT_USER|access_key|4|rustfsadmin"
 	"RUSTFS_ROOT_PASSWORD|password|16|rustfsadmin"
-	"RUSTSHARE_DEMO_VIEWER_PASSWORD|password|12|"
+	"RUSTSHARE_DEMO_VIEWER_PASSWORD|optional_password|12|"
 	# Bundled Buzz Chat backing services (docker-compose.alpha.yml fails
-	# closed when these are unset).
-	"BUZZ_POSTGRES_PASSWORD|password|16|buzz_dev"
-	"BUZZ_RUSTFS_ACCESS_KEY|access_key|4|buzz_dev"
-	"BUZZ_RUSTFS_SECRET_KEY|password|16|buzz_dev|buzz_dev_secret"
+	# closed when these are unset; elembra.sh init --with-chat provisions them).
+	"BUZZ_POSTGRES_PASSWORD|optional_password|16|buzz_dev"
+	"BUZZ_RUSTFS_ACCESS_KEY|optional_access_key|4|buzz_dev"
+	"BUZZ_RUSTFS_SECRET_KEY|optional_password|16|buzz_dev|buzz_dev_secret"
 )
 
 # Variables that docker-compose requires but are not secrets (we just check presence)
@@ -290,6 +290,9 @@ for spec in "${SECRET_SPECS[@]}"; do
 	fi
 
 	if [[ "${is_missing}" -eq 1 ]]; then
+		if [[ "${var_type}" == optional_* ]]; then
+			continue
+		fi
 		new_value=""
 		if [[ "${var_type}" == "secret" ]]; then
 			new_value="$(generate_secret)"
