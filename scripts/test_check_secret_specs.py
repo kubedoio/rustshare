@@ -62,6 +62,36 @@ class SecretPolicyTests(unittest.TestCase):
             )
             self.assertEqual(policy.check_env(env, allow_missing=True), [])
 
+    def test_buzz_compose_secret_aliases_are_validated(self) -> None:
+        service_key = "0123456789abcdef0123456789abcdef"
+        relay_key = "abcdef0123456789fedcba9876543210"
+        with tempfile.TemporaryDirectory() as directory:
+            env = Path(directory) / ".env"
+            env.write_text(
+                "RUSTSHARE_CHAT_AUTHORITY=buzz\n"
+                f"BUZZ_SERVICE_SK={service_key}\n"
+                f"BUZZ_RELAY_PRIVATE_KEY={relay_key}\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(policy.check_env(env, allow_missing=True), [])
+            env.write_text(
+                env.read_text(encoding="utf-8") + f"RUSTSHARE_CHAT_BRIDGE_SECRET_KEY={service_key}\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(policy.check_env(env, allow_missing=True), [])
+            env.write_text(
+                env.read_text(encoding="utf-8").replace(f"BUZZ_RELAY_PRIVATE_KEY={relay_key}", f"BUZZ_RELAY_PRIVATE_KEY={service_key}"),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                policy.check_env(env, allow_missing=True),
+                [
+                    "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY: Reused",
+                    "BUZZ_SERVICE_SK: Reused",
+                    "BUZZ_RELAY_PRIVATE_KEY: Reused",
+                ],
+            )
+
     def test_reuse_matches_rust_when_one_duplicate_has_invalid_key_encoding(self) -> None:
         token = "0123456789abcdef0123456789abcdef"
         with tempfile.TemporaryDirectory() as directory:

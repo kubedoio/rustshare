@@ -178,6 +178,8 @@ SECRET_SPECS=(
 	"METRICS_API_TOKEN|optional_secret|32|"
 	"RUSTSHARE_MEMORY_WORKER_SECRET|optional_secret|32|"
 	"RUSTSHARE_CHAT_BRIDGE_SECRET_KEY|optional_secret|32|"
+	"BUZZ_SERVICE_SK|optional_secret|32|"
+	"BUZZ_RELAY_PRIVATE_KEY|optional_secret|32|"
 	"AWS_SECRET_ACCESS_KEY|optional_secret|32|"
 	"OIDC_CLIENT_SECRET|optional_secret|32|"
 	"OIDC_MOBILE_CLIENT_SECRET|optional_secret|32|"

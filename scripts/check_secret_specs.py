@@ -37,10 +37,15 @@ SECRET_SPECS = {
     "METRICS_API_TOKEN": ("token", False),
     "RUSTSHARE_MEMORY_WORKER_SECRET": ("token", False),
     "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY": ("token", False),
+    "BUZZ_SERVICE_SK": ("external_token", False),
+    "BUZZ_RELAY_PRIVATE_KEY": ("external_token", False),
 }
 
 # The preflight script derives this AWS credential from the RustFS root password.
-ALLOWED_REUSE = frozenset({frozenset({"AWS_SECRET_ACCESS_KEY", "RUSTFS_ROOT_PASSWORD"})})
+ALLOWED_REUSE = frozenset({
+    frozenset({"AWS_SECRET_ACCESS_KEY", "RUSTFS_ROOT_PASSWORD"}),
+    frozenset({"BUZZ_SERVICE_SK", "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY"}),
+})
 
 
 def validate(value: str, kind: str = "token") -> str | None:
@@ -98,7 +103,7 @@ def check_env(path: Path, allow_missing: bool) -> list[str]:
     configured: list[tuple[str, str, bool]] = []
     required_names = {name for name, (_, required) in SECRET_SPECS.items() if required}
     chat_bridge_enabled = values.get("RUSTSHARE_CHAT_AUTHORITY", "local").strip() == "buzz"
-    if chat_bridge_enabled:
+    if chat_bridge_enabled and not values.get("BUZZ_SERVICE_SK", "").strip():
         required_names.add("RUSTSHARE_CHAT_BRIDGE_SECRET_KEY")
     if values.get("RUSTSHARE_MEMORY_EXECUTION_MODE", "").strip().casefold() == "external":
         required_names.add("RUSTSHARE_MEMORY_WORKER_SECRET")
@@ -110,7 +115,7 @@ def check_env(path: Path, allow_missing: bool) -> list[str]:
             if name in required_names and not allow_missing:
                 problems.append(f"{name}: missing")
             continue
-        reason = validate(value, kind)
+        reason = validate(value, "token" if kind == "external_token" else kind)
         if reason:
             problems.append(f"{name}: {reason}")
         configured.append((name, value, reason is None))
