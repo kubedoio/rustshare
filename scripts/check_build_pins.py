@@ -44,7 +44,9 @@ def violations(name, text, exceptions=None):
                     continue
                 if (not re.search(r"\bnpm\s+ci\b", command)
                     or "--ignore-scripts" not in flags
-                    or "--ignore-scripts=false" in flags):
+                    or "--ignore-scripts=false" in flags
+                    or any(flag == "--ignore-scripts" and flags[index + 1:index + 2] == ["false"]
+                           for index, flag in enumerate(flags))):
                     yield f"{number}: use npm ci --ignore-scripts or a reviewed package rebuild"
 
 
