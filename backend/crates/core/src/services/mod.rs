@@ -75,7 +75,7 @@ pub use search_service::{SearchIndexRepository, SearchResult, SearchResultItem, 
 pub use share_errors::ShareError;
 pub use share_service::{
     EventStoreOps as ShareEventStoreOps, JwtOps, MetadataStoreOps as ShareMetadataStoreOps,
-    ShareNotificationRepo, ShareService,
+    ShareNotificationRepo, ShareService, SHARE_SESSION_TTL,
 };
 pub use thumbnail_service::{
     RenderedThumbnail, ThumbnailError, ThumbnailRenderer, ThumbnailRepository, ThumbnailService,
