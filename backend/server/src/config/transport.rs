@@ -177,10 +177,11 @@ impl TransportPolicy {
         internal: bool,
         required: &str,
     ) -> Result<()> {
+        if self.strict && !internal {
+            bail!("{variable} must use {required} for an external host");
+        }
         if self.allow_insecure_internal {
             self.insecure_endpoints.push(format!("{variable} ({host})"));
-        } else if self.strict && !internal {
-            bail!("{variable} must use {required} for an external host");
         }
         Ok(())
     }
@@ -331,14 +332,30 @@ mod tests {
 
     #[test]
     fn internal_transport_opt_out_reports_only_the_actual_host() {
-        let mut policy = TransportPolicy::new(true, false, true, Some("private.example.com"));
+        let mut policy = TransportPolicy::new(
+            true,
+            false,
+            true,
+            Some("private.example.com,db.example.com"),
+        );
+        for kind in [EndpointKind::WorkerApi, EndpointKind::ObjectStoreInternal] {
+            assert!(policy
+                .http_endpoint(kind, "http://external.example.com", false)
+                .is_err());
+        }
+        assert!(policy
+            .database_options(
+                "DATABASE_URL",
+                "postgres://external.example.com/db?sslmode=disable"
+            )
+            .is_err());
         assert!(policy
             .http_endpoint(EndpointKind::WorkerApi, "http://private.example.com", false)
             .is_ok());
         assert!(policy
             .http_endpoint(
                 EndpointKind::ObjectStoreInternal,
-                "http://external.example.com:9000/private-path",
+                "http://private.example.com:9000/private-path",
                 false,
             )
             .is_ok());
@@ -365,7 +382,7 @@ mod tests {
         assert_eq!(warning.lines().count(), 1);
         assert!(warning.contains("WARN"));
         assert!(warning.contains(
-            "RUSTSHARE_API_BASE_URL (private.example.com), RUSTFS_ENDPOINT (external.example.com), DATABASE_URL (db.example.com)"
+            "RUSTSHARE_API_BASE_URL (private.example.com), RUSTFS_ENDPOINT (private.example.com), DATABASE_URL (db.example.com)"
         ));
         for forbidden in [
             "someone",
