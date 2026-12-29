@@ -6,7 +6,7 @@ Complete environment variable reference for operators deploying or self-hosting 
 
 ## Required Variables
 
-These variables must be set before the application will start. Run `scripts/pre-flight.sh` to auto-generate strong values for most secrets.
+These variables must be set before the application will start. Run `scripts/pre-flight.sh` to generate missing quickstart credentials. Production startup rejects weak, placeholder, malformed, or reused configured machine secrets without printing their values. Pre-flight preserves invalid nonempty credentials and reports their variable names, so replace those values deliberately and rerun it.
 
 | Variable | Description | Example | Required? |
 |----------|-------------|---------|-----------|

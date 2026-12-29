@@ -3,8 +3,8 @@
 # pre-flight.sh
 #
 # Deployment pre-flight checker. Verifies that all required secrets exist
-# in the local .env file, auto-generates strong values for any that are
-# missing or weak, appends them to .env, and exports them for docker-compose.
+# in the local .env file, generates values that are missing, preserves existing
+# values, and exports them for docker-compose. Invalid existing values fail closed.
 #
 # Usage:
 #   source ./scripts/pre-flight.sh
@@ -85,16 +85,30 @@ env_get() {
 env_update_or_set() {
 	local key="$1"
 	local value="$2"
-	local tmp_file
-	tmp_file="$(mktemp)"
-	if grep -q "^${key}=" "${ENV_FILE}" 2>/dev/null; then
-		awk -v k="${key}=" -v v="${key}=${value}" 'index($0, k) == 1 {print v; next} {print}' "${ENV_FILE}" > "${tmp_file}"
-		mv "${tmp_file}" "${ENV_FILE}"
-	else
-		printf '%s=%s\n' "${key}" "${value}" >> "${ENV_FILE}"
-		rm -f "${tmp_file}"
-	fi
-	chmod 600 "${ENV_FILE}"
+	ENV_UPDATE_KEY="${key}" ENV_UPDATE_VALUE="${value}" python3 - "${ENV_FILE}" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+key, value = os.environ["ENV_UPDATE_KEY"], os.environ["ENV_UPDATE_VALUE"]
+lines = path.read_text(encoding="utf-8").splitlines()
+updated = []
+found = False
+for line in lines:
+    if line.startswith(key + "="):
+        if not found:
+            updated.append(f"{key}={value}")
+            found = True
+    else:
+        updated.append(line)
+if not found:
+    updated.append(f"{key}={value}")
+temporary = path.with_name(path.name + ".tmp")
+temporary.write_text("\n".join(updated) + "\n", encoding="utf-8")
+temporary.chmod(0o600)
+temporary.replace(path)
+PY
 }
 
 # Rebuild a postgres(ql):// URL with a new password, preserving user, host,
@@ -108,10 +122,11 @@ rebuild_database_url_password() {
 	# Prefer Python's urllib.parse for robust handling of special characters,
 	# percent-encoding, query parameters, IPv6 hosts, and non-standard ports.
 	if command -v python3 >/dev/null 2>&1; then
-		python3 - "$url" "$new_password" <<'PY'
+		REBUILD_DB_URL="$url" REBUILD_DB_PASSWORD="$new_password" python3 - <<'PY'
+import os
 import sys
 from urllib.parse import urlparse, urlunparse
-url, password = sys.argv[1], sys.argv[2]
+url, password = os.environ["REBUILD_DB_URL"], os.environ["REBUILD_DB_PASSWORD"]
 parsed = urlparse(url)
 if parsed.scheme not in ("postgres", "postgresql"):
     sys.exit(1)
@@ -153,21 +168,33 @@ generate_access_key() {
 # ---------------------------------------------------------------------------
 
 # Each entry: VAR_NAME|TYPE|MIN_LENGTH|WEAK_DEFAULTS
-# TYPE: secret (machine key) or password (human credential)
+# TYPE: secret (required machine key), optional_secret, password, or access_key
 # WEAK_DEFAULTS: pipe-separated list of known-bad values
 SECRET_SPECS=(
-	"JWT_SECRET|secret|32|change-this-secret-in-production|dev-secret-change-in-production|ci-pilot-secret"
-	"RUSTSHARE_SECRET_ENCRYPTION_KEY|secret|32|AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-	"RUSTSHARE_CHAT_WEBHOOK_SECRET|secret|32|change-me-in-production"
+	"JWT_SECRET|secret|32|"
+	"RUSTSHARE_SECRET_ENCRYPTION_KEY|secret|32|"
+	"RUSTSHARE_CHAT_WEBHOOK_SECRET|secret|32|"
+	"RUSTSHARE_SCIM_BEARER_TOKEN|optional_secret|32|"
+	"METRICS_API_TOKEN|optional_secret|32|"
+	"RUSTSHARE_MEMORY_WORKER_SECRET|optional_secret|32|"
+	"RUSTSHARE_CHAT_BRIDGE_SECRET_KEY|optional_secret|32|"
+	"BUZZ_SERVICE_SK|optional_secret|32|"
+	"BUZZ_RELAY_PRIVATE_KEY|optional_secret|32|"
+	"AWS_SECRET_ACCESS_KEY|optional_secret|32|"
+	"OIDC_CLIENT_SECRET|optional_secret|32|"
+	"OIDC_MOBILE_CLIENT_SECRET|optional_secret|32|"
+	"RUSTSHARE_CALENDAR_GOOGLE_CLIENT_SECRET|optional_secret|32|"
+	"RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET|optional_secret|32|"
+	"ELEMBRA_LLM_API_KEY|optional_secret|32|"
 	"POSTGRES_PASSWORD|password|16|changeme"
 	"RUSTFS_ROOT_USER|access_key|4|rustfsadmin"
 	"RUSTFS_ROOT_PASSWORD|password|16|rustfsadmin"
-	"RUSTSHARE_DEMO_VIEWER_PASSWORD|password|12|"
+	"RUSTSHARE_DEMO_VIEWER_PASSWORD|optional_password|12|"
 	# Bundled Buzz Chat backing services (docker-compose.alpha.yml fails
-	# closed when these are unset).
-	"BUZZ_POSTGRES_PASSWORD|password|16|buzz_dev"
-	"BUZZ_RUSTFS_ACCESS_KEY|access_key|4|buzz_dev"
-	"BUZZ_RUSTFS_SECRET_KEY|password|16|buzz_dev|buzz_dev_secret"
+	# closed when these are unset; elembra.sh init --with-chat provisions them).
+	"BUZZ_POSTGRES_PASSWORD|optional_password|16|buzz_dev"
+	"BUZZ_RUSTFS_ACCESS_KEY|optional_access_key|4|buzz_dev"
+	"BUZZ_RUSTFS_SECRET_KEY|optional_password|16|buzz_dev|buzz_dev_secret"
 )
 
 # Variables that docker-compose requires but are not secrets (we just check presence)
@@ -202,13 +229,20 @@ fi
 # Backup .env before any modifications
 # ---------------------------------------------------------------------------
 
+require_command python3
+SECRET_CHECKER="${REPO_ROOT}/scripts/check_secret_specs.py"
+if ! python3 "${SECRET_CHECKER}" check --env-file "${ENV_FILE}" --allow-missing; then
+	error "Configured machine secrets failed policy checks; no values were changed."
+	exit 1
+fi
+
 BACKUP_FILE="${ENV_FILE}.backup.$(date +%Y%m%d%H%M%S)"
 cp "${ENV_FILE}" "${BACKUP_FILE}"
 chmod 600 "${BACKUP_FILE}"
 info ".env backed up to ${BACKUP_FILE}"
 
-# Remember the original POSTGRES_PASSWORD so we can detect whether it was
-# regenerated later and keep DATABASE_URL in sync.
+# Remember the original POSTGRES_PASSWORD so a newly generated value can keep
+# DATABASE_URL in sync.
 ORIGINAL_POSTGRES_PASSWORD=""
 if env_get "POSTGRES_PASSWORD" >/dev/null 2>&1; then
 	ORIGINAL_POSTGRES_PASSWORD="$(env_get "POSTGRES_PASSWORD")"
@@ -219,8 +253,12 @@ fi
 # ---------------------------------------------------------------------------
 
 GENERATED_COUNT=0
-WEAK_COUNT=0
+DERIVED_COUNT=0
 OK_COUNT=0
+CHAT_PROFILE_ENABLED=false
+if [[ "$(env_get "ELEMBRA_CORE_ONLY" 2>/dev/null || true)" == "false" ]]; then
+	CHAT_PROFILE_ENABLED=true
+fi
 
 for spec in "${SECRET_SPECS[@]}"; do
 	IFS='|' read -r var_name var_type min_len weak_defaults <<< "${spec}"
@@ -228,6 +266,14 @@ for spec in "${SECRET_SPECS[@]}"; do
 	current_value=""
 	if env_get "${var_name}" >/dev/null 2>&1; then
 		current_value="$(env_get "${var_name}")"
+	fi
+	if [[ "${var_type}" == "optional_secret" ]]; then
+		if [[ -n "${current_value}" ]]; then
+			ok "${var_name}"
+			OK_COUNT=$((OK_COUNT + 1))
+			export "${var_name}=${current_value}"
+		fi
+		continue
 	fi
 
 	# Check if missing
@@ -250,6 +296,12 @@ for spec in "${SECRET_SPECS[@]}"; do
 	fi
 
 	if [[ "${is_missing}" -eq 1 ]]; then
+		if [[ "${var_type}" == optional_* ]]; then
+			if [[ "${CHAT_PROFILE_ENABLED}" != true || "${var_name}" != BUZZ_* ]]; then
+				continue
+			fi
+			var_type="${var_type#optional_}"
+		fi
 		new_value=""
 		if [[ "${var_type}" == "secret" ]]; then
 			new_value="$(generate_secret)"
@@ -262,17 +314,8 @@ for spec in "${SECRET_SPECS[@]}"; do
 		warn "${var_name} was missing — generated and added to .env"
 		GENERATED_COUNT=$((GENERATED_COUNT + 1))
 	elif [[ "${is_weak}" -eq 1 ]]; then
-		new_value=""
-		if [[ "${var_type}" == "secret" ]]; then
-			new_value="$(generate_secret)"
-		elif [[ "${var_type}" == "access_key" ]]; then
-			new_value="$(generate_access_key)"
-		else
-			new_value="$(generate_password)"
-		fi
-		env_update_or_set "${var_name}" "${new_value}"
-		warn "${var_name} was weak (too short or known default) — generated and updated in .env"
-		WEAK_COUNT=$((WEAK_COUNT + 1))
+		error "${var_name} is weak; it was preserved. Replace it manually and rerun pre-flight."
+		exit 1
 	else
 		ok "${var_name}"
 		OK_COUNT=$((OK_COUNT + 1))
@@ -309,7 +352,7 @@ if [[ -n "${RUSTFS_ROOT_USER_VALUE}" && -n "${RUSTFS_ROOT_PASSWORD_VALUE}" ]]; t
 		if is_derived_weak_default "${current_derived}"; then
 			env_update_or_set "${derived_var}" "${RUSTFS_ROOT_USER_VALUE}"
 			warn "${derived_var} was empty/weak — derived from RUSTFS_ROOT_USER in .env"
-			WEAK_COUNT=$((WEAK_COUNT + 1))
+			DERIVED_COUNT=$((DERIVED_COUNT + 1))
 			export "${derived_var}=${RUSTFS_ROOT_USER_VALUE}"
 		else
 			export "${derived_var}=${current_derived}"
@@ -325,13 +368,30 @@ if [[ -n "${RUSTFS_ROOT_USER_VALUE}" && -n "${RUSTFS_ROOT_PASSWORD_VALUE}" ]]; t
 		if is_derived_weak_default "${current_derived}"; then
 			env_update_or_set "${derived_var}" "${RUSTFS_ROOT_PASSWORD_VALUE}"
 			warn "${derived_var} was empty/weak — derived from RUSTFS_ROOT_PASSWORD in .env"
-			WEAK_COUNT=$((WEAK_COUNT + 1))
+			DERIVED_COUNT=$((DERIVED_COUNT + 1))
 			export "${derived_var}=${RUSTFS_ROOT_PASSWORD_VALUE}"
 		else
 			export "${derived_var}=${current_derived}"
 		fi
 		ok "${derived_var}"
 	done
+fi
+
+# These feature-specific secrets are required only when their modes are active.
+if [[ "$(env_get "RUSTSHARE_CHAT_AUTHORITY" 2>/dev/null || true)" == "buzz" ]] && [[ -z "$(env_get "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY" 2>/dev/null || true)" ]]; then
+	env_update_or_set "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY" "$(openssl rand -hex 32)"
+	warn "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY was missing for buzz authority — generated and added to .env"
+	GENERATED_COUNT=$((GENERATED_COUNT + 1))
+fi
+if [[ "$(env_get "RUSTSHARE_MEMORY_EXECUTION_MODE" 2>/dev/null || true)" == "external" ]] && [[ -z "$(env_get "RUSTSHARE_MEMORY_WORKER_SECRET" 2>/dev/null || true)" ]]; then
+	env_update_or_set "RUSTSHARE_MEMORY_WORKER_SECRET" "$(generate_secret)"
+	warn "RUSTSHARE_MEMORY_WORKER_SECRET was missing for enabled memory worker — generated and added to .env"
+	GENERATED_COUNT=$((GENERATED_COUNT + 1))
+fi
+
+if ! python3 "${SECRET_CHECKER}" check --env-file "${ENV_FILE}"; then
+	error "Machine-secret policy checks failed; inspect the variable names above."
+	exit 1
 fi
 
 # ---------------------------------------------------------------------------
@@ -347,16 +407,16 @@ if [[ -z "${db_url}" ]]; then
 	env_update_or_set "DATABASE_URL" "postgres://rustshare:${POSTGRES_PASSWORD}@postgres:5432/rustshare"
 	warn "DATABASE_URL was empty — auto-constructed from POSTGRES_PASSWORD"
 elif [[ "${ORIGINAL_POSTGRES_PASSWORD}" != "${POSTGRES_PASSWORD}" ]]; then
-	# POSTGRES_PASSWORD was regenerated; keep DATABASE_URL in sync while
+	# POSTGRES_PASSWORD was generated; keep DATABASE_URL in sync while
 	# preserving host, port, database, and query parameters.
 	updated_url=""
 	if updated_url="$(rebuild_database_url_password "${db_url}" "${POSTGRES_PASSWORD}")"; then
 		if [[ "${updated_url}" != "${db_url}" ]]; then
 			env_update_or_set "DATABASE_URL" "${updated_url}"
-			warn "DATABASE_URL password updated to match regenerated POSTGRES_PASSWORD"
+			warn "DATABASE_URL password updated to match generated POSTGRES_PASSWORD"
 		fi
 	else
-		warn "POSTGRES_PASSWORD was regenerated but DATABASE_URL could not be parsed automatically"
+		warn "POSTGRES_PASSWORD was generated but DATABASE_URL could not be parsed automatically"
 		warn "Update DATABASE_URL manually to use the new POSTGRES_PASSWORD"
 	fi
 fi
@@ -387,7 +447,7 @@ done
 # Summary
 # ---------------------------------------------------------------------------
 
-TOTAL_ISSUES=$((GENERATED_COUNT + WEAK_COUNT))
+TOTAL_ISSUES="${GENERATED_COUNT}"
 
 echo
 echo "─────────────────────────────────────────"
@@ -395,7 +455,7 @@ echo "Pre-flight Summary"
 echo "─────────────────────────────────────────"
 echo "Secrets OK:              ${OK_COUNT}"
 echo "Secrets generated:       ${GENERATED_COUNT}"
-echo "Secrets regenerated:     ${WEAK_COUNT}"
+echo "AWS credentials derived: ${DERIVED_COUNT}"
 echo "Total issues:            ${TOTAL_ISSUES}"
 echo
 

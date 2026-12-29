@@ -5,6 +5,7 @@ pub mod local_dek_key_provider;
 pub mod managed_identity_vault;
 pub mod password;
 pub mod secret_encryption;
+pub mod secret_policy;
 pub mod webhook_signature;
 
 pub use password::{PasswordError, PasswordHasher, DUMMY_HASH};

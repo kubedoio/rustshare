@@ -10,7 +10,7 @@ services:
       POSTGRES_DB: rustshare
       POSTGRES_USER: rustshare
       # Must be set via env var or .env file — see .env.example
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD (see scripts/pre-flight.sh)}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
@@ -27,8 +27,8 @@ services:
     restart: unless-stopped
     environment:
       # Must be set via env var or .env file — see .env.example
-      RUSTFS_ROOT_USER: ${RUSTFS_ROOT_USER}
-      RUSTFS_ROOT_PASSWORD: ${RUSTFS_ROOT_PASSWORD}
+      RUSTFS_ROOT_USER: ${RUSTFS_ROOT_USER:?Set RUSTFS_ROOT_USER (see scripts/pre-flight.sh)}
+      RUSTFS_ROOT_PASSWORD: ${RUSTFS_ROOT_PASSWORD:?Set RUSTFS_ROOT_PASSWORD (see scripts/pre-flight.sh)}
       RUSTFS_DATA_DIR: /data
       RUSTFS_LOGS_DIR: /logs
     volumes:
@@ -73,9 +73,9 @@ services:
         hard: 65536
     environment:
       # Must be set via env var or .env file — see .env.example
-      DATABASE_URL: ${DATABASE_URL}
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL (see scripts/pre-flight.sh)}
       RUSTSHARE_RUN_MIGRATIONS: ${RUSTSHARE_RUN_MIGRATIONS:-true}
-      RUST_LOG: info,rustshare=debug
+      RUST_LOG: ${RUST_LOG:-info}
       # Public origin the Calendar OAuth redirect URIs derive from. Defaults
       # to the loopback quickstart origin; set RUSTSHARE_PUBLIC_URL in .env to
       # your real https origin before using external calendar sync (the backend
@@ -112,8 +112,8 @@ services:
       RUSTSHARE_OBJECT_GC_MAX_BACKOFF_SECONDS: ${RUSTSHARE_OBJECT_GC_MAX_BACKOFF_SECONDS:-86400}
       RUSTSHARE_BLOB_LOCK_POOL_MAX_CONNECTIONS: ${RUSTSHARE_BLOB_LOCK_POOL_MAX_CONNECTIONS:-16}
       RUSTSHARE_BLOB_LOCK_POOL_ACQUIRE_TIMEOUT_SECONDS: ${RUSTSHARE_BLOB_LOCK_POOL_ACQUIRE_TIMEOUT_SECONDS:-30}
-      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
-      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Set AWS_ACCESS_KEY_ID (see scripts/pre-flight.sh)}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Set AWS_SECRET_ACCESS_KEY (see scripts/pre-flight.sh)}
       # Optional bearer token protecting the /metrics endpoint. When set,
       # the backend requires it on every /metrics request (see
       # backend/server/src/metrics.rs). Consumed by
@@ -121,19 +121,19 @@ services:
       # the internal Docker network only (nginx does not proxy /metrics).
       METRICS_API_TOKEN: ${METRICS_API_TOKEN:-}
       # CRITICAL: Must be strong random values. Server refuses to start with weak secrets.
-      JWT_SECRET: ${JWT_SECRET}
-      RUSTSHARE_SECRET_ENCRYPTION_KEY: ${RUSTSHARE_SECRET_ENCRYPTION_KEY}
-      RUSTSHARE_CHAT_WEBHOOK_SECRET: ${RUSTSHARE_CHAT_WEBHOOK_SECRET}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (see scripts/pre-flight.sh)}
+      RUSTSHARE_SECRET_ENCRYPTION_KEY: ${RUSTSHARE_SECRET_ENCRYPTION_KEY:?Set RUSTSHARE_SECRET_ENCRYPTION_KEY (see scripts/pre-flight.sh)}
+      RUSTSHARE_CHAT_WEBHOOK_SECRET: ${RUSTSHARE_CHAT_WEBHOOK_SECRET:?Set RUSTSHARE_CHAT_WEBHOOK_SECRET (see scripts/pre-flight.sh)}
       RUSTSHARE_CHAT_AUTHORITY: ${RUSTSHARE_CHAT_AUTHORITY:-local}
       RUSTSHARE_CHAT_ALLOW_LOCAL_RELAY: ${RUSTSHARE_CHAT_ALLOW_LOCAL_RELAY:-false}
       RUSTSHARE_CHAT_DEPLOYMENT_RELAY_URL: ${RUSTSHARE_CHAT_DEPLOYMENT_RELAY_URL:-}
       RUSTSHARE_CHAT_BRIDGE_SECRET_KEY: ${RUSTSHARE_CHAT_BRIDGE_SECRET_KEY:-}
       RUSTSHARE_ADMIN_USERNAME: ${RUSTSHARE_ADMIN_USERNAME:-admin}
       RUSTSHARE_ADMIN_EMAIL: ${RUSTSHARE_ADMIN_EMAIL:-admin@localhost}
-      RUSTSHARE_ADMIN_PASSWORD: ${RUSTSHARE_ADMIN_PASSWORD}
+      RUSTSHARE_ADMIN_PASSWORD: ${RUSTSHARE_ADMIN_PASSWORD:-}
       RUSTSHARE_DEMO_VIEWER_USERNAME: ${RUSTSHARE_DEMO_VIEWER_USERNAME:-viewer}
       RUSTSHARE_DEMO_VIEWER_EMAIL: ${RUSTSHARE_DEMO_VIEWER_EMAIL:-viewer@localhost}
-      RUSTSHARE_DEMO_VIEWER_PASSWORD: ${RUSTSHARE_DEMO_VIEWER_PASSWORD}
+      RUSTSHARE_DEMO_VIEWER_PASSWORD: ${RUSTSHARE_DEMO_VIEWER_PASSWORD:-}
       RUSTSHARE_DEMO_VIEWER_DISPLAY_NAME: ${RUSTSHARE_DEMO_VIEWER_DISPLAY_NAME:-Viewer User}
       PASSWORD_LOGIN_ENABLED: ${PASSWORD_LOGIN_ENABLED:-true}
       OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}

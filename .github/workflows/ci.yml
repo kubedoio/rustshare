@@ -89,6 +89,12 @@ jobs:
           POSTGRES_PASSWORD: compose-validation-only
           RUSTFS_ROOT_USER: compose-validation-only
           RUSTFS_ROOT_PASSWORD: compose-validation-only
+          DATABASE_URL: postgres://rustshare:compose-validation-only@postgres:5432/rustshare
+          AWS_ACCESS_KEY_ID: compose-validation-only
+          AWS_SECRET_ACCESS_KEY: compose-validation-only
+          JWT_SECRET: compose-validation-only
+          RUSTSHARE_SECRET_ENCRYPTION_KEY: compose-validation-only
+          RUSTSHARE_CHAT_WEBHOOK_SECRET: compose-validation-only
           BUZZ_POSTGRES_PASSWORD: compose-validation-only
           BUZZ_RUSTFS_ACCESS_KEY: compose-validation-only
           BUZZ_RUSTFS_SECRET_KEY: compose-validation-only
@@ -97,7 +103,23 @@ jobs:
           ELEMBRA_CHAT_OBSERVER_IMAGE: ghcr.io/kubedoio/rustshare-chat-observer@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
           FWS_PRIVATE_BIND_ADDRESS: 10.0.0.10
         run: |
+          docker compose -f docker-compose.yml config --format json > /tmp/default-compose.json
+          jq -e '.services.backend.environment.RUST_LOG == "info"' /tmp/default-compose.json
           docker compose -f docker-compose.yml -f docker-compose.prod.yml config --format json > /tmp/production-compose.json
+          jq -e '.services.backend.environment.RUST_LOG == "info"' /tmp/production-compose.json
+          RUST_LOG=debug docker compose -f docker-compose.yml -f docker-compose.prod.yml config --format json | \
+            jq -e '.services.backend.environment.RUST_LOG == "debug"'
+          for required_var in \
+            POSTGRES_PASSWORD RUSTFS_ROOT_USER RUSTFS_ROOT_PASSWORD DATABASE_URL \
+            AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY JWT_SECRET \
+            RUSTSHARE_SECRET_ENCRYPTION_KEY RUSTSHARE_CHAT_WEBHOOK_SECRET; do
+            if env -u "$required_var" docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet \
+              >/dev/null 2> /tmp/compose-missing-secret.err; then
+              echo "Compose unexpectedly accepted missing $required_var" >&2
+              exit 1
+            fi
+            grep -q "$required_var" /tmp/compose-missing-secret.err
+          done
           jq -e '.services.nginx.ports == [{"mode":"ingress","host_ip":"127.0.0.1","target":80,"published":"8080","protocol":"tcp"}]' /tmp/production-compose.json
           jq -e '.services.backend.healthcheck.test == ["CMD", "/usr/local/bin/rustshare-server", "--healthcheck"]' /tmp/production-compose.json
           jq -e '.services.backend.build.args | has("VITE_BRANDING_NAME") and has("VITE_BRANDING_LOGO_URL") and has("VITE_BRANDING_THEME")' /tmp/production-compose.json
@@ -211,6 +233,11 @@ jobs:
           python3 scripts/check_security_claims.py
           python3 scripts/check_security_claims.py --self-test
           python3 -m unittest discover -s scripts -p 'test_check_security_claims.py'
+      - name: Check deployment secret policy and Rust inventory drift
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_check_secret_specs.py'
+          python3 scripts/check_secret_specs.py check-rust-placeholders backend/crates/crypto/src/secret_policy.rs
+          python3 scripts/check_secret_specs.py check-rust-server-tokens backend/server/src/secret_config.rs
       - name: Check registered test targets and CI verification gates
         run: |
           python3 scripts/check_registered_tests.py

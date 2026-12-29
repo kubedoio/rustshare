@@ -45,6 +45,11 @@ async fn main() -> anyhow::Result<()> {
         "elembra-memory-worker requires RUSTSHARE_MEMORY_EXECUTION_MODE=external"
     );
 
+    if !cfg!(debug_assertions) {
+        rustshare_server::secret_config::validate_memory_worker_secret()
+            .map_err(anyhow::Error::msg)?;
+    }
+
     let database_url = std::env::var("MEMORY_DATABASE_URL")
         .map_err(|_| anyhow::anyhow!("MEMORY_DATABASE_URL is required"))?;
     let max_connections = std::env::var("MEMORY_WORKER_DB_MAX_CONNECTIONS")

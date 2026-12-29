@@ -1,0 +1,215 @@
+use rustshare_crypto::secret_policy::{violations, SecretPolicy, SecretViolation};
+
+pub const SERVER_TOKENS: &[&str] = &[
+    "JWT_SECRET",
+    "RUSTSHARE_CHAT_WEBHOOK_SECRET",
+    "RUSTSHARE_SCIM_BEARER_TOKEN",
+    "METRICS_API_TOKEN",
+    "RUSTSHARE_MEMORY_WORKER_SECRET",
+    "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY",
+    "AWS_SECRET_ACCESS_KEY",
+    "OIDC_CLIENT_SECRET",
+    "OIDC_MOBILE_CLIENT_SECRET",
+    "RUSTSHARE_CALENDAR_GOOGLE_CLIENT_SECRET",
+    "RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET",
+    "ELEMBRA_LLM_API_KEY",
+];
+
+/// Validate the external worker credential before its first database connection.
+pub fn validate_memory_worker_secret() -> Result<(), &'static str> {
+    let value = std::env::var("RUSTSHARE_MEMORY_WORKER_SECRET")
+        .map_err(|_| "RUSTSHARE_MEMORY_WORKER_SECRET: missing")?;
+    let mut inputs: Vec<(&'static str, SecretPolicy, String)> = SERVER_TOKENS
+        .iter()
+        .filter_map(|&name| {
+            let configured = std::env::var(name).ok()?;
+            (!configured.trim().is_empty()).then_some((
+                name,
+                SecretPolicy::Token,
+                configured.trim().to_owned(),
+            ))
+        })
+        .collect();
+    if let Ok(key) = std::env::var("RUSTSHARE_SECRET_ENCRYPTION_KEY") {
+        if !key.trim().is_empty() {
+            inputs.push((
+                "RUSTSHARE_SECRET_ENCRYPTION_KEY",
+                SecretPolicy::Key,
+                key.trim().to_owned(),
+            ));
+        }
+    }
+    let refs: Vec<_> = inputs
+        .iter()
+        .map(|(name, policy, value)| (*name, *policy, value.as_str()))
+        .collect();
+    validate_worker_secret(&value, &refs)
+}
+
+fn validate_worker_secret(
+    value: &str,
+    refs: &[(&'static str, SecretPolicy, &str)],
+) -> Result<(), &'static str> {
+    if let Some((_, reason)) = violations(refs)
+        .into_iter()
+        .find(|(name, _)| *name == "RUSTSHARE_MEMORY_WORKER_SECRET")
+    {
+        return Err(match reason {
+            SecretViolation::TooShort => "RUSTSHARE_MEMORY_WORKER_SECRET: too short",
+            SecretViolation::InvalidKey => "RUSTSHARE_MEMORY_WORKER_SECRET: invalid key",
+            SecretViolation::Placeholder => "RUSTSHARE_MEMORY_WORKER_SECRET: placeholder",
+            SecretViolation::LowEntropy => "RUSTSHARE_MEMORY_WORKER_SECRET: low entropy",
+            SecretViolation::Reused => "RUSTSHARE_MEMORY_WORKER_SECRET: reused",
+        });
+    }
+    SecretPolicy::Token
+        .validate(value)
+        .map_err(|reason| match reason {
+            SecretViolation::TooShort => "RUSTSHARE_MEMORY_WORKER_SECRET: too short",
+            SecretViolation::InvalidKey => "RUSTSHARE_MEMORY_WORKER_SECRET: invalid key",
+            SecretViolation::Placeholder => "RUSTSHARE_MEMORY_WORKER_SECRET: placeholder",
+            SecretViolation::LowEntropy => "RUSTSHARE_MEMORY_WORKER_SECRET: low entropy",
+            SecretViolation::Reused => "RUSTSHARE_MEMORY_WORKER_SECRET: reused",
+        })
+}
+
+/// Validate configured machine credentials without including their contents in errors.
+pub fn validate_machine_secrets() -> Vec<String> {
+    validate_machine_secrets_from(|name| std::env::var(name).ok())
+}
+
+fn validate_machine_secrets_from(mut get: impl FnMut(&str) -> Option<String>) -> Vec<String> {
+    let mut errors = Vec::new();
+    let mut required_secrets = vec![
+        "JWT_SECRET",
+        "RUSTSHARE_SECRET_ENCRYPTION_KEY",
+        "RUSTSHARE_CHAT_WEBHOOK_SECRET",
+    ];
+    if get("RUSTSHARE_MEMORY_EXECUTION_MODE").as_deref() == Some("external") {
+        required_secrets.push("RUSTSHARE_MEMORY_WORKER_SECRET");
+    }
+    for required in required_secrets {
+        if get(required)
+            .map(|value| value.trim().is_empty())
+            .unwrap_or(true)
+        {
+            errors.push(format!("{required}: missing"));
+        }
+    }
+    let tokens: Vec<_> = SERVER_TOKENS
+        .iter()
+        .map(|&name| (name, get(name)))
+        .collect();
+    let encryption_key = get("RUSTSHARE_SECRET_ENCRYPTION_KEY");
+    let chat_authority = get("RUSTSHARE_CHAT_AUTHORITY");
+    errors.extend(validate_machine_secret_values(
+        &tokens,
+        encryption_key.as_deref(),
+        chat_authority.as_deref(),
+    ));
+    errors
+}
+
+fn validate_machine_secret_values(
+    tokens: &[(&'static str, Option<String>)],
+    encryption_key: Option<&str>,
+    chat_authority: Option<&str>,
+) -> Vec<String> {
+    let mut inputs: Vec<(&'static str, SecretPolicy, &str)> = SERVER_TOKENS
+        .iter()
+        .filter_map(|&name| {
+            let value = tokens
+                .iter()
+                .find(|entry| entry.0 == name)?
+                .1
+                .as_deref()?
+                .trim();
+            if value.is_empty()
+                || (name == "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY" && chat_authority != Some("buzz"))
+            {
+                return None;
+            }
+            Some((name, SecretPolicy::Token, value))
+        })
+        .collect();
+    if let Some(key) = encryption_key.map(str::trim).filter(|key| !key.is_empty()) {
+        inputs.push(("RUSTSHARE_SECRET_ENCRYPTION_KEY", SecretPolicy::Key, key));
+    }
+    validate_configured_secrets(&inputs)
+}
+
+fn validate_configured_secrets(inputs: &[(&'static str, SecretPolicy, &str)]) -> Vec<String> {
+    violations(inputs)
+        .into_iter()
+        .map(|(name, reason)| format!("{name}: {}", describe(reason)))
+        .collect()
+}
+
+fn describe(reason: SecretViolation) -> &'static str {
+    match reason {
+        SecretViolation::TooShort => "must contain at least 32 characters",
+        SecretViolation::InvalidKey => "must be a nonuniform base64-encoded 32-byte key",
+        SecretViolation::Placeholder => "uses a reserved placeholder",
+        SecretViolation::LowEntropy => "does not meet the entropy screen",
+        SecretViolation::Reused => "duplicates another configured machine secret",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn configured_validation_does_not_render_values() {
+        let name = "SECRET_CONFIG_TEST_RANDOM_VALUE";
+        std::env::set_var(name, "sensitive-test-value");
+        let value = std::env::var(name).unwrap();
+        let error = vec![(name, SecretPolicy::Token, value.as_str())]
+            .into_iter()
+            .flat_map(|x| violations(&[x]))
+            .map(|(n, r)| format!("{n}: {}", describe(r)))
+            .collect::<Vec<_>>()
+            .join(" ");
+        std::env::remove_var(name);
+        assert!(error.contains(name));
+        assert!(!error.contains(&value));
+    }
+
+    #[test]
+    fn external_worker_rejects_reused_server_token() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let inputs = [
+            ("JWT_SECRET", SecretPolicy::Token, token),
+            ("RUSTSHARE_MEMORY_WORKER_SECRET", SecretPolicy::Token, token),
+        ];
+        let result = validate_worker_secret(token, &inputs);
+        assert_eq!(result, Err("RUSTSHARE_MEMORY_WORKER_SECRET: reused"));
+    }
+
+    #[test]
+    fn rustfs_alias_does_not_hide_aws_reuse_with_server_tokens() {
+        use base64::Engine as _;
+        use std::collections::HashMap;
+
+        let token = "0123456789abcdef0123456789abcdef";
+        let mut key_bytes = [1u8; 32];
+        key_bytes[31] = 2;
+        let key = base64::engine::general_purpose::STANDARD.encode(key_bytes);
+        let values = HashMap::from([
+            ("JWT_SECRET", token.to_owned()),
+            ("AWS_SECRET_ACCESS_KEY", token.to_owned()),
+            ("RUSTFS_ROOT_PASSWORD", token.to_owned()),
+            ("RUSTSHARE_SECRET_ENCRYPTION_KEY", key),
+            (
+                "RUSTSHARE_CHAT_WEBHOOK_SECRET",
+                "fedcba9876543210fedcba9876543210".to_owned(),
+            ),
+        ]);
+        let errors = validate_machine_secrets_from(|name| values.get(name).cloned());
+        assert!(
+            errors.contains(&"JWT_SECRET: duplicates another configured machine secret".to_owned())
+        );
+        assert!(errors.contains(
+            &"AWS_SECRET_ACCESS_KEY: duplicates another configured machine secret".to_owned()
+        ));
+    }
+}
