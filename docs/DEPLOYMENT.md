@@ -107,10 +107,14 @@ docker compose ps
 ### 4. Verify health
 
 ```bash
-./scripts/final-launch-smoke.sh
+curl -fsS http://localhost/health
 ```
 
-Expected output: all containers running, health checks passing, login API responding.
+For a full login and sharing smoke test on a disposable installation, set a
+strong `RUSTSHARE_DEMO_VIEWER_PASSWORD` in `.env` before startup or provide
+an existing test account via `VIEWER_EMAIL` and `VIEWER_PASSWORD`. Then run
+`./scripts/final-launch-smoke.sh`. Pre-flight leaves the demo account disabled
+by default. Clearing the password later does not delete an existing account.
 
 ### 5. Access the application
 
@@ -118,9 +122,9 @@ Open http://localhost in your browser.
 
 Default accounts (when `PASSWORD_LOGIN_ENABLED=true`):
 - Admin: `admin@localhost` — password from `RUSTSHARE_ADMIN_PASSWORD` in `.env`
-- Demo viewer: `viewer@localhost` — password from `RUSTSHARE_DEMO_VIEWER_PASSWORD` in `.env`
+- Optional demo viewer: `viewer@localhost` — created only when `RUSTSHARE_DEMO_VIEWER_PASSWORD` is set in Compose.
 
-> If you ran `./scripts/pre-flight.sh`, passwords were auto-generated. Retrieve the admin password from the secure bootstrap file inside the backend container: `scripts/read-bootstrap-password.sh "$(docker compose ps -q backend)"` (path configurable via `RUSTSHARE_BOOTSTRAP_PASSWORD_FILE`).
+> If you left the admin password blank, retrieve it from the secure bootstrap file inside the backend container with `scripts/read-bootstrap-password.sh "$(docker compose ps -q backend)"` (path configurable via `RUSTSHARE_BOOTSTRAP_PASSWORD_FILE`).
 >
 > **Record the admin password immediately.** The bootstrap file lives in container-local storage and does **not** survive container recreation (`docker compose down`, `--force-recreate`). `RUSTSHARE_ADMIN_PASSWORD` is read only when the database has no users, so changing it later does not reset an existing account. If the sole enabled administrator loses access, use the offline recovery procedure below.
 
@@ -324,7 +328,7 @@ them with `scripts/pre-flight.sh` or manually with `openssl rand -base64 32`.
 | `POSTGRES_PASSWORD` | `openssl rand -hex 32` | Rotate periodically and whenever a team member with access leaves. Update `DATABASE_URL` and restart the stack. |
 | `RUSTFS_ROOT_USER` / `RUSTFS_ROOT_PASSWORD` | Run `scripts/pre-flight.sh` (user: alphanumeric access key; password: `openssl rand -hex 32`) | Rotate together. Update `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` and any S3 clients. |
 | `RUSTSHARE_ADMIN_PASSWORD` | Optional — leave empty to auto-generate a password stored in the secure bootstrap file (record it immediately; the bootstrap file does not survive container recreation). | Rotate after first login and whenever the admin credential is suspected to be exposed. |
-| `RUSTSHARE_DEMO_VIEWER_PASSWORD` | Run `scripts/pre-flight.sh` (`openssl rand -hex 32`) | Rotate if demo mode is enabled in production (not recommended). |
+| `RUSTSHARE_DEMO_VIEWER_PASSWORD` | Optional. Set a separate random password only on a demo or test installation. | Disable or remove demo accounts before production. |
 
 ### Optional secrets
 

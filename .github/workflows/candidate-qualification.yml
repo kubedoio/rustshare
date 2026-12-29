@@ -105,6 +105,8 @@ jobs:
           set -euo pipefail
           password="$(openssl rand -hex 32)"
           echo "::add-mask::${password}"
+          viewer_password="$(openssl rand -hex 32)"
+          echo "::add-mask::${viewer_password}"
           override="${RUNNER_TEMP}/candidate-admin-compose-override.yml"
           umask 077
           cat >"${override}" <<EOF
@@ -112,7 +114,11 @@ jobs:
             backend:
               environment:
                 RUSTSHARE_ADMIN_PASSWORD: "${password}"
+                RUSTSHARE_DEMO_VIEWER_USERNAME: viewer
+                RUSTSHARE_DEMO_VIEWER_EMAIL: viewer@localhost
+                RUSTSHARE_DEMO_VIEWER_PASSWORD: "${viewer_password}"
           EOF
+          printf 'CANDIDATE_VIEWER_PASSWORD=%s\n' "${viewer_password}" >>"$GITHUB_ENV"
           printf 'CANDIDATE_ADMIN_PASSWORD=%s\nCANDIDATE_ADMIN_COMPOSE_OVERRIDE=%s\n' \
             "${password}" "${override}" >>"${GITHUB_ENV}"
 
@@ -121,6 +127,7 @@ jobs:
         env:
           ADMIN_EMAIL: admin@localhost
           ADMIN_PASSWORD: ${{ env.CANDIDATE_ADMIN_PASSWORD }}
+          RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ env.CANDIDATE_VIEWER_PASSWORD }}
           ELEMBRA_COMPOSE_EXTRA_FILE: ${{ env.CANDIDATE_ADMIN_COMPOSE_OVERRIDE }}
         run: |
           set -euo pipefail
@@ -132,6 +139,7 @@ jobs:
         if: always()
         run: |
           rm -f -- "${CANDIDATE_ADMIN_COMPOSE_OVERRIDE:-}"
+          printf 'CANDIDATE_VIEWER_PASSWORD=\n' >>"$GITHUB_ENV"
           printf 'CANDIDATE_ADMIN_PASSWORD=\nCANDIDATE_ADMIN_COMPOSE_OVERRIDE=\n' >>"$GITHUB_ENV"
 
       - name: Install Playwright browser dependencies
