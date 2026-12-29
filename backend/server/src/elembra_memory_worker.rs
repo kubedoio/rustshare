@@ -31,8 +31,22 @@ struct HealthState {
     stale_after: Duration,
 }
 
+fn install_tls_provider() {
+    // Both ring and aws-lc-rs are linked, so rustls cannot choose automatically.
+    tokio_rustls::rustls::crypto::aws_lc_rs::default_provider()
+        .install_default()
+        .ok();
+}
+
+#[test]
+fn worker_can_build_tls_config_with_both_providers_linked() {
+    install_tls_provider();
+    let _ = tokio_rustls::rustls::ClientConfig::builder();
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    install_tls_provider();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
