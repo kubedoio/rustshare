@@ -83,7 +83,10 @@ jobs:
       - name: Test Kanban E2E fixture cleanup contract
         run: python3 scripts/test_kanban_persistence_e2e_cleanup.py
       - name: Test release deployment bundle
-        run: python3 scripts/test_release_bundle.py
+        run: |
+          python3 scripts/test_release_bundle.py
+          python3 scripts/test_candidate_qualification_workflow.py
+          python3 scripts/test-run-installed-release-acceptance.py
       - name: Verify production deployment safeguards
         env:
           POSTGRES_PASSWORD: compose-validation-only
@@ -107,6 +110,16 @@ jobs:
           jq -e '.services.backend.environment.RUST_LOG == "info"' /tmp/default-compose.json
           docker compose -f docker-compose.yml -f docker-compose.prod.yml config --format json > /tmp/production-compose.json
           jq -e '.services.backend.environment.RUST_LOG == "info"' /tmp/production-compose.json
+          # Bootstrap requires either a complete viewer identity or no seed at all.
+          docker compose --env-file .env.example -f docker-compose.restore-drill.yml config --format json > /tmp/restore-compose.json
+          for config in /tmp/default-compose.json /tmp/production-compose.json /tmp/restore-compose.json; do
+            jq -e '.services.backend.environment | [.RUSTSHARE_DEMO_VIEWER_USERNAME,
+              .RUSTSHARE_DEMO_VIEWER_EMAIL, .RUSTSHARE_DEMO_VIEWER_PASSWORD] | all(. == "")' "$config"
+          done
+          RUSTSHARE_DEMO_VIEWER_PASSWORD=compose-validation-only docker compose --env-file .env.example \
+            -f docker-compose.yml config --format json | jq -e '.services.backend.environment |
+              .RUSTSHARE_DEMO_VIEWER_USERNAME == "viewer" and .RUSTSHARE_DEMO_VIEWER_EMAIL == "viewer@localhost" and
+              .RUSTSHARE_DEMO_VIEWER_PASSWORD == "compose-validation-only" and .RUST_LOG == "info"'
           RUST_LOG=debug docker compose -f docker-compose.yml -f docker-compose.prod.yml config --format json | \
             jq -e '.services.backend.environment.RUST_LOG == "debug"'
           for required_var in \
