@@ -36,6 +36,18 @@ class CandidateQualificationWorkflowTests(unittest.TestCase):
         self.assertIn('rm -f -- "${CANDIDATE_ADMIN_COMPOSE_OVERRIDE:-}"', WORKFLOW)
         self.assertIn('printf \'CANDIDATE_ADMIN_PASSWORD=\\nCANDIDATE_ADMIN_COMPOSE_OVERRIDE=\\n\' >>"$GITHUB_ENV"', WORKFLOW)
 
+    def test_installed_acceptance_supplies_its_own_viewer(self):
+        setup = WORKFLOW.split('Configure disposable installed admin credentials', 1)[1].split(
+            'Install Playwright browser dependencies', 1
+        )[0]
+        self.assertIn('viewer_password="$(openssl rand -hex 32)"', setup)
+        self.assertIn('echo "::add-mask::${viewer_password}"', setup)
+        self.assertIn('RUSTSHARE_DEMO_VIEWER_USERNAME: viewer', setup)
+        self.assertIn('RUSTSHARE_DEMO_VIEWER_EMAIL: viewer@localhost', setup)
+        self.assertIn('RUSTSHARE_DEMO_VIEWER_PASSWORD: "${viewer_password}"', setup)
+        self.assertIn('RUSTSHARE_DEMO_VIEWER_PASSWORD: ${{ env.CANDIDATE_VIEWER_PASSWORD }}', setup)
+        self.assertIn('CANDIDATE_VIEWER_PASSWORD=\\n', setup)
+
     def test_candidate_workflow_accepts_only_the_release_workflow_path(self):
         match = re.search(
             r"jq -e --arg sha .*? '([\s\S]*?)'\s+candidate/qualification-run\.json",

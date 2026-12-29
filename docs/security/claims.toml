@@ -502,7 +502,7 @@ doc = "DEPLOYMENT.md#required-production-secrets"
 claim = "Production secret configuration"
 status = "operator-responsibility"
 evidence = []
-last_reviewed = "2026-12-27"
+last_reviewed = "2026-12-29"
 
 [[claim]]
 id = "DEPLOY-SECRET-ROTATION"
@@ -542,7 +542,7 @@ doc = "configuration.md#authentication--security"
 claim = "Authentication and encryption secret settings"
 status = "operator-responsibility"
 evidence = []
-last_reviewed = "2026-12-27"
+last_reviewed = "2026-12-29"
 
 [[claim]]
 id = "CONFIG-PROXY"

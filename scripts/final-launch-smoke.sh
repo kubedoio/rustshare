@@ -344,7 +344,7 @@ fi
 
 if [[ -z "${VIEWER_PASSWORD}" ]]; then
 	echo "ERROR: VIEWER_PASSWORD or RUSTSHARE_DEMO_VIEWER_PASSWORD must be set." >&2
-	echo "Run scripts/pre-flight.sh to populate .env, or set VIEWER_PASSWORD explicitly." >&2
+	echo "Use a test viewer and set VIEWER_PASSWORD, or configure the optional demo viewer before startup." >&2
 	exit 1
 fi
 

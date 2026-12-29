@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 - Separate user and public-share JWTs by claim type, audience, pinned HS256 keys derived per kind and key ID, with a database-persisted legacy user-token cutoff. **Upgrade note:** rolling back to a server version before this change invalidates tokens issued by the new version; users must sign in or reopen public shares. Legacy acceptance ends at the fixed database cutoff (default first deployment plus the configured user-token lifetime).
+- Keep the Compose demo viewer disabled until a password is set and default new quickstart environments to `info` logging.
 - Validate production machine secrets at startup and in pre-flight, with value-free errors, a shared Rust/Python policy, and fail-fast Compose requirements.
 - Validate alpha Buzz key aliases and external-relay credentials in pre-flight, and generate the memory-worker token when external execution mode is enabled.
 - Release builds pin builder images and use locked dependencies. Precompiled backend image builds require a SHA-256 checksum for each target platform.
