@@ -54,6 +54,8 @@ sudo -n docker tag rustshare-backend:pilot "${candidate_tag}"
 actual_sha="$(sudo -n docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "${candidate_tag}")"
 test "${actual_sha}" = "${candidate_sha}"
 
+# Set RUSTFS_PUBLIC_ENDPOINT in the deployment .env to the HTTPS presign origin.
+# See the deployment guide's verified internal transport section before upgrading.
 export RUSTSHARE_BACKEND_IMAGE="${candidate_tag}"
 export FWS_PRIVATE_BIND_ADDRESS="REPLACE_WITH_HOST_PRIVATE_IP"
 export RUSTSHARE_BACKEND_PULL_POLICY=never

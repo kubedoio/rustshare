@@ -45,15 +45,22 @@ The release bundle must provide immutable `RUSTSHARE_BACKEND_IMAGE` and
 RUSTSHARE_BACKEND_IMAGE=ghcr.io/kubedoio/rustshare-backend@sha256:<published-digest> \
 ELEMBRA_CHAT_OBSERVER_IMAGE=ghcr.io/kubedoio/rustshare-chat-observer@sha256:<published-digest> \
   ./scripts/elembra.sh init --with-chat --release
+```
+
+Set `RUSTSHARE_PUBLIC_URL` and `RUSTFS_PUBLIC_ENDPOINT` in `.env` to the
+browser-facing HTTPS URLs. Provision their certificates and proxies before
+starting the release. Follow the [verified internal transport](../DEPLOYMENT.md#verified-internal-transport)
+instructions for external databases, object storage and Memory workers.
+
+```bash
 ./scripts/elembra.sh up
 ./scripts/elembra.sh status
 ```
 
-Configure DNS and the documented reverse proxy before inviting users. Use
-HTTPS for the web/API origin and WSS for Chat. Keep backend and relay listener
-ports bound to the host/proxy boundary; the release launcher binds nginx to
-`127.0.0.1:8080` for a same-host TLS proxy. Do not expose PostgreSQL, Redis, or
-RustFS publicly.
+Configure DNS and the documented reverse proxy before inviting users. Use WSS
+for Chat. Keep backend and relay listener ports bound to the host/proxy
+boundary. The release launcher binds nginx to `127.0.0.1:8080` for a same-host
+TLS proxy. Keep PostgreSQL, Redis and the RustFS listener on private networks.
 
 ## OIDC
 

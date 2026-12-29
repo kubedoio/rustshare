@@ -7,7 +7,10 @@ use rustshare_core::{
     services::{ContentIndexer, KeywordIndexer, SimpleEmbeddingGenerator, VectorStore},
 };
 use rustshare_server::{
-    config::OutboxWorkerConfig,
+    config::{
+        transport::{strict_startup_checks, TransportPolicy},
+        OutboxWorkerConfig,
+    },
     memory_files_external_reconcile::{self, ExternalReconcileConfig},
     memory_files_worker_consumer::MemoryFilesWorkerConsumer,
     memory_worker_files_client::MemoryWorkerFilesClient,
@@ -45,7 +48,7 @@ async fn main() -> anyhow::Result<()> {
         "elembra-memory-worker requires RUSTSHARE_MEMORY_EXECUTION_MODE=external"
     );
 
-    if !cfg!(debug_assertions) {
+    if strict_startup_checks() {
         rustshare_server::secret_config::validate_memory_worker_secret()
             .map_err(anyhow::Error::msg)?;
     }
@@ -60,12 +63,15 @@ async fn main() -> anyhow::Result<()> {
         (4..=8).contains(&max_connections),
         "MEMORY_WORKER_DB_MAX_CONNECTIONS must be between 4 and 8 to reserve connections for fenced indexing"
     );
+    let mut transport = TransportPolicy::from_env();
+    let database = transport.database_options("MEMORY_DATABASE_URL", &database_url)?;
+    let files = MemoryWorkerFilesClient::from_env(&mut transport)?;
+    transport.warn_if_opted_out();
     let pool = PgPoolOptions::new()
         .max_connections(max_connections)
-        .connect(&database_url)
+        .connect_with(database)
         .await?;
     let metrics = rustshare_server::metrics::init_metrics();
-    let files = MemoryWorkerFilesClient::from_env()?;
     let mode = MemoryExecutionMode::External;
     let mode_store = MemoryExecutionModeStore::new(pool.clone());
     let mode_process_id = uuid::Uuid::new_v4();
@@ -109,13 +115,13 @@ async fn main() -> anyhow::Result<()> {
         Arc::new(KeywordIndexerNoteSink::new(keywords))
     };
     let consumer = Arc::new(
-        MemoryFilesWorkerConsumer::new(pool.clone(), catalog, files, index_sink)
+        MemoryFilesWorkerConsumer::new(pool.clone(), catalog, files.clone(), index_sink)
             .with_execution_guard(Arc::clone(&mode_active))
             .with_execution_fence(execution_fence),
     );
     let (reconcile_task, reconcile_healthy) = memory_files_external_reconcile::spawn(
         pool.clone(),
-        MemoryWorkerFilesClient::from_env()?,
+        files,
         Arc::clone(&consumer),
         ExternalReconcileConfig::from_env()?,
         shutdown_tx.subscribe(),

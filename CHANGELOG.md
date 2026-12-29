@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- **Upgrade note:** Production now requires HTTPS for presigned object-store URLs and verified transport for external database, object-store and Memory worker hops. Custom CA bundles and worker mTLS are available. See the [transport deployment guide](docs/DEPLOYMENT.md#verified-internal-transport).
 - Validate production machine secrets at startup and in pre-flight, with value-free errors, a shared Rust/Python policy, and fail-fast Compose requirements.
 - Validate alpha Buzz key aliases and external-relay credentials in pre-flight, and generate the memory-worker token when external execution mode is enabled.
 - Release builds pin builder images and use locked dependencies. Precompiled backend image builds require a SHA-256 checksum for each target platform.

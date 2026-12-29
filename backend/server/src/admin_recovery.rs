@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use rustshare_auth::PasswordHasher;
+use rustshare_server::config::transport::TransportPolicy;
 use rustshare_storage::MetadataStore;
 use sqlx::postgres::PgPoolOptions;
 use std::io::{IsTerminal, Read};
@@ -26,9 +27,12 @@ pub async fn run() -> Result<()> {
         .install_default()
         .ok();
     let database_url = std::env::var("DATABASE_URL").context("DATABASE_URL is required")?;
+    let mut policy = TransportPolicy::from_env();
+    let options = policy.database_options("DATABASE_URL", &database_url)?;
+    policy.warn_if_opted_out();
     let pool = PgPoolOptions::new()
         .max_connections(1)
-        .connect(&database_url)
+        .connect_with(options)
         .await
         .context("connect to RustShare database")?;
     let password_hash = PasswordHasher::hash(&password).context("hash administrator password")?;
