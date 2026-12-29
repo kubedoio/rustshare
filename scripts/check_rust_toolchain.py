@@ -139,7 +139,7 @@ def check(root: Path) -> list[str]:
                 for match in re.finditer(r"\brust:([^\s\"'{}\[\],]+)", line):
                     # Exact image pins keep the bootstrap compiler aligned too;
                     # Bookworm is independently required for release glibc 2.36.
-                    if match[1] != f"{channel}-bookworm":
+                    if not re.fullmatch(re.escape(channel) + r"-bookworm(?:@sha256:[0-9a-f]{64})?", match[1]):
                         errors.append(f"{name}:{number}: Rust base {match[1]!r}; expected {channel}-bookworm")
 
     dependabot = re.sub(

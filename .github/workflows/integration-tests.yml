@@ -122,7 +122,7 @@ jobs:
           CLEAN_DATABASE_URL="${DATABASE_URL%/rustshare_test}/elembra_clean_install"
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE elembra_clean_install'
           SWAGGER_UI_DOWNLOAD_URL=http://127.0.0.1:9/swagger-ui.zip \
-            cargo build -p rustshare-server --bin rustshare-server
+            cargo build --locked -p rustshare-server --bin rustshare-server
 
           start_server() {
             DATABASE_URL="$CLEAN_DATABASE_URL" SERVER_HOST=127.0.0.1 SERVER_PORT=18080 \
@@ -276,7 +276,7 @@ jobs:
           memory_database_url="$(DATABASE_URL="$e2e_database_url" MEMORY_WORKER_LOGIN="$memory_worker_login" MEMORY_WORKER_PASSWORD="$memory_worker_password" python3 -c 'import os, urllib.parse; u=urllib.parse.urlsplit(os.environ["DATABASE_URL"]); auth=urllib.parse.quote(os.environ["MEMORY_WORKER_LOGIN"], safe="")+":"+urllib.parse.quote(os.environ["MEMORY_WORKER_PASSWORD"], safe=""); host=u.hostname or ""; host=f"[{host}]" if ":" in host else host; netloc=auth+"@"+host+(f":{u.port}" if u.port else ""); print(urllib.parse.urlunsplit((u.scheme, netloc, u.path, u.query, u.fragment)))')"
           worker_acl_ok="$(psql "$memory_database_url" -v ON_ERROR_STOP=1 -Atc "SELECT has_table_privilege(current_user, 'public.memory_files_catalog', 'SELECT') AND has_table_privilege(current_user, 'public.integration_outbox', 'SELECT') AND NOT has_table_privilege(current_user, 'public.files', 'SELECT') AND NOT has_table_privilege(current_user, 'public.file_versions', 'SELECT') AND NOT has_table_privilege(current_user, 'public.connector_external_mappings', 'SELECT') AND NOT has_table_privilege(current_user, 'public.connector_worker_credentials', 'SELECT')")"
           [[ "$worker_acl_ok" == "t" ]]
-          cargo build -p rustshare-server --bin elembra-memory-worker
+          cargo build --locked -p rustshare-server --bin elembra-memory-worker
           RUST_LOG=warn SERVER_HOST=127.0.0.1 SERVER_PORT=18333 RUSTSHARE_CHAT_AUTHORITY=local \
             RUSTSHARE_CHAT_PROVISIONING=manual RUSTSHARE_MEMORY_EXECUTION_MODE=external \
             RUSTSHARE_MEMORY_WORKER_SECRET="$memory_worker_secret" \

@@ -187,12 +187,16 @@ jobs:
           - target: x86_64-unknown-linux-gnu
           - target: aarch64-unknown-linux-gnu
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     # Build inside the same base image the Dockerfile builder stage uses
     # (rust:1.97.1-bookworm, glibc 2.36). Building on the ubuntu-latest host
     # (glibc 2.39) produced binaries that cannot load in the
     # older runtime images (GLIBC_2.38/2.39 not found).
     container:
-      image: rust:1.97.1-bookworm
+      image: rust:1.97.1-bookworm@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97
     # The container's default shell is /bin/sh (dash), which lacks the `[[`
     # builtin used by the stage step — the arm64 leg silently fell into the
     # x86_64 strip branch and failed. Force bash for every step of this job.
@@ -231,7 +235,7 @@ jobs:
           EOF
 
       - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }} --bin rustshare-server
+        run: cargo build --locked --release --target ${{ matrix.target }} --bin rustshare-server
         env:
           CARGO_NET_RETRY: 10
 
@@ -244,6 +248,12 @@ jobs:
           fi
           cp "target/${{ matrix.target }}/release/rustshare-server" "rustshare-server-${{ matrix.target }}"
           chmod +x "rustshare-server-${{ matrix.target }}"
+
+      - name: Attest precompiled binary
+        if: needs.validate-tag.outputs.qualification_only == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: rustshare-server-${{ matrix.target }}
 
       - name: Upload binary artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -280,6 +290,23 @@ jobs:
           path: ./
           pattern: binary-*
           merge-multiple: true
+
+      - name: Verify precompiled binary provenance and checksums
+        id: verify_precompiled
+        if: needs.validate-tag.outputs.qualification_only == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.validate-tag.outputs.commit }}
+        run: |
+          set -euo pipefail
+          for binary in rustshare-server-x86_64-unknown-linux-gnu rustshare-server-aarch64-unknown-linux-gnu; do
+            test -s "$binary"
+            gh attestation verify "$binary" --repo "$GITHUB_REPOSITORY" \
+              --cert-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}" \
+              --source-digest "$RELEASE_COMMIT" --source-ref "$GITHUB_REF" >/dev/null
+          done
+          echo "sha256_amd64=$(sha256sum rustshare-server-x86_64-unknown-linux-gnu | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          echo "sha256_arm64=$(sha256sum rustshare-server-aarch64-unknown-linux-gnu | awk '{print $1}')" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
@@ -360,6 +387,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             USE_PRECOMPILED=true
+            RUSTSHARE_SERVER_SHA256_AMD64=${{ steps.verify_precompiled.outputs.sha256_amd64 }}
+            RUSTSHARE_SERVER_SHA256_ARM64=${{ steps.verify_precompiled.outputs.sha256_arm64 }}
             VITE_BRANDING_NAME=${{ vars.VITE_BRANDING_NAME }}
             VITE_BRANDING_LOGO_URL=${{ vars.VITE_BRANDING_LOGO_URL }}
             VITE_BRANDING_THEME=${{ vars.VITE_BRANDING_THEME }}

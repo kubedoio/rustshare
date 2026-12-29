@@ -462,3 +462,19 @@ for the core bundle. This is separate from the full Release workflow's
 multi-platform backend/observer qualification; do not rebuild the tested Pilot
 backend merely to enter that route. No publication authorization is implied by
 candidate admission or bundle generation.
+
+## Build inputs
+
+Release binaries use Cargo.lock with `--locked`. The backend frontend stage
+uses `npm ci --ignore-scripts`. The release container and default builders
+use reviewed digests. Pilot Release separately resolves and records the
+current digests of the same tags, which may supersede these defaults. Use the
+[builder update procedure](DEPENDENCY_MANAGEMENT.md#builder-updates) to
+reconcile drift. These checks do not establish bit-for-bit reproducibility.
+
+For precompiled qualification builds the workflow verifies each binary's
+GitHub build provenance before passing its SHA-256 to Docker. Supply
+`RUSTSHARE_SERVER_SHA256_AMD64` for linux/amd64 and
+`RUSTSHARE_SERVER_SHA256_ARM64` for linux/arm64 when using
+`USE_PRECOMPILED=true`. These are hashes of the verified inputs before
+stripping. A local checksum alone cannot establish provenance.

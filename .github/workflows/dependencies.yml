@@ -19,6 +19,31 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  builder-digests:
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Propose same-tag builder digest updates
+        id: refresh
+        run: |
+          bash scripts/refresh-builder-digests.sh
+          git diff > "$RUNNER_TEMP/builder-digests.patch"
+          if ! git diff --quiet; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "Builder updates available in the builder-digests artifact." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Save proposed digest changes
+        if: steps.refresh.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: builder-digests
+          path: ${{ runner.temp }}/builder-digests.patch
+          if-no-files-found: error
 
   check-frontend-dependencies:
     name: Check Frontend Dependencies
