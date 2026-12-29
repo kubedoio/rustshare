@@ -10,6 +10,7 @@ test('enforcing CSP supports login, Notes editing, diagram tools, and same-origi
 }) => {
 	test.setTimeout(90_000);
 	const cspViolations: string[] = [];
+	const browserErrors: string[] = [];
 	let websocketConnected = false;
 	let noteId: string | null = null;
 	await page.addInitScript(() => {
@@ -21,6 +22,7 @@ test('enforcing CSP supports login, Notes editing, diagram tools, and same-origi
 		});
 	});
 	page.on('console', (message) => {
+		if (message.type() === 'error') browserErrors.push(message.text());
 		if (message.type() === 'error' && /content security policy|refused to/i.test(message.text())) {
 			cspViolations.push(message.text());
 		}
@@ -77,7 +79,11 @@ test('enforcing CSP supports login, Notes editing, diagram tools, and same-origi
 		await expect(sketchOption).toBeVisible();
 		await sketchOption.dispatchEvent('click');
 		await expect(page.getByRole('listbox', { name: 'Insert block' })).toHaveCount(0);
-		await expect(page.locator('.excalidraw')).toBeVisible({ timeout: 30_000 });
+		try {
+			await expect(page.locator('.excalidraw')).toBeVisible({ timeout: 30_000 });
+		} catch (error) {
+			throw new Error(`${error}\nBrowser errors: ${browserErrors.join('\n')}`, { cause: error });
+		}
 
 		await page.getByTestId('toolbar-embeddable').click();
 		await page.getByText('Mermaid to Excalidraw', { exact: true }).click();
