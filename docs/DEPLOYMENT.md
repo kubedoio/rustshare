@@ -297,7 +297,14 @@ the backend and worker with the production configuration. Confirm that readiness
 succeeds and that a signed upload or download reaches the HTTPS object-store
 endpoint. In a disposable environment, repeat with an unrelated CA or a hostname
 absent from the certificates and confirm that the relevant connection fails.
-With mTLS enabled, confirm that the proxy requires the worker identity.
+Test each trust store independently with a private CA absent from the system
+roots. Restart the affected client after changing its CA file. For PostgreSQL,
+check the backend and worker connections in `pg_stat_ssl` and confirm that
+each reports `ssl = true`. For S3, upload a synthetic file through the backend
+and read the same bytes back. Submit that file to the worker and confirm a
+successful Files API fetch in the proxy access log. With mTLS enabled, repeat
+the fetch without the worker certificate and confirm the proxy rejects it.
+Restore the correct trust and identity files and repeat the successful run.
 
 ### RustFS Upgrades
 
