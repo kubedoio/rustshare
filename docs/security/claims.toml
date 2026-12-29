@@ -193,6 +193,14 @@ evidence = []
 last_reviewed = "2026-12-27"
 
 [[claim]]
+id = "AUTH-JWT-TOKEN-KINDS"
+doc = "security-model.md#bearer-tokens-api--mobile--desktop"
+claim = "JWT token-kind separation and validation"
+status = "being-hardened"
+evidence = ["backend/crates/auth/src/jwt/tests.rs::user_access_token_rejected_by_share_validator", "backend/server/tests/admin_user_read_auth.rs::wrong_jwt_kinds_are_rejected_by_both_http_endpoint_families"]
+last_reviewed = "2026-12-29"
+
+[[claim]]
 id = "AUTH-OIDC-FLOW"
 doc = "security-model.md#oidc-integration"
 claim = "OIDC flow support"

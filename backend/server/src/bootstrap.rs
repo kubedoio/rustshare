@@ -15,7 +15,7 @@ use crate::retention::{spawn_retention_cleanup_worker, RetentionConfig};
 use crate::services::chat_bootstrap::ChatBootstrapService;
 use crate::state::{AppAiService, AppState, AppUploadService, AppUserShareService};
 use crate::trash_cleanup::{spawn_trash_cleanup_worker, TrashCleanupConfig};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rand::RngExt;
 use rustshare_auth::{JwtManager, PasswordHasher};
 #[allow(deprecated)]
@@ -261,13 +261,46 @@ async fn init_stores(
     Ok((metadata_store, event_store, object_store?))
 }
 
-async fn init_jwt_manager(config: &AppConfig) -> Result<Arc<JwtManager>> {
-    Ok(Arc::new(JwtManager::new(
+async fn init_jwt_manager(config: &AppConfig, db_pool: &PgPool) -> Result<Arc<JwtManager>> {
+    let legacy_until = match config.jwt_accept_legacy_until.as_deref() {
+        Some(value) => Some(
+            chrono::DateTime::parse_from_rfc3339(value)
+                .context("RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL must be RFC3339")?
+                .with_timezone(&chrono::Utc),
+        ),
+        None => {
+            sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
+                "UPDATE security_config
+             SET jwt_legacy_accept_until = COALESCE(
+                 jwt_legacy_accept_until,
+                 first_deployed_at + ($1 * INTERVAL '1 hour')
+             )
+             WHERE id = 1
+             RETURNING jwt_legacy_accept_until",
+            )
+            .bind(config.jwt_expiry_hours as f64)
+            .fetch_one(db_pool)
+            .await?
+        }
+    };
+    let accepted_kids = config
+        .jwt_accepted_kids
+        .as_deref()
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|kid| !kid.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    Ok(Arc::new(JwtManager::with_key_ring(
         config.jwt_secret.clone(),
         config.jwt_issuer.clone(),
         config.jwt_audience.clone(),
         config.jwt_expiry_hours,
-    )))
+        &config.jwt_active_kid,
+        &accepted_kids,
+        legacy_until,
+    )?))
 }
 
 async fn init_broadcaster(config: &AppConfig) -> Result<Arc<EventBroadcaster>> {
@@ -691,7 +724,7 @@ pub async fn init_app() -> Result<AppState> {
     let (metadata_store, event_store, object_store) =
         init_stores(&config, db_pool.clone(), blob_lock_pool).await?;
 
-    let jwt_manager = init_jwt_manager(&config).await?;
+    let jwt_manager = init_jwt_manager(&config, &db_pool).await?;
 
     let broadcaster = init_broadcaster(&config).await?;
 

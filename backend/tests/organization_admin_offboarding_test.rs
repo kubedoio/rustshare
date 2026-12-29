@@ -221,23 +221,25 @@ async fn organization_admin_offboarding_is_transactional_tenant_scoped_and_retry
     let target_jwt = create_auth_token(&state, target, tenant);
     let mut future_iat_claims = state
         .jwt_manager
-        .validate(&target_jwt)
+        .verify::<rustshare_auth::Claims>(&target_jwt)
         .expect("target JWT claims");
-    future_iat_claims.iat += 60;
+    future_iat_claims.registered.iat += 15;
     let future_iat_jwt = state
         .jwt_manager
-        .encode_custom_claims(&future_iat_claims)
+        .issue(&future_iat_claims)
         .expect("future-issued test token");
     let admin_jwt = create_auth_token(&state, admin, tenant);
     let share_jwt = state
         .jwt_manager
-        .encode_custom_claims(&rustshare_auth::ShareSessionClaims::new(
+        .issue(&rustshare_auth::ShareSessionClaims::new(
             public_share,
             Some(file),
             None,
             rustshare_core::domain::SharePermissions::View,
             tenant,
-            3600,
+            state
+                .jwt_manager
+                .registered(rustshare_auth::TokenKind::ShareSession),
         ))
         .expect("share session token");
     let app = rustshare_server::routes::admin_routes()

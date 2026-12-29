@@ -4,6 +4,7 @@ use axum::{
     body::{to_bytes, Body},
     extract::ConnectInfo,
     http::{header, Request, StatusCode},
+    Router,
 };
 use rustshare_server::middleware::TrustedProxies;
 use serde_json::Value;
@@ -12,6 +13,93 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tower::ServiceExt;
 use uuid::Uuid;
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL and RustFS"]
+async fn wrong_jwt_kinds_are_rejected_by_both_http_endpoint_families() {
+    assert_disposable_test_destinations();
+    let (state, _) = common::setup_test_server().await;
+    let manager = &state.jwt_manager;
+    let share_token = manager
+        .issue(&rustshare_auth::ShareSessionClaims::new(
+            Uuid::new_v4(),
+            None,
+            None,
+            rustshare_core::domain::SharePermissions::View,
+            Uuid::new_v4(),
+            manager.registered(rustshare_auth::TokenKind::ShareSession),
+        ))
+        .expect("share session token");
+    let user_token = manager
+        .generate(Uuid::new_v4(), "kind-check@example.test", Uuid::new_v4())
+        .expect("user token");
+    let app = Router::new()
+        .merge(rustshare_server::routes::device_management_routes())
+        .merge(rustshare_server::routes::public_share_routes())
+        .with_state(state);
+
+    for (path, token) in [
+        ("/api/v1/user/devices", share_token),
+        ("/api/v1/public/share/irrelevant/info/session", user_token),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL and RustFS"]
+async fn jwt_legacy_cutoff_is_persisted_after_first_initialization() {
+    assert_disposable_test_destinations();
+    let (state, _) = common::setup_test_server().await;
+    let mut tx = state.db_pool.begin().await.unwrap();
+    let initial: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT jwt_legacy_accept_until FROM security_config WHERE id = 1")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    let initialized: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
+        "UPDATE security_config
+         SET jwt_legacy_accept_until = COALESCE(
+             jwt_legacy_accept_until,
+             first_deployed_at + ($1 * INTERVAL '1 hour')
+         )
+         WHERE id = 1
+         RETURNING jwt_legacy_accept_until",
+    )
+    .bind(24_f64)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    let after_ttl_change: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
+        "UPDATE security_config
+         SET jwt_legacy_accept_until = COALESCE(
+             jwt_legacy_accept_until,
+             first_deployed_at + ($1 * INTERVAL '1 hour')
+         )
+         WHERE id = 1
+         RETURNING jwt_legacy_accept_until",
+    )
+    .bind(48_f64)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(after_ttl_change, initialized);
+    if let Some(initial) = initial {
+        assert_eq!(initialized, Some(initial));
+    }
+    tx.rollback().await.unwrap();
+}
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL and RustFS"]

@@ -17,6 +17,15 @@ pub struct AppConfig {
     pub jwt_audience: String,
     #[serde(default = "default_jwt_expiry_hours")]
     pub jwt_expiry_hours: i64,
+    #[serde(
+        default = "default_jwt_active_kid",
+        rename = "rustshare_jwt_active_kid"
+    )]
+    pub jwt_active_kid: String,
+    #[serde(default, rename = "rustshare_jwt_accepted_kids")]
+    pub jwt_accepted_kids: Option<String>,
+    #[serde(default, rename = "rustshare_jwt_accept_legacy_until")]
+    pub jwt_accept_legacy_until: Option<String>,
     pub rustfs_endpoint: String,
     pub rustfs_region: String,
     pub rustfs_bucket: String,
@@ -251,6 +260,10 @@ fn default_jwt_audience() -> String {
 
 fn default_jwt_expiry_hours() -> i64 {
     24
+}
+
+fn default_jwt_active_kid() -> String {
+    "k1".to_string()
 }
 
 fn default_public_url() -> String {
@@ -787,6 +800,28 @@ impl AppConfig {
                         "JWT_SECRET is using a known weak default value. Generate a strong secret with: openssl rand -base64 32".to_string(),
                     );
                 }
+                if config.jwt_active_kid.trim().is_empty() {
+                    config.jwt_active_kid = default_jwt_active_kid();
+                }
+                for optional in [
+                    &mut config.jwt_accepted_kids,
+                    &mut config.jwt_accept_legacy_until,
+                ] {
+                    if optional
+                        .as_deref()
+                        .is_some_and(|value| value.trim().is_empty())
+                    {
+                        *optional = None;
+                    }
+                }
+                if let Some(cutoff) = config.jwt_accept_legacy_until.as_deref() {
+                    if chrono::DateTime::parse_from_rfc3339(cutoff).is_err() {
+                        errors.push(
+                            "RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL must be an RFC3339 timestamp"
+                                .to_string(),
+                        );
+                    }
+                }
                 if config.rustfs_endpoint.is_empty() {
                     errors.push("RUSTFS_ENDPOINT is required".to_string());
                 }
@@ -1090,6 +1125,42 @@ mod tests {
             "RUSTSHARE_CALENDAR_IMPORT_WORKER_ENABLED",
             "RUSTSHARE_CALENDAR_SYNC_PAST_DAYS",
             "RUSTSHARE_CALENDAR_SYNC_FUTURE_DAYS",
+        ] {
+            std::env::remove_var(name);
+        }
+    }
+
+    #[test]
+    fn from_env_reads_jwt_key_ring_and_requires_rfc3339_legacy_cutoff() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        set_valid_base_env();
+        std::env::set_var("RUSTSHARE_JWT_ACTIVE_KID", "blue-2");
+        std::env::set_var("RUSTSHARE_JWT_ACCEPTED_KIDS", "green-1,old_0");
+        std::env::set_var("RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL", "2027-01-02T03:04:05Z");
+        let config = AppConfig::from_env().expect("valid JWT settings");
+        assert_eq!(config.jwt_active_kid, "blue-2");
+        assert_eq!(config.jwt_accepted_kids.as_deref(), Some("green-1,old_0"));
+        assert_eq!(
+            config.jwt_accept_legacy_until.as_deref(),
+            Some("2027-01-02T03:04:05Z")
+        );
+
+        std::env::set_var("RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL", "tomorrow");
+        let errors = AppConfig::from_env().expect_err("invalid cutoff must fail startup");
+        assert!(errors
+            .iter()
+            .any(|error| error.contains("RFC3339 timestamp")));
+        std::env::set_var("RUSTSHARE_JWT_ACTIVE_KID", " ");
+        std::env::set_var("RUSTSHARE_JWT_ACCEPTED_KIDS", "");
+        std::env::set_var("RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL", "");
+        let config = AppConfig::from_env().expect("blank Compose optionals are unset");
+        assert_eq!(config.jwt_active_kid, "k1");
+        assert_eq!(config.jwt_accepted_kids, None);
+        assert_eq!(config.jwt_accept_legacy_until, None);
+        for name in [
+            "RUSTSHARE_JWT_ACTIVE_KID",
+            "RUSTSHARE_JWT_ACCEPTED_KIDS",
+            "RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL",
         ] {
             std::env::remove_var(name);
         }

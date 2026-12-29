@@ -17,7 +17,11 @@ use std::sync::Arc;
 struct MockJwtManager;
 
 impl rustshare_core::services::JwtOps for MockJwtManager {
-    fn encode_custom_claims<T: serde::Serialize>(&self, _claims: &T) -> Result<String, String> {
+    fn issue_share_session(
+        &self,
+        _share: &rustshare_core::domain::Share,
+        _issued_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<String, String> {
         Ok("test_jwt_token".to_string())
     }
 }
