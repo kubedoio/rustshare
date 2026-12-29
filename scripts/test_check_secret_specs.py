@@ -195,6 +195,7 @@ class SecretPolicyTests(unittest.TestCase):
             )
             self.assertEqual(generated.returncode, 0, generated.stderr)
             values = policy.read_env(copy / ".env")
+            self.assertEqual(values["RUST_LOG"], "info")
             for name in ("JWT_SECRET", "RUSTSHARE_SECRET_ENCRYPTION_KEY", "RUSTSHARE_CHAT_WEBHOOK_SECRET"):
                 self.assertIsNone(policy.validate(values[name], policy.SECRET_SPECS[name][0]))
             for name in ("RUSTSHARE_DEMO_VIEWER_PASSWORD", "BUZZ_POSTGRES_PASSWORD", "BUZZ_RUSTFS_ACCESS_KEY", "BUZZ_RUSTFS_SECRET_KEY"):

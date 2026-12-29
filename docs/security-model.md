@@ -249,6 +249,10 @@ Outbound IMAP and SMTP connections verify certificate chains and hostnames by de
 
 ### Required Secrets
 
+The Compose quickstart uses `info` logging and skips demo viewer creation
+when its password is empty. Pre-flight leaves that password unset. Check
+existing `.env` overrides and remove any existing demo accounts separately.
+
 See the [deployment secret guidance](DEPLOYMENT.md#required-production-secrets) for operator configuration. Secret-related claims are tracked in the registry.
 
 ### Secret Hygiene

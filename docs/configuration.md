@@ -192,10 +192,10 @@ These settings control asynchronous processing for user-selected IMAP imports.
 |----------|-------------|---------|-----------|
 | `RUSTSHARE_ADMIN_USERNAME` | Default admin username created on first boot. | `admin` | No |
 | `RUSTSHARE_ADMIN_EMAIL` | Default admin email created on first boot. | `admin@localhost` | No |
-| `RUSTSHARE_ADMIN_PASSWORD` | Default admin password created on first boot. If empty, a random password is generated and printed to logs. | — | No |
+| `RUSTSHARE_ADMIN_PASSWORD` | Initial admin password. If empty, the backend writes a generated password to its secure bootstrap file on first boot. | — | No |
 | `RUSTSHARE_DEMO_VIEWER_USERNAME` | Demo viewer account username. | `viewer` | No |
 | `RUSTSHARE_DEMO_VIEWER_EMAIL` | Demo viewer account email. | `viewer@localhost` | No |
-| `RUSTSHARE_DEMO_VIEWER_PASSWORD` | Demo viewer account password. | — | No |
+| `RUSTSHARE_DEMO_VIEWER_PASSWORD` | Opt into the demo viewer in Compose. Pre-flight leaves this blank. Clearing it later does not disable an existing account. | — | No |
 | `RUSTSHARE_DEMO_VIEWER_DISPLAY_NAME` | Demo viewer display name. | `Viewer User` | No |
 | `RUSTFS_ROOT_USER` | RustFS root user (must match `AWS_ACCESS_KEY_ID`). | — | **Yes** |
 | `RUSTFS_ROOT_PASSWORD` | RustFS root password (must match `AWS_SECRET_ACCESS_KEY`). | — | **Yes** |
@@ -206,14 +206,14 @@ These settings control asynchronous processing for user-selected IMAP imports.
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `RUST_LOG` | Rust tracing/log filter. Use `info` for production; `debug` or `info,rustshare=debug` for development. | `info,rustshare=debug` |
+| `RUST_LOG` | Rust tracing filter. Use `info` for production. Existing `.env` overrides are preserved. | `info` in Compose and `.env.example` |
 
 Examples:
 
 ```bash
 RUST_LOG=info                    # Production
 RUST_LOG=debug                   # Verbose development
-RUST_LOG=info,rustshare=debug    # Default: info globally, debug for RustShare crates
+RUST_LOG=info,rustshare=debug    # Development only, debug for RustShare crates
 RUST_LOG=error                   # Quiet: errors only
 ```
 
@@ -325,7 +325,7 @@ The following variables **must** be set to strong, unique values. The server ref
 
 | Variable | Risk |
 |----------|------|
-| `RUSTSHARE_ADMIN_PASSWORD` | If left empty, a random password is generated on first boot and printed to logs. Retrieve it immediately and change it. |
+| `RUSTSHARE_ADMIN_PASSWORD` | If left empty, retrieve the generated password from the container’s bootstrap file before recreating the container. |
 | `RUSTSHARE_DEMO_VIEWER_PASSWORD` | If set, creates a publicly accessible demo account. Use a strong password or leave empty. |
 | `RUSTSHARE_SCIM_BEARER_TOKEN` | If leaked, allows provisioning/unprovisioning of users **within the single organization bound via `RUSTSHARE_SCIM_TENANT_ID`** (unset that token or the scope to disable the integration). |
 
