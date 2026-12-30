@@ -301,4 +301,8 @@ if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
 	echo "A failed audit-role preflight stopped services or modified the database." >&2
 	exit 1
 fi
+if grep -Eq '^run ' "${DOCKER_CALLS_FILE}"; then
+	echo "A failed audit-role preflight started a restore helper that could replace storage data." >&2
+	exit 1
+fi
 echo "All restore Compose calls preserved dogfood networking and the explicit extra file."
