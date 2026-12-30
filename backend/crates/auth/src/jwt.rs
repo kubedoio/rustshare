@@ -43,7 +43,11 @@ pub struct RegisteredClaims {
     pub aud: String,
     pub exp: i64,
     pub iat: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present_timestamp",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub nbf: Option<i64>,
     // Only the old user format omits this field. Explicit null is never valid.
     #[serde(
@@ -57,6 +61,10 @@ pub struct RegisteredClaims {
 fn present_kind<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<TokenKind>, D::Error> {
     let kind = String::deserialize(deserializer)?;
     TokenKind::deserialize(kind.into_deserializer()).map(Some)
+}
+
+fn present_timestamp<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
+    i64::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
