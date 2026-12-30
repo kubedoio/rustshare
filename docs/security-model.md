@@ -310,13 +310,11 @@ Webhook replay handling is tracked in the claims registry; unverified entries re
 
 The included `docker/nginx.conf` sets:
 
-- `X-Frame-Options: SAMEORIGIN`
-- `X-Content-Type-Options: nosniff`
-- `X-XSS-Protection: 1; mode=block`
+- `Referrer-Policy: no-referrer`
 - `client_max_body_size 0` (size limits enforced by the backend, not Nginx)
 - WebSocket upgrade headers for `/api/` routes
 
-> **Production hardening:** Add `Strict-Transport-Security`, configure a restrictive CSP, and consider rate limiting at the Nginx layer as a first line of defense.
+The backend supplies CSP, frame restrictions, MIME sniffing protection and HSTS for HTTPS public origins. Verify the [browser headers](DEPLOYMENT.md#security-headers) at the ingress.
 
 ---
 
@@ -461,7 +459,7 @@ Use this checklist before exposing RustShare to the internet.
 - [ ] Disable dev-only overrides (`RUSTSHARE_ALLOW_HTTP_WEBHOOKS`, `localfs` metadata backend).
 - [ ] Verify rate-limiting behavior under load.
 - [ ] Run `./scripts/backup-stack.sh` and confirm the bundle is restorable.
-- [ ] Review Nginx security headers and add HSTS / CSP as appropriate.
+- [ ] Verify CSP and HTTPS HSTS at the public edge.
 - [ ] Enable automated dependency updates (Dependabot is already configured).
 - [ ] Set up log aggregation and alerting for auth failures and replication errors.
 - [ ] Document your secret rotation procedure and store `.env` in a secrets manager.

@@ -269,6 +269,7 @@ export function markdownToHtml(markdown: string): MarkdownParseResult {
 		const wikilinkResult = preprocessWikilinks(markdown);
 		const preprocessed = preprocessMarkdownTables(wikilinkResult.text);
 		const editor = new Editor({
+			injectCSS: false,
 			extensions: getEditorExtensions(),
 			content: preprocessed,
 			editable: false
@@ -344,6 +345,7 @@ export function createRichEditor(options: CreateEditorOptions): Editor {
 	const preprocessed = preprocessMarkdownTables(options.content || '');
 
 	const editor = new Editor({
+		injectCSS: false,
 		element: options.element,
 		extensions: getEditorExtensions(),
 		content: preprocessed,

@@ -496,7 +496,7 @@ jobs:
 
       - name: Run live Chat product acceptance
         env:
-          BUZZ_RELAY_WS: ws://localhost:17447
+          BUZZ_RELAY_WS: ws://127.0.0.1:18080
         run: ./scripts/run-alpha-dogfood.sh
 
       - name: Install Playwright browser dependencies
@@ -508,7 +508,7 @@ jobs:
       - name: Run Chat channel browser acceptance
         env:
           ACCEPTANCE_BASE_URL: http://127.0.0.1:18080
-          ACCEPTANCE_RELAY_URL: ws://localhost:17447
+          ACCEPTANCE_RELAY_URL: ws://127.0.0.1:18080
           ACCEPTANCE_EVIDENCE: ${{ runner.temp }}/chat-channel-acceptance.json
           ACCEPTANCE_GIT_SHA: ${{ github.sha }}
         run: |
