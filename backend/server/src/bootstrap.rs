@@ -667,7 +667,6 @@ async fn init_services(
 }
 
 pub async fn init_app() -> Result<AppState> {
-    dotenvy::dotenv().ok();
 
     let config = match AppConfig::from_env() {
         Ok(c) => c,

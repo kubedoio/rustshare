@@ -94,6 +94,8 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
+    // Load the same deployment settings before selecting the shell and its policy.
+    dotenvy::dotenv().ok();
     let shell = match std::fs::read_to_string(frontend_dist_dir().join("200.html")) {
         Ok(html) => {
             anyhow::ensure!(!html.trim().is_empty(), "empty frontend 200.html");
