@@ -38,7 +38,11 @@ compose() {
 }
 
 BASE_URL="${ACCEPTANCE_BASE_URL:-http://127.0.0.1:18080}"
-RELAY_URL="${BUZZ_RELAY_WS:-ws://localhost:17447}"
+DEFAULT_RELAY_URL="ws://localhost:17447"
+if [[ "${ELEMBRA_COMPOSE_EXTRA_FILE##*/}" == "docker-compose.chat-acceptance.yml" ]]; then
+	DEFAULT_RELAY_URL="ws://127.0.0.1:18080"
+fi
+RELAY_URL="${BUZZ_RELAY_WS:-${DEFAULT_RELAY_URL}}"
 EVIDENCE_PATH="${ACCEPTANCE_EVIDENCE:-docs/pilot/evidence/chat-channel-acceptance-$(date +%Y%m%d).json}"
 if [[ "${EVIDENCE_PATH}" == /* ]]; then
 	EVIDENCE_ABSOLUTE_PATH="${EVIDENCE_PATH}"

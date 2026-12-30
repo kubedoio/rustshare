@@ -439,7 +439,8 @@ async fn cleanup_user(pool: &PgPool, user_id: Uuid) {
 fn build_app(state: AppState) -> axum::Router {
     routes::vault_sync_routes()
         .with_state(state)
-        .layer(axum::middleware::from_fn(
+        .layer(axum::middleware::from_fn_with_state(
+            middleware::BrowserPolicy::new("false", None, "http://localhost", "").unwrap(),
             middleware::security_headers_middleware,
         ))
 }

@@ -36,10 +36,6 @@
 		getDimensions: (width: number, height: number) => { width: number; height: number };
 	}
 
-	function isReactComponent(val: unknown): val is React.ComponentType<Record<string, unknown>> {
-		return typeof val === 'function';
-	}
-
 	function isExportToBlobFn(val: unknown): val is (opts: ExportToBlobOptions) => Promise<Blob> {
 		return typeof val === 'function';
 	}
@@ -60,7 +56,7 @@
 	let container: HTMLDivElement = $state() as unknown as HTMLDivElement;
 	let root: Root | null = $state.raw(null);
 	let excalidrawAPI: ExcalidrawAPI | null = $state.raw(null);
-	let ExcalidrawComp: unknown = $state.raw(null);
+	let ExcalidrawComp: typeof import('@excalidraw/excalidraw').Excalidraw | null = $state.raw(null);
 	let exportToBlobFn: unknown = $state.raw(null);
 
 	async function initExcalidraw() {
@@ -85,7 +81,6 @@
 
 	function render() {
 		if (!root || !ExcalidrawComp) return;
-		if (!isReactComponent(ExcalidrawComp)) return;
 
 		const props: Record<string, unknown> = {
 			excalidrawAPI: (api: ExcalidrawAPI) => (excalidrawAPI = api),

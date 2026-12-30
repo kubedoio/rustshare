@@ -407,7 +407,8 @@ async fn enable_mail_module(state: &AppState, tenant_id: Uuid, user_id: Uuid) {
 fn build_app(state: AppState) -> axum::Router {
     routes::mail_routes()
         .with_state(state)
-        .layer(axum::middleware::from_fn(
+        .layer(axum::middleware::from_fn_with_state(
+            middleware::BrowserPolicy::new("false", None, "http://localhost", "").unwrap(),
             middleware::security_headers_middleware,
         ))
 }
