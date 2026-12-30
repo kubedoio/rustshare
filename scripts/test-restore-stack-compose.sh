@@ -28,8 +28,7 @@ if [[ "$*" == *" -d postgres -v ON_ERROR_STOP=1" ]]; then
 	fi
 	printf '%s\n' "-- $*" >>"${DOCKER_SQL_FILE}"
 	cat >>"${DOCKER_SQL_FILE}"
-fi
-if [[ "$*" == *" psql -U "*" -d rustshare -v ON_ERROR_STOP=1"* ]]; then
+	elif [[ "$*" == *" psql -U "* && "$*" == *" -v ON_ERROR_STOP=1" ]]; then
 	cat >/dev/null
 fi
 case "$*" in
