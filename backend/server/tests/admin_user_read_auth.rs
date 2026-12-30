@@ -129,6 +129,75 @@ async fn jwt_legacy_cutoff_is_persisted_after_first_initialization() {
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL and RustFS"]
+async fn jwt_legacy_cutoff_commit_is_visible_to_another_connection() {
+    assert_disposable_test_destinations();
+    let (state, _) = common::setup_test_server().await;
+    let pool = state.db_pool.clone();
+    let original = sqlx::query_as::<
+        _,
+        (
+            Option<chrono::DateTime<chrono::Utc>>,
+            Option<chrono::DateTime<chrono::Utc>>,
+        ),
+    >(
+        "SELECT first_deployed_at, jwt_legacy_accept_until FROM security_config WHERE id = 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let initialized_at = chrono::Utc::now();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE security_config
+         SET first_deployed_at = NULL, jwt_legacy_accept_until = NULL
+         WHERE id = 1",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    use rustshare_server::bootstrap::persist_jwt_legacy_cutoff as persist;
+    let persisted = persist(&mut tx, None, 24, initialized_at).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let database_url = std::env::var("DATABASE_URL").expect("disposable test database URL");
+    let observer = sqlx::PgPool::connect(&database_url).await.unwrap();
+    let observed = sqlx::query_as::<
+        _,
+        (
+            chrono::DateTime<chrono::Utc>,
+            Option<chrono::DateTime<chrono::Utc>>,
+        ),
+    >(
+        "SELECT first_deployed_at, jwt_legacy_accept_until FROM security_config WHERE id = 1",
+    )
+    .fetch_one(&observer)
+    .await;
+    observer.close().await;
+
+    let mut cleanup = pool.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE security_config
+         SET first_deployed_at = $1, jwt_legacy_accept_until = $2
+         WHERE id = 1",
+    )
+    .bind(original.0)
+    .bind(original.1)
+    .execute(&mut *cleanup)
+    .await
+    .unwrap();
+    cleanup.commit().await.unwrap();
+
+    let (first_deployed_at, cutoff) = observed.unwrap();
+    assert_eq!(first_deployed_at, persisted.0);
+    assert_eq!(cutoff, persisted.1);
+    assert_eq!(
+        first_deployed_at.timestamp_micros(),
+        initialized_at.timestamp_micros()
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL and RustFS"]
 async fn admin_user_reads_require_installation_admin_and_preserve_system_scope() {
     assert_disposable_test_destinations();
     let (state, _) = common::setup_test_server().await;
