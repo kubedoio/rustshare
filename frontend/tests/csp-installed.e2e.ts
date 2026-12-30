@@ -11,6 +11,7 @@ test('enforcing CSP supports login, Notes editing, diagram tools, and same-origi
 	test.setTimeout(90_000);
 	const cspViolations: string[] = [];
 	const browserErrors: string[] = [];
+	const externalFontRequests: string[] = [];
 	let websocketConnected = false;
 	let noteId: string | null = null;
 	await page.addInitScript(() => {
@@ -27,6 +28,14 @@ test('enforcing CSP supports login, Notes editing, diagram tools, and same-origi
 			cspViolations.push(message.text());
 		}
 		if (message.text().includes('[WebSocket] Connected')) websocketConnected = true;
+	});
+	page.on('request', (request) => {
+		if (
+			request.resourceType() === 'font' &&
+			new URL(request.url()).origin !== new URL(page.url()).origin
+		) {
+			externalFontRequests.push(request.url());
+		}
 	});
 	const wsHandshake = page.waitForEvent('websocket', (socket) => {
 		return new URL(socket.url()).pathname.endsWith('/api/ws');
@@ -80,17 +89,19 @@ test('enforcing CSP supports login, Notes editing, diagram tools, and same-origi
 		await sketchOption.dispatchEvent('click');
 		await expect(page.getByRole('listbox', { name: 'Insert block' })).toHaveCount(0);
 		try {
-			await expect(page.locator('.excalidraw')).toBeVisible({ timeout: 30_000 });
+			await expect(page.locator('.excalidraw')).toBeVisible({ timeout: 15_000 });
 		} catch (error) {
 			throw new Error(`${error}\nBrowser errors: ${browserErrors.join('\n')}`, { cause: error });
 		}
 
-		await page.getByTestId('toolbar-embeddable').click();
-		await page.getByText('Mermaid to Excalidraw', { exact: true }).click();
-		await expect(page.getByText('Mermaid Syntax')).toBeVisible();
+		await page.getByTestId('dropdown-menu-button').click({ timeout: 5_000 });
+		await page.getByRole('button', { name: 'Mermaid to Excalidraw' }).click({ timeout: 5_000 });
+		await expect(page.getByText('Mermaid Syntax')).toBeVisible({ timeout: 5_000 });
 		const syntax = page.getByPlaceholder('Write Mermaid diagram defintion here...');
 		await syntax.fill('flowchart TD\n  A[Start] --> B[Finish]');
-		await expect(page.locator('.ttd-dialog-output-canvas-container svg')).toBeVisible();
+		await expect(page.locator('.ttd-dialog-output-canvas-container canvas')).toBeVisible({
+			timeout: 15_000
+		});
 	} finally {
 		if (noteId) {
 			const deleted = await api.delete(`/api/v1/notes/${noteId}`, { headers, timeout: 5_000 });
@@ -104,4 +115,5 @@ test('enforcing CSP supports login, Notes editing, diagram tools, and same-origi
 		page.evaluate(() => (window as Window & { __cspViolations?: string[] }).__cspViolations ?? [])
 	).resolves.toEqual([]);
 	expect(cspViolations).toEqual([]);
+	expect(externalFontRequests).toEqual([]);
 });
