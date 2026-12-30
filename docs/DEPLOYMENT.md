@@ -224,6 +224,94 @@ carried through a private tunnel.
    Verify that the edge supplies the expected `X-Forwarded-For` value and that
    the configured trusted proxy networks match the deployed hops.
 
+### Verified internal transport
+
+Before upgrading a production deployment, set `RUSTFS_PUBLIC_ENDPOINT` to the
+HTTPS URL reachable by browsers. If unset, the server uses `RUSTFS_ENDPOINT`
+for presigned URLs and requires that endpoint to use HTTPS. Configure the
+public S3 endpoint or proxy with a certificate trusted by your clients. Mounting
+a private CA in the backend only configures the SDK clients' trust. Preserve the
+presigned request's host, path and query when proxying to S3.
+
+For managed PostgreSQL, use the DNS name in the server certificate and append
+`?sslmode=verify-full` to `DATABASE_URL` and `MEMORY_DATABASE_URL`. If the
+provider supplies a private CA, mount its PEM bundle read-only and point
+`RUSTSHARE_DATABASE_SSL_ROOT_CERT` at the container path in the backend and
+worker. The backend applies these settings to its pools and the `--migrate`
+connection. Production accepts `verify-ca` for deployments that intentionally
+verify only the certificate chain.
+
+Use HTTPS for `RUSTFS_ENDPOINT` and the worker's `RUSTSHARE_API_BASE_URL`
+(`MEMORY_WORKER_API_ORIGIN` in Compose) across different hosts or networks.
+For private CAs, configure `RUSTFS_CA_BUNDLE` and
+`RUSTSHARE_API_CA_BUNDLE` to file paths inside the respective containers.
+Mount the files read-only in an operator Compose override.
+
+```yaml
+services:
+  backend:
+    volumes:
+      - ./tls/postgres-ca.pem:/run/tls/postgres-ca.pem:ro
+      - ./tls/object-store-ca.pem:/run/tls/object-store-ca.pem:ro
+  memory-worker:
+    volumes:
+      - ./tls/postgres-ca.pem:/run/tls/postgres-ca.pem:ro
+      - ./tls/files-api-ca.pem:/run/tls/files-api-ca.pem:ro
+      - ./tls/memory-worker.crt:/run/tls/memory-worker.crt:ro
+      - ./tls/memory-worker.key:/run/tls/memory-worker.key:ro
+```
+
+Point the worker at the final Files API origin. The client rejects redirects.
+
+For worker mTLS, set `RUSTSHARE_API_CLIENT_CERT` and
+`RUSTSHARE_API_CLIENT_KEY` to the paired PEM paths. Terminate mTLS at a proxy
+on the private backend network. The worker continues to sign Files API requests.
+An nginx proxy can require the worker's certificate on a dedicated origin.
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name files-worker.example.com;
+    ssl_certificate /etc/nginx/tls/files-api.crt;
+    ssl_certificate_key /etc/nginx/tls/files-api.key;
+    ssl_client_certificate /etc/nginx/tls/memory-client-ca.pem;
+    ssl_verify_client on;
+
+    location /internal/v1/memory/files/ {
+        proxy_set_header Host $host;
+        proxy_pass http://backend:8080;
+    }
+    location / {
+        return 404;
+    }
+}
+```
+
+Local PostgreSQL sockets, loopback and the known Compose hostnames
+`postgres`, `rustfs` and `backend` allow plaintext on internal hops.
+Set `RUSTSHARE_INTERNAL_PLAINTEXT_HOSTS` to replace the exact-name list.
+Use `RUSTSHARE_ALLOW_INSECURE_INTERNAL_TRANSPORT=true` only temporarily
+while moving an internal service to verified TLS. The exception covers backend database,
+internal S3 and worker API connections even to unlisted hosts. It never
+waives production HTTPS for browser-facing presigned URLs. Startup warns with the
+affected hosts. The public presigned endpoint still requires HTTPS under the
+production profile. The base Compose quickstart uses an explicit development
+setting for loopback HTTP when both public origins are on loopback.
+
+Verify a TLS deployment before accepting traffic. Run the migrator and start
+the backend and worker with the production configuration. Confirm that readiness
+succeeds and that a signed upload or download reaches the HTTPS object-store
+endpoint. In a disposable environment, repeat with an unrelated CA or a hostname
+absent from the certificates and confirm that the relevant connection fails.
+Test each trust store independently with a private CA absent from the system
+roots. Restart the affected client after changing its CA file. For PostgreSQL,
+check the backend and worker connections in `pg_stat_ssl` and confirm that
+each reports `ssl = true`. For S3, upload a synthetic file through the backend
+and read the same bytes back. Submit that file to the worker and confirm a
+successful Files API fetch in the proxy access log. With mTLS enabled, repeat
+the fetch without the worker certificate and confirm the proxy rejects it.
+Restore the correct trust and identity files and repeat the successful run.
+
 ### RustFS Upgrades
 
 RustFS is pinned by digest because it owns persistent data. To upgrade it:
@@ -346,7 +434,7 @@ them with `scripts/pre-flight.sh` or manually with `openssl rand -base64 32`.
 | `RUSTSHARE_SECRET_ENCRYPTION_KEY` | *(empty — must be set)* | Encryption key for sensitive data |
 | `DATABASE_URL` | *(empty — must be set)* | PostgreSQL connection |
 | `RUSTFS_ENDPOINT` | `http://rustfs:9000` | Internal S3-compatible object storage |
-| `RUSTFS_PUBLIC_ENDPOINT` | `http://localhost:9000` | Public-facing object storage URL |
+| `RUSTFS_PUBLIC_ENDPOINT` | `http://localhost:9000` in quickstart | Public-facing HTTPS object storage URL in production |
 | `RUSTFS_BUCKET` | `rustshare-files` | Object storage bucket |
 | `RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET` | `false` | Whether the backend should create a missing object-storage bucket at startup. Keep disabled in production and provision buckets out-of-band. |
 | `RUSTSHARE_OBJECT_GC_ENABLED` | `false` | Enable asynchronous deletion of globally unreferenced `blobs/<sha256>` objects. Candidate enqueueing is always active. |
@@ -509,6 +597,7 @@ Before deploying to production:
    - [ ] Configure a same-host HTTPS reverse proxy in front of `127.0.0.1:8080`
    - [ ] Verify the loopback listener is not publicly reachable
    - [ ] Verify HTTPS is working and HTTP redirects to HTTPS
+   - [ ] Set the HTTPS presigned object-store endpoint and verify each external service connection as described in [verified internal transport](#verified-internal-transport)
 
 4. **Use `docker-compose.prod.yml`**
    - [ ] Start the stack with `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`

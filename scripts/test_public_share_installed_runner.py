@@ -71,6 +71,13 @@ class PublicShareInstalledRunnerTest(unittest.TestCase):
         self.assertIn("await expect(menu).toBeVisible();", SPEC)
         self.assertIn("await expect(shareAction).toBeVisible();", SPEC)
 
+    def test_expiry_acceptance_covers_long_and_few_hour_owner_recipient_views(self):
+        self.assertIn("48 * 60 * 60 * 1000", SPEC)
+        self.assertIn("3 * 60 * 60 * 1000", SPEC)
+        self.assertIn("Expires: ${ownerExpiry}", SPEC)
+        self.assertIn("page.getByText('3h left', { exact: true })", SPEC)
+        self.assertIn("few_hours_expiry_owner_and_recipient_views", SPEC)
+
 
 if __name__ == "__main__":
     unittest.main()

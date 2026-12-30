@@ -26,9 +26,11 @@ These variables must be set before the application will start. Run `scripts/pre-
 | Variable | Description | Default | Required? |
 |----------|-------------|---------|-----------|
 | `POSTGRES_PASSWORD` | PostgreSQL password. Must be strong; used by both the postgres service and `DATABASE_URL`. | — | **Yes** |
-| `DATABASE_URL` | Full PostgreSQL connection string. Auto-constructed by `pre-flight.sh` if empty. | — | **Yes** |
+| `DATABASE_URL` | Full PostgreSQL connection string for the backend and its migrations. Pre-flight constructs it if empty. | — | **Yes** |
+| `MEMORY_DATABASE_URL` | PostgreSQL connection string for the external Memory worker. | — | Worker only |
+| `RUSTSHARE_DATABASE_SSL_ROOT_CERT` | Path to a PEM CA bundle for the backend, migrations and worker. | System roots | Optional |
 
-**Docker-internal alias:** The backend also accepts `RUSTFS_ENDPOINT` as an alias for the object-store endpoint when talking to RustFS inside Docker.
+Use `sslmode=verify-full` for external PostgreSQL hosts. It verifies both the certificate chain and the hostname. Production also accepts `sslmode=verify-ca`, which verifies the chain alone. Set `RUSTSHARE_DATABASE_SSL_ROOT_CERT` to add a managed or private CA and mount the bundle read-only in each connecting service.
 
 ---
 
@@ -46,12 +48,31 @@ RustShare supports any S3-compatible store (RustFS, AWS S3, etc.).
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `RUSTFS_ENDPOINT` | Internal Docker endpoint for RustFS | `http://rustfs:9000` |
-| `RUSTFS_PUBLIC_ENDPOINT` | Public-facing RustFS endpoint | `http://localhost:9000` |
+| `RUSTFS_PUBLIC_ENDPOINT` | Presigned URL endpoint reachable by clients. Use HTTPS in production. | `http://localhost:9000` in quickstart, otherwise `RUSTFS_ENDPOINT` if unset |
+| `RUSTFS_CA_BUNDLE` | Path to a PEM CA bundle added to system roots for both server-side S3 clients. | System roots |
 | `RUSTFS_REGION` | RustFS region | `us-east-1` |
 | `RUSTFS_BUCKET` | RustFS bucket | `rustshare-files` |
 | `RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET` | Create the bucket at backend startup when missing. Keep disabled in production; Docker Compose defaults it to `true` for local bootstrap. | `false` |
 | `RUSTFS_ACCESS_KEY` | RustFS access key (Docker alias) | — |
 | `RUSTFS_SECRET_KEY` | RustFS secret key (Docker alias) | — |
+
+---
+
+## Internal transport
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `RUSTSHARE_INTERNAL_PLAINTEXT_HOSTS` | Comma-separated exact internal hosts that may use plaintext for PostgreSQL, the server-side S3 endpoint and the Files API. An empty value permits only loopback and local PostgreSQL sockets. | `postgres,rustfs,backend` |
+| `RUSTSHARE_ALLOW_INSECURE_INTERNAL_TRANSPORT` | Set to `true` for a temporary exception for service connections, including unlisted hosts. Public S3 still requires HTTPS in production. Startup warns with endpoint variable names and hosts. | `false` |
+| `RUSTSHARE_LOCAL_DEVELOPMENT` | Allows loopback HTTP presigned URLs for a loopback application public origin. Base Compose enables this for quickstart and the production overlay forces it off. | `false` outside local Compose |
+| `RUSTSHARE_API_BASE_URL` | Files API origin for the external Memory worker. In Compose, set it with `MEMORY_WORKER_API_ORIGIN`. | `http://backend:8080` in Compose |
+| `RUSTSHARE_API_CA_BUNDLE` | Path to a PEM CA bundle added to the worker Files API client's trust store. | Standard roots |
+| `RUSTSHARE_API_CLIENT_CERT` | Path to the worker's PEM client certificate chain. Requires HTTPS and the matching key. | Unset |
+| `RUSTSHARE_API_CLIENT_KEY` | Path to the worker's unencrypted PEM private key. Set with the certificate. | Unset |
+
+Mount configured PEM files read-only and make them readable by the corresponding
+service account. A configured bundle that cannot be read or parsed fails
+startup. See [verified internal transport](DEPLOYMENT.md#verified-internal-transport).
 
 ---
 

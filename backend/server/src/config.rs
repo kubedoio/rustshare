@@ -1,6 +1,8 @@
 use serde::Deserialize;
 use std::time::Duration;
 
+pub mod transport;
+
 #[derive(Debug, Deserialize)]
 pub struct AppConfig {
     pub database_url: String,
@@ -18,6 +20,7 @@ pub struct AppConfig {
     #[serde(default = "default_jwt_expiry_hours")]
     pub jwt_expiry_hours: i64,
     pub rustfs_endpoint: String,
+    pub rustfs_public_endpoint: Option<String>,
     pub rustfs_region: String,
     pub rustfs_bucket: String,
     #[serde(
@@ -294,17 +297,21 @@ fn dev_public_url_allowed() -> bool {
 fn validate_public_url(url: &str, allow_dev: bool, is_release: bool, errors: &mut Vec<String>) {
     let parsed = match url::Url::parse(url) {
         Ok(parsed) => parsed,
-        Err(error) => {
-            errors.push(format!(
-                "RUSTSHARE_PUBLIC_URL must be an absolute http:// or https:// URL, got {url:?}: {error}"
-            ));
+        Err(_) => {
+            errors.push(
+                "RUSTSHARE_PUBLIC_URL must be an absolute http:// or https:// URL".to_string(),
+            );
             return;
         }
     };
-    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
-        errors.push(format!(
-            "RUSTSHARE_PUBLIC_URL must be an absolute http:// or https:// URL with a host, got {url:?}"
-        ));
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        errors.push(
+            "RUSTSHARE_PUBLIC_URL must be an absolute http:// or https:// URL with a host and without credentials".to_string()
+        );
         return;
     }
     let is_loopback = is_loopback_host(&parsed);
@@ -320,10 +327,7 @@ fn validate_public_url(url: &str, allow_dev: bool, is_release: bool, errors: &mu
         return;
     }
     if !is_loopback && parsed.scheme() != "https" {
-        errors.push(format!(
-            "RUSTSHARE_PUBLIC_URL must use https for non-local hosts (got {url:?}); Calendar OAuth \
-             redirect URIs carry authorization codes and may not travel in cleartext"
-        ));
+        errors.push("RUSTSHARE_PUBLIC_URL must use https for non-local hosts".to_string());
     }
 }
 
@@ -732,9 +736,27 @@ fn validate_chat_provisioning(config: &AppConfig, errors: &mut Vec<String>) {
     }
 }
 
+pub(crate) struct StartupTransport {
+    pub database: sqlx::postgres::PgConnectOptions,
+    pub object_store_internal: url::Url,
+    pub object_store_public: url::Url,
+    pub policy: transport::TransportPolicy,
+}
+
 impl AppConfig {
     pub fn from_env() -> Result<Self, Vec<String>> {
-        match envy::from_env::<Self>() {
+        Self::from_env_with_transport().map(|(config, _)| config)
+    }
+
+    pub(crate) fn from_env_with_transport() -> Result<(Self, StartupTransport), Vec<String>> {
+        Self::from_iter_with_transport(std::env::vars(), transport::TransportPolicy::from_env())
+    }
+
+    fn from_iter_with_transport(
+        vars: impl IntoIterator<Item = (String, String)>,
+        mut policy: transport::TransportPolicy,
+    ) -> Result<(Self, StartupTransport), Vec<String>> {
+        match envy::from_iter::<_, Self>(vars) {
             Ok(mut config) => {
                 // An empty or whitespace-only `RUSTSHARE_PUBLIC_URL` behaves as
                 // unset. The compose passthrough injects an empty string when
@@ -768,11 +790,9 @@ impl AppConfig {
                 // redirect URIs without a doubled slash.
                 config.public_url = normalize_public_url(&config.public_url);
                 let mut errors = Vec::new();
-                if !cfg!(debug_assertions) {
+                let strict = transport::strict_startup_checks();
+                if strict {
                     errors.extend(crate::secret_config::validate_machine_secrets());
-                }
-                if config.database_url.is_empty() {
-                    errors.push("DATABASE_URL is required".to_string());
                 }
                 if config.jwt_secret.len() < 32 {
                     errors.push(
@@ -787,9 +807,6 @@ impl AppConfig {
                         "JWT_SECRET is using a known weak default value. Generate a strong secret with: openssl rand -base64 32".to_string(),
                     );
                 }
-                if config.rustfs_endpoint.is_empty() {
-                    errors.push("RUSTFS_ENDPOINT is required".to_string());
-                }
                 if config.rustfs_region.is_empty() {
                     errors.push("RUSTFS_REGION is required".to_string());
                 }
@@ -802,15 +819,52 @@ impl AppConfig {
                 validate_public_url(
                     &config.public_url,
                     dev_public_url_allowed(),
-                    !cfg!(debug_assertions),
+                    strict,
                     &mut errors,
                 );
                 validate_chat_authority(&config, &mut errors);
                 validate_chat_provisioning(&config, &mut errors);
-                if errors.is_empty() {
-                    Ok(config)
-                } else {
-                    Err(errors)
+                let database = policy.database_options("DATABASE_URL", &config.database_url);
+                let object_store_internal = policy.http_endpoint(
+                    transport::EndpointKind::ObjectStoreInternal,
+                    &config.rustfs_endpoint,
+                    false,
+                );
+                let app_origin_is_loopback =
+                    url::Url::parse(&config.public_url).is_ok_and(|url| is_loopback_host(&url));
+                let public_endpoint = config
+                    .rustfs_public_endpoint
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or(&config.rustfs_endpoint);
+                let object_store_public = policy.http_endpoint(
+                    transport::EndpointKind::ObjectStorePublic,
+                    public_endpoint,
+                    app_origin_is_loopback,
+                );
+                match (database, object_store_internal, object_store_public) {
+                    (Ok(database), Ok(object_store_internal), Ok(object_store_public))
+                        if errors.is_empty() =>
+                    {
+                        Ok((
+                            config,
+                            StartupTransport {
+                                database,
+                                object_store_internal,
+                                object_store_public,
+                                policy,
+                            },
+                        ))
+                    }
+                    (database, internal, public) => {
+                        errors.extend(
+                            [database.err(), internal.err(), public.err()]
+                                .into_iter()
+                                .flatten()
+                                .map(|error| error.to_string()),
+                        );
+                        Err(errors)
+                    }
                 }
             }
             Err(e) => Err(vec![format!("Configuration error: {}", e)]),
@@ -877,6 +931,67 @@ impl DefaultTenantConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_config_checks_all_backend_transport_endpoints() {
+        let config = |database, internal, public, app_origin, local_mode, opt_out| {
+            AppConfig::from_iter_with_transport(
+                [
+                    ("DATABASE_URL", database),
+                    ("JWT_SECRET", "test-jwt-secret-0123456789abcdef0123456789"),
+                    ("RUSTSHARE_CHAT_WEBHOOK_SECRET", "test-webhook-secret"),
+                    ("RUSTFS_ENDPOINT", internal),
+                    ("RUSTFS_PUBLIC_ENDPOINT", public),
+                    ("RUSTFS_REGION", "us-east-1"),
+                    ("RUSTFS_BUCKET", "rustshare-files"),
+                    ("RUSTSHARE_PUBLIC_URL", app_origin),
+                ]
+                .map(|(key, value)| (key.to_owned(), String::from(value))),
+                transport::TransportPolicy::new(true, local_mode, opt_out, None),
+            )
+        };
+
+        let errors = config(
+            "postgres://user:dummy-password@db.example.com/files?sslmode=require",
+            "http://objects.example.com",
+            "http://localhost:9000",
+            "https://app.example.com",
+            false,
+            false,
+        )
+        .err()
+        .unwrap()
+        .join("\n");
+        for name in ["DATABASE_URL", "RUSTFS_ENDPOINT", "RUSTFS_PUBLIC_ENDPOINT"] {
+            assert!(errors.contains(name), "{errors}");
+        }
+        assert!(!errors.contains("dummy-password"));
+
+        // An unset public endpoint falls back to the internal endpoint and is
+        // still subject to the HTTPS rule, even with the internal opt-out.
+        let errors = config(
+            "postgres://postgres/rustshare",
+            "http://rustfs:9000",
+            "",
+            "https://app.example.com",
+            false,
+            true,
+        )
+        .err()
+        .unwrap()
+        .join("\n");
+        assert!(errors.contains("RUSTFS_PUBLIC_ENDPOINT"));
+
+        assert!(config(
+            "postgres://postgres/rustshare",
+            "http://rustfs:9000",
+            "http://localhost:9000",
+            "http://localhost",
+            true,
+            false,
+        )
+        .is_ok());
+    }
 
     #[test]
     fn parse_http_webhook_policy_is_value_sensitive() {

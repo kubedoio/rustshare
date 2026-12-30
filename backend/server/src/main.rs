@@ -53,7 +53,7 @@ pub use rustshare_server::{
     default_storage_quota_bytes, AppAiService, AppState, AppUploadService, AppUserShareService,
 };
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::{
     extract::DefaultBodyLimit,
     http::StatusCode,
@@ -77,7 +77,14 @@ async fn main() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--healthcheck") {
         return healthcheck().await;
     }
-    if std::env::args().nth(1).as_deref() == Some("admin-recover-sole-enabled") {
+    let command = std::env::args().nth(1);
+    if matches!(
+        command.as_deref(),
+        Some("--migrate" | "admin-recover-sole-enabled")
+    ) {
+        bootstrap::init_tracing(&std::env::var("RUSTSHARE_LOG_FORMAT").unwrap_or_default());
+    }
+    if command.as_deref() == Some("admin-recover-sole-enabled") {
         return admin_recovery::run().await;
     }
 
@@ -89,8 +96,9 @@ async fn main() -> Result<()> {
         .install_default()
         .ok();
 
-    if std::env::args().nth(1).as_deref() == Some("--migrate") {
-        bootstrap::run_database_migrations(&std::env::var("DATABASE_URL")?).await?;
+    if command.as_deref() == Some("--migrate") {
+        let database_url = std::env::var("DATABASE_URL").context("DATABASE_URL is required")?;
+        bootstrap::run_database_migrations(&database_url).await?;
         return Ok(());
     }
 
