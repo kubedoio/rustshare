@@ -16,7 +16,7 @@
 
 ## 2. Data flow and trust boundaries
 
-An API caller presents a bearer JWT to the server. The server selects a local verifier using the JOSE kind and key ID, checks the signature and the complete registered-claim policy, then the route performs its existing principal or share authorization checks. New JWTs are signed by the server with per-kind, per-key-ID HKDF-SHA256 keys. PostgreSQL stores the first deployment timestamp and one derived legacy cutoff; token contents and signing keys are not stored there.
+An API caller presents a bearer JWT to the server. The server selects a local verifier using the JOSE kind and key ID, checks the signature and the complete registered-claim policy, then the route performs its existing principal or share authorization checks. New JWTs are signed by the server with per-kind, per-key-ID HKDF-SHA256 keys. On the first successful server initialization after migrations, PostgreSQL stores the deployment timestamp and derived legacy cutoff; token contents and signing keys are not stored there.
 
 ## 3. Assets and access
 

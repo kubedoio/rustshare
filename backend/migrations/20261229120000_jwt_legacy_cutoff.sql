@@ -1,5 +1,5 @@
--- Persist the first deployment time so the legacy JWT compatibility deadline
--- cannot move forward when the server restarts or its access-token TTL changes.
+-- Persist the first successful server initialization time so applying this
+-- migration ahead of rollout does not consume the legacy JWT compatibility window.
 ALTER TABLE security_config
-    ADD COLUMN IF NOT EXISTS first_deployed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ADD COLUMN IF NOT EXISTS first_deployed_at TIMESTAMPTZ,
     ADD COLUMN IF NOT EXISTS jwt_legacy_accept_until TIMESTAMPTZ;

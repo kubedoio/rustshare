@@ -278,9 +278,10 @@ pub async fn persist_jwt_legacy_cutoff(
 ) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
     let cutoff = sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
         "UPDATE security_config
-         SET jwt_legacy_accept_until = LEAST(
+         SET first_deployed_at = COALESCE(first_deployed_at, transaction_timestamp()),
+             jwt_legacy_accept_until = LEAST(
              jwt_legacy_accept_until,
-             first_deployed_at + ($1 * INTERVAL '1 hour'),
+             COALESCE(first_deployed_at, transaction_timestamp()) + ($1 * INTERVAL '1 hour'),
              $2::timestamptz
          )
          WHERE id = 1

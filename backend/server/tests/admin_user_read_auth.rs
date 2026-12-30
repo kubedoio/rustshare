@@ -64,11 +64,22 @@ async fn jwt_legacy_cutoff_is_persisted_after_first_initialization() {
     let (state, _) = common::setup_test_server().await;
     let mut tx = state.db_pool.begin().await.unwrap();
     use rustshare_server::bootstrap::persist_jwt_legacy_cutoff as persist;
-    sqlx::query("UPDATE security_config SET jwt_legacy_accept_until = NULL WHERE id = 1")
-        .execute(&mut *tx)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE security_config
+         SET first_deployed_at = NULL, jwt_legacy_accept_until = NULL
+         WHERE id = 1",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
     let default = persist(&mut tx, None, 24).await.unwrap().unwrap();
+    let first_deployed_at = sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(
+        "SELECT first_deployed_at FROM security_config WHERE id = 1",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(default, first_deployed_at + chrono::Duration::hours(24));
     assert_eq!(persist(&mut tx, None, 48).await.unwrap(), Some(default));
     let earlier = default - chrono::Duration::hours(25);
     for value in [Some(earlier), None, Some(default)] {
