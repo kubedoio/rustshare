@@ -27,6 +27,8 @@ tracing.workspace = true
 aws-sdk-s3.workspace = true
 aws-config.workspace = true
 aws-smithy-types.workspace = true
+aws-smithy-http-client = { version = "1.1.13", features = ["rustls-aws-lc"] }
+rustls = { version = "0.23", default-features = false, features = ["std"] }
 time.workspace = true
 bytes = "1.5"
 md5 = "0.8"

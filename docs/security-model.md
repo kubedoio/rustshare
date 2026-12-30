@@ -53,7 +53,7 @@ The registry below tracks the security statements in this model, the deployment 
 | CRYPTO-KEY-STORAGE | Encryption key storage | being-hardened | — |
 | CRYPTO-KEY-ROTATION | Encryption key rotation | being-hardened | — |
 | CRYPTO-TLS-TERMINATION | TLS termination responsibility | operator-responsibility | — |
-| CRYPTO-INTERNAL-NETWORK | Internal network transport | operator-responsibility | — |
+| CRYPTO-INTERNAL-NETWORK | Production transport startup policy | verified | [backend/server/src/config.rs::startup_config_checks_all_backend_transport_endpoints](../backend/server/src/config.rs), [backend/server/src/config/transport.rs::production_database_transport_checks_resolved_host_and_ssl_mode](../backend/server/src/config/transport.rs), [backend/server/src/config/transport.rs::production_http_transport_checks_endpoint_kind_and_host](../backend/server/src/config/transport.rs), [backend/server/src/config/transport.rs::internal_transport_opt_out_reports_only_the_actual_host](../backend/server/src/config/transport.rs) |
 | SECRET-REQUIRED-SECRETS | Required secret configuration | operator-responsibility | — |
 | SECRET-SECRET-HYGIENE | Secret generation and storage guidance | operator-responsibility | — |
 | SECRET-ROTATION-IMPACT | Secret rotation impact | operator-responsibility | — |
@@ -245,6 +245,8 @@ Encryption scope, key handling, and rotation are tracked in the claims registry.
 ### Data in Transit
 
 TLS termination is an operator responsibility. See the [deployment TLS guidance](DEPLOYMENT.md#required-external-tls-termination).
+
+Production startup requires HTTPS for browser presigned URLs and verifies the configured transport requirements for external PostgreSQL, object-store and Memory worker connections. Operators select the trusted CAs and keep plaintext internal hops on a private network. The explicit internal opt-out emits a startup warning with endpoint hosts and keeps the HTTPS requirement for presigned URLs. See [verified internal transport](DEPLOYMENT.md#verified-internal-transport).
 
 Outbound IMAP and SMTP connections verify certificate chains and hostnames by default. Invalid-certificate acceptance requires both `RUSTSHARE_ALLOW_INTERNAL_MAIL_SERVERS=true` and an explicit truthy `RUSTSHARE_MAIL_TLS_ACCEPT_INVALID_CERTS` value, and applies only when every resolved address is internal/private.
 
