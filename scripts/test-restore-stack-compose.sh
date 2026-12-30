@@ -286,9 +286,15 @@ if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
 fi
 
 printf '%s\n' 'CREATE SCHEMA audit_maintenance;' '-- PostgreSQL database dump complete' | gzip -c >"${TEMP_DIR}/backup/postgres.sql.gz"
+tar -czf "${TEMP_DIR}/backup/rustfs-data.tar.gz" -C "${TEMP_DIR}/empty" .
+tar -czf "${TEMP_DIR}/backup/buzz-rustfs-data.tar.gz" -C "${TEMP_DIR}/empty" .
 : >"${DOCKER_CALLS_FILE}"
 TEST_FAIL_ROLE_PREFLIGHT=true "${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup" >/dev/null 2>&1 && {
 	echo "A failed audit-role preflight unexpectedly proceeded." >&2
+	exit 1
+}
+grep -Eq 'psql -U .* -d postgres -v ON_ERROR_STOP=1$' "${DOCKER_CALLS_FILE}" || {
+	echo "The failing audit-role preflight did not invoke PostgreSQL." >&2
 	exit 1
 }
 if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
