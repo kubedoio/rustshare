@@ -373,8 +373,11 @@ The audit append-only migration creates the `rustshare_audit_maintainer`
 `NOLOGIN` role and the `audit_maintenance` schema. The role owns the purge
 function and receives only the table rights that function needs. The migration
 must run as a PostgreSQL superuser because it creates a restricted owner role
-and transfers schema and function ownership. It aborts if the owner role name
-already exists, so an operator must inspect an existing role before migration.
+and transfers schema and function ownership. PostgreSQL roles are cluster-wide,
+so this role can own the maintenance functions in multiple databases on the
+same cluster. Migration reuses it only when its role comment, restricted
+attributes, and lack of memberships match the expected migration provenance;
+an unrelated or altered role with the same name is rejected.
 The default Compose setup remains
 compatible because its `DATABASE_URL` role is the PostgreSQL superuser.
 
@@ -399,6 +402,15 @@ role separation work tracked by #801. The production server checks that all
 eight guard triggers exist and are enabled at startup. Audit retention has a
 hard 30-day minimum; smaller `RETENTION_AUDIT_LOG_DAYS` values cause the purge
 to fail safely and be logged.
+
+Post-migration PostgreSQL backups include ownership references to the
+cluster-wide maintenance role, but `pg_dump` does not include global role
+creation. `scripts/restore-stack.sh` detects the audit schema in the backup
+and verifies or provisions the restricted no-login role before it drops or
+recreates the target database. If the role is missing, restore therefore needs
+a PostgreSQL superuser connection; the preflight aborts before database
+replacement if the supplied `POSTGRES_USER` cannot create it. Pre-migration
+backups have no audit schema and restore without this role step.
 
 ### Frontend / build-time
 

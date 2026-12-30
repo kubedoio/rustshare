@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
-- Enforce append-only audit tables and route 30-day-minimum retention through a self-auditing PostgreSQL maintenance function; production startup checks the guard triggers.
+- Enforce append-only audit tables and route 30-day-minimum retention through a self-auditing PostgreSQL maintenance function; production startup checks the guard triggers. Run the migration with PostgreSQL-superuser access; restore preflight provisions its restricted owner role before database replacement.
 - Keep the Compose demo viewer disabled until a password is set and default new quickstart environments to `info` logging.
 - Validate production machine secrets at startup and in pre-flight, with value-free errors, a shared Rust/Python policy, and fail-fast Compose requirements.
 - Validate alpha Buzz key aliases and external-relay credentials in pre-flight, and generate the memory-worker token when external execution mode is enabled.

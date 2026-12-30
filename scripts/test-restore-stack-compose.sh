@@ -19,6 +19,10 @@ cat >"${TEMP_DIR}/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >>"${DOCKER_CALLS_FILE}"
+if [[ "$*" == *" -d postgres -v ON_ERROR_STOP=1" ]]; then
+	printf '%s\n' "-- $*" >>"${DOCKER_SQL_FILE}"
+	cat >>"${DOCKER_SQL_FILE}"
+fi
 case "$*" in
 	*" ps -q "*) echo fake-container ;;
 	"inspect --format "*) echo healthy ;;
@@ -47,6 +51,7 @@ chmod 600 "${TEMP_DIR}/extra.yml"
 
 export PATH="${TEMP_DIR}/bin:${PATH}"
 export DOCKER_CALLS_FILE="${TEMP_DIR}/docker-calls"
+export DOCKER_SQL_FILE="${TEMP_DIR}/docker-sql"
 export COMPOSE_FILE="${TEMP_DIR}/base.yml"
 export ELEMBRA_COMPOSE_EXTRA_FILE="${TEMP_DIR}/extra.yml"
 export DRILL_PROJECT_NAME="elembra-restore-compose-test"
@@ -66,4 +71,22 @@ while IFS= read -r invocation; do
 		exit 1
 	fi
 done <<<"${compose_calls}"
+if grep -Eq 'psql -U .* -d postgres -v ON_ERROR_STOP=1$' "${DOCKER_CALLS_FILE}"; then
+	echo "A pre-migration backup unexpectedly provisioned the audit role." >&2
+	exit 1
+fi
+
+printf '%s\n' 'CREATE SCHEMA audit_maintenance;' | gzip -c >"${TEMP_DIR}/backup/postgres.sql.gz"
+: >"${DOCKER_CALLS_FILE}"
+: >"${DOCKER_SQL_FILE}"
+"${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup"
+preflight_line="$(grep -nE 'psql -U .* -d postgres -v ON_ERROR_STOP=1$' "${DOCKER_CALLS_FILE}" | head -n1 | cut -d: -f1)"
+stop_line="$(grep -nF 'stop backend nginx' "${DOCKER_CALLS_FILE}" | head -n1 | cut -d: -f1)"
+drop_line="$(grep -nF 'DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}" | head -n1 | cut -d: -f1)"
+[[ -n "${preflight_line}" && -n "${stop_line}" && -n "${drop_line}" && "${preflight_line}" -lt "${stop_line}" && "${preflight_line}" -lt "${drop_line}" ]] || {
+	echo "Audit role preflight did not precede stopping traffic and replacing the database." >&2
+	exit 1
+}
+grep -Fq 'CREATE ROLE rustshare_audit_maintainer' "${DOCKER_SQL_FILE}"
+grep -Fq 'rustshare audit maintenance role v1' "${DOCKER_SQL_FILE}"
 echo "All restore Compose calls preserved dogfood networking and the explicit extra file."

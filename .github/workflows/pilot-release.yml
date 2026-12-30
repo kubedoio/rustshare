@@ -828,6 +828,9 @@ jobs:
           GRANT USAGE ON SCHEMA public TO pilot_runtime;
           GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO pilot_runtime;
           GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO pilot_runtime;
+          REVOKE UPDATE, DELETE, TRUNCATE ON public.admin_actions, public.user_security_events, public.share_access_log, public.events FROM pilot_runtime;
+          GRANT USAGE ON SCHEMA audit_maintenance TO pilot_runtime;
+          GRANT EXECUTE ON FUNCTION audit_maintenance.purge_audit_before(regclass, timestamptz, text) TO pilot_runtime;
           REVOKE ALL ON _sqlx_migrations FROM pilot_runtime;
           SQL
           audit_runtime_role() {
@@ -846,6 +849,10 @@ jobs:
           [[ "${unexpectedly_allowed}" == false ]]
           grep -Fq 'Runtime role has privileged attributes or role membership' \
             /tmp/rustshare-pilot-evidence/runtime-db-negative.txt
+          audit_purge_rows="$(docker exec -e PGPASSWORD="${runtime_password}" "${postgres_container}" \
+            psql -X -h 127.0.0.1 -U pilot_runtime -d rustshare -v ON_ERROR_STOP=1 -Atc \
+            "SELECT audit_maintenance.purge_audit_before('public.admin_actions'::regclass, now() - interval '31 days', 'pilot runtime grant verification')")"
+          [[ "${audit_purge_rows}" == 0 ]]
           "${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U rustshare -d rustshare <<'SQL'
           CREATE FUNCTION public.pilot_runtime_probe() RETURNS integer LANGUAGE sql AS 'SELECT 1';
           ALTER FUNCTION public.pilot_runtime_probe() OWNER TO pilot_runtime;
@@ -896,6 +903,8 @@ jobs:
           REVOKE ALL ON ALL TABLES IN SCHEMA public FROM pilot_runtime;
           REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM pilot_runtime;
           REVOKE ALL ON SCHEMA public FROM pilot_runtime;
+          REVOKE ALL ON SCHEMA audit_maintenance FROM pilot_runtime;
+          REVOKE ALL ON FUNCTION audit_maintenance.purge_audit_before(regclass, timestamptz, text) FROM pilot_runtime;
           REVOKE ALL ON DATABASE rustshare FROM pilot_runtime;
           DROP ROLE pilot_runtime;
           SQL

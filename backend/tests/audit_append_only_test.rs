@@ -25,6 +25,23 @@ async fn audit_rows_are_append_only_and_purge_is_self_audited() {
         !maintenance_role_can_login,
         "audit maintenance role must be NOLOGIN"
     );
+    let maintenance_role_comment: Option<String> = sqlx::query_scalar(
+        "SELECT shobj_description(oid, 'pg_authid') FROM pg_roles WHERE rolname = 'rustshare_audit_maintainer'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("maintenance role provenance comment");
+    assert_eq!(
+        maintenance_role_comment.as_deref(),
+        Some("rustshare audit maintenance role v1")
+    );
+    let maintenance_role_is_restricted: bool = sqlx::query_scalar(
+        "SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit AND NOT rolreplication AND NOT rolbypassrls FROM pg_roles WHERE rolname = 'rustshare_audit_maintainer'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("maintenance role attributes");
+    assert!(maintenance_role_is_restricted);
     let purge_owner: String = sqlx::query_scalar(
         "SELECT pg_get_userbyid(p.proowner) FROM pg_proc p WHERE p.oid = 'audit_maintenance.purge_audit_before(regclass,timestamptz,text)'::regprocedure",
     )
@@ -377,11 +394,10 @@ async fn startup_guard_verifier_fails_when_a_guard_is_missing() {
         .execute(&pool)
         .await
         .unwrap();
-    assert!(rustshare_server::retention::verify_audit_guards(&pool)
-        .await
-        .is_err());
+    let missing_guard = rustshare_server::retention::verify_audit_guards(&pool).await;
     sqlx::query("CREATE TRIGGER admin_actions_truncate_guard BEFORE TRUNCATE ON public.admin_actions FOR EACH STATEMENT EXECUTE FUNCTION audit_maintenance.audit_append_only_guard()")
         .execute(&pool).await.unwrap();
+    assert!(missing_guard.is_err());
     rustshare_server::retention::verify_audit_guards(&pool)
         .await
         .expect("restored guards");

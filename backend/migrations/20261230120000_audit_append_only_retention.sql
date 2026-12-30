@@ -5,6 +5,8 @@
 -- purge execution to a separate non-owner runtime role after migration.
 
 DO $$
+DECLARE
+    maintainer_oid oid;
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_roles WHERE rolname = current_user AND rolsuper
@@ -12,15 +14,38 @@ BEGIN
         RAISE EXCEPTION 'audit retention migration must run as a PostgreSQL superuser'
             USING ERRCODE = 'insufficient_privilege';
     END IF;
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rustshare_audit_maintainer') THEN
-        RAISE EXCEPTION 'audit maintainer role already exists; refusing to reuse it'
-            USING ERRCODE = 'duplicate_object';
+    SELECT oid INTO maintainer_oid
+    FROM pg_roles
+    WHERE rolname = 'rustshare_audit_maintainer';
+    IF maintainer_oid IS NULL THEN
+        BEGIN
+            CREATE ROLE rustshare_audit_maintainer
+                NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+            EXECUTE 'COMMENT ON ROLE rustshare_audit_maintainer IS ''rustshare audit maintenance role v1''';
+        EXCEPTION WHEN duplicate_object OR unique_violation THEN
+            SELECT oid INTO maintainer_oid
+            FROM pg_roles
+            WHERE rolname = 'rustshare_audit_maintainer';
+        END;
     END IF;
-    CREATE ROLE rustshare_audit_maintainer NOLOGIN;
+    IF maintainer_oid IS NOT NULL THEN
+        IF shobj_description(maintainer_oid, 'pg_authid') IS DISTINCT FROM 'rustshare audit maintenance role v1'
+           OR EXISTS (
+                SELECT 1 FROM pg_roles
+                WHERE oid = maintainer_oid
+                  AND (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolinherit
+                       OR rolreplication OR rolbypassrls)
+           )
+           OR EXISTS (
+                SELECT 1 FROM pg_auth_members
+                WHERE roleid = maintainer_oid OR member = maintainer_oid
+           ) THEN
+            RAISE EXCEPTION 'audit maintainer role exists without the expected restricted provenance'
+                USING ERRCODE = 'duplicate_object';
+        END IF;
+    END IF;
 END;
 $$;
-ALTER ROLE rustshare_audit_maintainer
-    NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE SCHEMA audit_maintenance AUTHORIZATION rustshare_audit_maintainer;
 
 DO $$

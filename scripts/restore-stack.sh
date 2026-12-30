@@ -166,6 +166,15 @@ if [[ "${WITH_CHAT}" == true ]]; then
 	require_file "${BACKUP_DIR}/buzz-rustfs-data.tar.gz"
 fi
 
+if gzip -dc "${BACKUP_DIR}/postgres.sql.gz" | grep -F 'CREATE SCHEMA audit_maintenance' >/dev/null; then
+	echo "Verifying audit maintenance role before stopping application traffic..."
+	compose up -d "${POSTGRES_SERVICE}"
+	wait_for_healthy "${POSTGRES_SERVICE}"
+	compose exec -T "${POSTGRES_SERVICE}" \
+		psql -U "${POSTGRES_USER}" -d postgres -v ON_ERROR_STOP=1 \
+		<"${PROJECT_ROOT}/scripts/provision-audit-maintainer-role.sql"
+fi
+
 echo "Stopping application traffic..."
 compose stop "${BACKEND_SERVICE}" "${EDGE_SERVICE}" >/dev/null 2>&1 || true
 if [[ "${WITH_CHAT}" == true ]]; then
