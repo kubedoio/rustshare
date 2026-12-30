@@ -82,6 +82,31 @@ if grep -Eq 'psql -U .* -d postgres -v ON_ERROR_STOP=1$' "${DOCKER_CALLS_FILE}";
 	exit 1
 fi
 
+: >"${DOCKER_CALLS_FILE}"
+"${ROOT}/scripts/restore-stack.sh" "${TEMP_DIR}/backup"
+grep -q '^compose ' "${DOCKER_CALLS_FILE}" || {
+	echo "A normal-mode restore did not call Docker Compose." >&2
+	exit 1
+}
+if grep -Fq 'docker-compose.alpha.yml' "${DOCKER_CALLS_FILE}"; then
+	echo "A normal-mode restore unexpectedly enabled chat services." >&2
+	exit 1
+fi
+
+printf '%s\n' 'payload' >"${TEMP_DIR}/payload"
+tar -czf "${TEMP_DIR}/complete.tar.gz" -C "${TEMP_DIR}" payload
+gzip -dc "${TEMP_DIR}/complete.tar.gz" | head -c 512 | gzip -c >"${TEMP_DIR}/backup/rustfs-data.tar.gz"
+: >"${DOCKER_CALLS_FILE}"
+if "${ROOT}/scripts/restore-stack.sh" "${TEMP_DIR}/backup" >/dev/null 2>&1; then
+	echo "A truncated normal-mode RustFS tar unexpectedly passed restore preflight." >&2
+	exit 1
+fi
+if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
+	echo "A truncated normal-mode RustFS tar stopped services or modified the database." >&2
+	exit 1
+fi
+tar -czf "${TEMP_DIR}/backup/rustfs-data.tar.gz" -C "${TEMP_DIR}/empty" .
+
 printf '%s\n' 'CREATE SCHEMA audit_maintenance;' '-- PostgreSQL database dump complete' | gzip -c >"${TEMP_DIR}/backup/postgres.sql.gz"
 : >"${DOCKER_CALLS_FILE}"
 : >"${DOCKER_SQL_FILE}"
