@@ -261,28 +261,42 @@ async fn init_stores(
     Ok((metadata_store, event_store, object_store?))
 }
 
+/// Atomically shorten the deployment deadline. Callers commit only after key validation.
+pub async fn persist_jwt_legacy_cutoff(
+    connection: &mut sqlx::PgConnection,
+    configured_until: Option<chrono::DateTime<chrono::Utc>>,
+    user_ttl_hours: i64,
+) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+    let cutoff = sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
+        "UPDATE security_config
+         SET jwt_legacy_accept_until = LEAST(
+             jwt_legacy_accept_until,
+             first_deployed_at + ($1 * INTERVAL '1 hour'),
+             $2::timestamptz
+         )
+         WHERE id = 1
+         RETURNING jwt_legacy_accept_until",
+    )
+    .bind(user_ttl_hours as f64)
+    .bind(configured_until)
+    .fetch_one(connection)
+    .await?;
+    Ok(cutoff)
+}
+
 async fn init_jwt_manager(config: &AppConfig, db_pool: &PgPool) -> Result<Arc<JwtManager>> {
-    let legacy_until = match config.jwt_accept_legacy_until.as_deref() {
-        Some(value) => Some(
+    let configured_until = config
+        .jwt_accept_legacy_until
+        .as_deref()
+        .map(|value| {
             chrono::DateTime::parse_from_rfc3339(value)
-                .context("RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL must be RFC3339")?
-                .with_timezone(&chrono::Utc),
-        ),
-        None => {
-            sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
-                "UPDATE security_config
-             SET jwt_legacy_accept_until = COALESCE(
-                 jwt_legacy_accept_until,
-                 first_deployed_at + ($1 * INTERVAL '1 hour')
-             )
-             WHERE id = 1
-             RETURNING jwt_legacy_accept_until",
-            )
-            .bind(config.jwt_expiry_hours as f64)
-            .fetch_one(db_pool)
-            .await?
-        }
-    };
+                .context("RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL must be RFC3339")
+                .map(|date| date.with_timezone(&chrono::Utc))
+        })
+        .transpose()?;
+    let mut tx = db_pool.begin().await?;
+    let legacy_until =
+        persist_jwt_legacy_cutoff(&mut tx, configured_until, config.jwt_expiry_hours).await?;
     let accepted_kids = config
         .jwt_accepted_kids
         .as_deref()
@@ -292,7 +306,7 @@ async fn init_jwt_manager(config: &AppConfig, db_pool: &PgPool) -> Result<Arc<Jw
         .filter(|kid| !kid.is_empty())
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    Ok(Arc::new(JwtManager::with_key_ring(
+    let manager = JwtManager::with_key_ring(
         config.jwt_secret.clone(),
         config.jwt_issuer.clone(),
         config.jwt_audience.clone(),
@@ -300,7 +314,9 @@ async fn init_jwt_manager(config: &AppConfig, db_pool: &PgPool) -> Result<Arc<Jw
         &config.jwt_active_kid,
         &accepted_kids,
         legacy_until,
-    )?))
+    )?;
+    tx.commit().await?;
+    Ok(Arc::new(manager))
 }
 
 async fn init_broadcaster(config: &AppConfig) -> Result<Arc<EventBroadcaster>> {

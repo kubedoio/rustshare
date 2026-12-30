@@ -63,41 +63,26 @@ async fn jwt_legacy_cutoff_is_persisted_after_first_initialization() {
     assert_disposable_test_destinations();
     let (state, _) = common::setup_test_server().await;
     let mut tx = state.db_pool.begin().await.unwrap();
-    let initial: Option<chrono::DateTime<chrono::Utc>> =
-        sqlx::query_scalar("SELECT jwt_legacy_accept_until FROM security_config WHERE id = 1")
-            .fetch_one(&mut *tx)
-            .await
-            .unwrap();
-    let initialized: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
-        "UPDATE security_config
-         SET jwt_legacy_accept_until = COALESCE(
-             jwt_legacy_accept_until,
-             first_deployed_at + ($1 * INTERVAL '1 hour')
-         )
-         WHERE id = 1
-         RETURNING jwt_legacy_accept_until",
-    )
-    .bind(24_f64)
-    .fetch_one(&mut *tx)
-    .await
-    .unwrap();
-    let after_ttl_change: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
-        "UPDATE security_config
-         SET jwt_legacy_accept_until = COALESCE(
-             jwt_legacy_accept_until,
-             first_deployed_at + ($1 * INTERVAL '1 hour')
-         )
-         WHERE id = 1
-         RETURNING jwt_legacy_accept_until",
-    )
-    .bind(48_f64)
-    .fetch_one(&mut *tx)
-    .await
-    .unwrap();
-    assert_eq!(after_ttl_change, initialized);
-    if let Some(initial) = initial {
-        assert_eq!(initialized, Some(initial));
+    use rustshare_server::bootstrap::persist_jwt_legacy_cutoff as persist;
+    sqlx::query("UPDATE security_config SET jwt_legacy_accept_until = NULL WHERE id = 1")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let default = persist(&mut tx, None, 24).await.unwrap().unwrap();
+    assert_eq!(persist(&mut tx, None, 48).await.unwrap(), Some(default));
+    let earlier = default - chrono::Duration::hours(25);
+    for value in [Some(earlier), None, Some(default)] {
+        assert_eq!(persist(&mut tx, value, 48).await.unwrap(), Some(earlier));
     }
+    sqlx::query("UPDATE security_config SET jwt_legacy_accept_until = NULL WHERE id = 1")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(
+        persist(&mut tx, Some(earlier), 24).await.unwrap(),
+        Some(earlier)
+    );
+    assert_eq!(persist(&mut tx, None, 24).await.unwrap(), Some(earlier));
     tx.rollback().await.unwrap();
 }
 

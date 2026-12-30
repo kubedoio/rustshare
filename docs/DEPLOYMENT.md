@@ -345,7 +345,7 @@ them with `scripts/pre-flight.sh` or manually with `openssl rand -base64 32`.
 | `JWT_SECRET` | *(empty — must be set)* | Signing key for session tokens |
 | `RUSTSHARE_JWT_ACTIVE_KID` | `k1` | Key identifier used for new user and share JWTs. Change it to rotate derived per-kind signing keys while keeping the same `JWT_SECRET`. |
 | `RUSTSHARE_JWT_ACCEPTED_KIDS` | *(empty)* | Comma-separated verification-only key IDs. Include the previous active ID during a `RUSTSHARE_JWT_ACTIVE_KID` rotation; the active ID is always accepted. |
-| `RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL` | Database-persisted first deployment time plus the configured user-token lifetime | Optional RFC3339 UTC cutoff override for pre-kind user JWTs. The default is written once to `security_config` and is not extended by restarts or TTL changes. Legacy share-session JWTs are not accepted. |
+| `RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL` | Database-persisted first deployment time plus the configured user-token lifetime | Optional RFC3339 UTC cutoff override for pre-kind user JWTs. Each successful initialization keeps the earliest of the stored deadline, the deployment-based limit and the override in `security_config`. Removing an override or increasing the TTL cannot reopen legacy acceptance. Restart every replica to apply a shorter cutoff. Legacy share-session JWTs are not accepted. |
 | `RUSTSHARE_SECRET_ENCRYPTION_KEY` | *(empty — must be set)* | Encryption key for sensitive data |
 | `DATABASE_URL` | *(empty — must be set)* | PostgreSQL connection |
 | `RUSTFS_ENDPOINT` | `http://rustfs:9000` | Internal S3-compatible object storage |
