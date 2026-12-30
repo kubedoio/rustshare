@@ -1373,16 +1373,6 @@ async fn admin_disable_produces_identical_credential_revocation() {
     );
 
     // Cleanup (mirror the suites' disposable-data hygiene).
-    sqlx::query("DELETE FROM admin_actions WHERE target_id = $1 OR actor_id = $1")
-        .bind(target_id)
-        .execute(&pool)
-        .await
-        .ok();
-    sqlx::query("DELETE FROM admin_actions WHERE actor_id = $1")
-        .bind(admin_id)
-        .execute(&pool)
-        .await
-        .ok();
     sqlx::query("DELETE FROM device_tokens WHERE user_id = $1")
         .bind(target_id)
         .execute(&pool)

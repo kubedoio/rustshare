@@ -409,19 +409,12 @@ async fn restore_replication_targets_table(pool: &PgPool) -> Result<(), sqlx::Er
 }
 
 /// Delete every fixture row this suite creates, for one tenant.
-async fn cleanup_fixture(ctx: &TestContext, user_ids: &[Uuid], blob_keys: &[String]) {
+async fn cleanup_fixture(ctx: &TestContext, _user_ids: &[Uuid], blob_keys: &[String]) {
     sqlx::query("DELETE FROM integration_outbox WHERE tenant_id = $1")
         .bind(ctx.tenant_id)
         .execute(&ctx.pool)
         .await
         .ok();
-    for user_id in user_ids {
-        sqlx::query("DELETE FROM events WHERE user_id = $1")
-            .bind(user_id)
-            .execute(&ctx.pool)
-            .await
-            .ok();
-    }
     cleanup_tenant(&ctx.pool, ctx.tenant_id).await;
     for key in blob_keys {
         sqlx::query("DELETE FROM object_gc_queue WHERE object_key = $1")
@@ -440,7 +433,6 @@ async fn cleanup_fixture(ctx: &TestContext, user_ids: &[Uuid], blob_keys: &[Stri
 struct FixtureCleanupGuard {
     database_url: String,
     tenant_id: Uuid,
-    user_ids: Vec<Uuid>,
     blob_keys: Vec<String>,
     target_ids: Vec<Uuid>,
     object_store: Arc<ObjectStore>,
@@ -454,16 +446,11 @@ impl FixtureCleanupGuard {
                 "postgres://rustshare:changeme@localhost:5432/rustshare".to_string()
             }),
             tenant_id: ctx.tenant_id,
-            user_ids: Vec::new(),
             blob_keys: Vec::new(),
             target_ids: Vec::new(),
             object_store: ctx.object_store.clone(),
             armed: true,
         }
-    }
-
-    fn track_users(&mut self, user_ids: &[Uuid]) {
-        self.user_ids.extend_from_slice(user_ids);
     }
 
     fn track_keys(&mut self, blob_keys: &[String]) {
@@ -486,7 +473,6 @@ impl Drop for FixtureCleanupGuard {
         }
         let database_url = self.database_url.clone();
         let tenant_id = self.tenant_id;
-        let user_ids = std::mem::take(&mut self.user_ids);
         let blob_keys = std::mem::take(&mut self.blob_keys);
         let target_ids = std::mem::take(&mut self.target_ids);
         let object_store = self.object_store.clone();
@@ -519,13 +505,6 @@ impl Drop for FixtureCleanupGuard {
                             .execute(&pool)
                             .await
                             .ok();
-                        for user_id in &user_ids {
-                            sqlx::query("DELETE FROM events WHERE user_id = $1")
-                                .bind(user_id)
-                                .execute(&pool)
-                                .await
-                                .ok();
-                        }
                         cleanup_tenant(&pool, tenant_id).await;
                         for key in &blob_keys {
                             sqlx::query("DELETE FROM object_gc_queue WHERE object_key = $1")
@@ -590,7 +569,6 @@ async fn a_target_enabled_commits_mutation_and_intent_atomically() {
     let service = real_file_service(&ctx);
 
     let owner = ctx.create_test_user("a_atomic_owner").await;
-    cleanup_guard.track_users(&[owner.id]);
     let target_id = seed_enabled_replication_target(&ctx.pool).await;
     cleanup_guard.track_target(target_id);
 
@@ -675,7 +653,6 @@ async fn b_job_insert_failure_rolls_back_entire_mutation() {
     let service = real_file_service(&ctx);
 
     let owner = ctx.create_test_user("b_job_fail_owner").await;
-    cleanup_guard.track_users(&[owner.id]);
     let target_id = seed_enabled_replication_target(&ctx.pool).await;
     cleanup_guard.track_target(target_id);
     inject_job_insert_failure(&ctx.pool).await;
@@ -750,7 +727,6 @@ async fn c_version_state_update_failure_rolls_back_entire_mutation() {
     let service = real_file_service(&ctx);
 
     let owner = ctx.create_test_user("c_state_fail_owner").await;
-    cleanup_guard.track_users(&[owner.id]);
     let target_id = seed_enabled_replication_target(&ctx.pool).await;
     cleanup_guard.track_target(target_id);
 
@@ -855,7 +831,6 @@ async fn d_event_publication_failure_keeps_committed_state_and_returns_ok() {
     let service = real_file_service(&ctx);
 
     let owner = ctx.create_test_user("d_event_fail_owner").await;
-    cleanup_guard.track_users(&[owner.id]);
     let target_id = seed_enabled_replication_target(&ctx.pool).await;
     cleanup_guard.track_target(target_id);
     inject_replication_event_insert_failure(&ctx.pool).await;
@@ -923,7 +898,6 @@ async fn e_target_lookup_failure_rolls_back_entire_mutation() {
     let service = real_file_service(&ctx);
 
     let owner = ctx.create_test_user("e_lookup_fail_owner").await;
-    cleanup_guard.track_users(&[owner.id]);
 
     hide_replication_targets_table(&ctx.pool).await;
 
@@ -988,7 +962,6 @@ async fn f_no_enabled_targets_keeps_primary_written_and_no_job() {
     let service = real_file_service(&ctx);
 
     let owner = ctx.create_test_user("f_no_targets_owner").await;
-    cleanup_guard.track_users(&[owner.id]);
     let tag = Uuid::new_v4();
     let content = format!("f-content-{tag}").into_bytes();
     cleanup_guard.track_keys(&[blob_key(&content)]);
@@ -1047,7 +1020,6 @@ async fn g_overwrite_reaccepts_second_job_for_same_version() {
     let service = real_file_service(&ctx);
 
     let owner = ctx.create_test_user("g_retry_owner").await;
-    cleanup_guard.track_users(&[owner.id]);
     let target_id = seed_enabled_replication_target(&ctx.pool).await;
     cleanup_guard.track_target(target_id);
 
@@ -1152,7 +1124,6 @@ async fn h_inserted_job_satisfies_worker_lease_predicate() {
     let service = real_file_service(&ctx);
 
     let owner = ctx.create_test_user("h_lease_owner").await;
-    cleanup_guard.track_users(&[owner.id]);
     let target_id = seed_enabled_replication_target(&ctx.pool).await;
     cleanup_guard.track_target(target_id);
 

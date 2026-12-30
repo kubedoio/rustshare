@@ -686,6 +686,9 @@ pub async fn init_app() -> Result<AppState> {
     info!("Starting RustShare server");
 
     let db_pool = init_database(&config).await?;
+    if !cfg!(debug_assertions) {
+        crate::retention::verify_audit_guards(&db_pool).await?;
+    }
     let blob_lock_pool = init_blob_lock_pool(&config).await?;
 
     let (metadata_store, event_store, object_store) =

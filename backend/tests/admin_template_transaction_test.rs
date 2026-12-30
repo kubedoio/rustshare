@@ -536,7 +536,6 @@ async fn template_mutations_roll_back_when_audit_insert_fails() -> TestResult<()
         format!("DROP TRIGGER IF EXISTS {trigger_name} ON admin_actions"),
         format!("DROP FUNCTION IF EXISTS {function_name}()"),
         format!("DROP SEQUENCE IF EXISTS {sequence_name}"),
-        format!("DELETE FROM admin_actions WHERE actor_id = '{actor_id}'"),
         format!(
             "DELETE FROM templates WHERE tenant_id = '{tenant_id}' AND template_key IN ('{template_key}', '{duplicate_key}')"
         ),

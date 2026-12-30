@@ -55,11 +55,6 @@ async fn create_test_admin(pool: &sqlx::PgPool, suffix: &str) -> Uuid {
 
 async fn cleanup_users(pool: &sqlx::PgPool, user_ids: &[Uuid]) {
     for id in user_ids {
-        sqlx::query("DELETE FROM admin_actions WHERE actor_id = $1 OR target_id = $1")
-            .bind(id)
-            .execute(pool)
-            .await
-            .ok();
         sqlx::query("DELETE FROM users WHERE id = $1")
             .bind(id)
             .execute(pool)
@@ -69,11 +64,6 @@ async fn cleanup_users(pool: &sqlx::PgPool, user_ids: &[Uuid]) {
 }
 
 async fn cleanup_group(pool: &sqlx::PgPool, group_id: Uuid) {
-    sqlx::query("DELETE FROM admin_actions WHERE target_id = $1")
-        .bind(group_id)
-        .execute(pool)
-        .await
-        .ok();
     sqlx::query("DELETE FROM user_groups WHERE id = $1")
         .bind(group_id)
         .execute(pool)
@@ -2236,12 +2226,6 @@ async fn test_admin_group_lifecycle_audits_group_tenant_and_preserves_archive() 
         "group deletion audit must be scoped to the group's tenant, not the actor's"
     );
 
-    sqlx::query("DELETE FROM admin_actions WHERE actor_id = $1 OR target_id = $2")
-        .bind(actor_id)
-        .bind(group_id)
-        .execute(&pool)
-        .await
-        .ok();
     sqlx::query("DELETE FROM user_groups WHERE id = $1")
         .bind(group_id)
         .execute(&pool)

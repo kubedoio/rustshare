@@ -2,7 +2,7 @@
 
 > **Status:** Pre-release; target-environment launch gates are not complete
 > **Scope:** Backend, frontend, and deployment runtime  
-> **Last updated:** 2026-12-27
+> **Last updated:** 2026-12-30
 
 ---
 
@@ -73,6 +73,7 @@ The registry below tracks the security statements in this model, the deployment 
 | RATE-CLIENT-IP-TRUST | Client IP trust boundary | verified | [backend/server/src/middleware/client_ip.rs::untrusted_peer_ignores_forwarded_headers](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::no_connect_info_never_trusts_forwarded_headers](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::trusted_proxy_chain_is_skipped](../backend/server/src/middleware/client_ip.rs) |
 | RATE-OPERATOR-PROXY-CIDR | Trusted proxy configuration | operator-responsibility | — |
 | AUDIT-TAXONOMY | Audit event coverage | being-hardened | — |
+| AUDIT-APPEND-ONLY-STORAGE | Database-enforced append-only audit tables and self-auditing retention | being-hardened | [audit append-only integration test](../backend/tests/audit_append_only_test.rs) |
 | DEPLOY-TLS-TERMINATION | External TLS termination guidance | operator-responsibility | — |
 | DEPLOY-SECRET-GENERATION | Production secret configuration | operator-responsibility | — |
 | DEPLOY-SECRET-ROTATION | Production secret rotation guidance | operator-responsibility | — |
@@ -433,7 +434,9 @@ Stored in `admin_actions`.
 
 > **Note:** Centralized log aggregation (e.g., Loki, ELK, CloudWatch) is not included in the default deployment. Operators should configure this according to their monitoring stack.
 
-> Audit event durability and retention depend on the operation and the operator-managed database lifecycle; this area remains under hardening.
+The database guards `admin_actions`, `user_security_events`, `share_access_log`, and `events` against application-session updates, deletes, and truncation. Retention uses the `audit_maintenance.purge_audit_before` security-definer function, which enforces a 30-day minimum and writes an `audit.retention_purge` admin action in the same transaction before deleting older rows. Production startup fails if any append-only guard trigger is missing or disabled. Audit records keep their historical actor, user, and share identifiers when those referenced records are deleted.
+
+This protection covers ordinary application SQL sessions. A database owner or superuser can alter the schema and remove triggers; deployments should move the application to a non-owner runtime role as part of the role separation work tracked by #801. This release does not provide external anchoring or hash-chain verification.
 
 ---
 

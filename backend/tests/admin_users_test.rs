@@ -43,12 +43,6 @@ async fn create_test_admin(pool: &sqlx::PgPool, suffix: &str) -> Uuid {
 
 async fn cleanup(pool: &sqlx::PgPool, user_ids: &[Uuid]) {
     for id in user_ids {
-        // admin_actions rows for this user are cleaned up first since they FK to users
-        sqlx::query("DELETE FROM admin_actions WHERE actor_id = $1 OR target_id = $1")
-            .bind(id)
-            .execute(pool)
-            .await
-            .ok();
         sqlx::query("DELETE FROM users WHERE id = $1")
             .bind(id)
             .execute(pool)
@@ -254,12 +248,6 @@ async fn test_admin_user_full_lifecycle() {
     assert!(!exists, "User must not exist after hard delete");
 
     cleanup(&pool, &[actor_id]).await;
-    // Note: user_id already deleted above; clean up its admin_actions
-    sqlx::query("DELETE FROM admin_actions WHERE target_id = $1")
-        .bind(user_id)
-        .execute(&pool)
-        .await
-        .ok();
 }
 
 /// Disabled user has disabled_at IS NOT NULL — the login handler

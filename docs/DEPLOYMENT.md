@@ -367,6 +367,36 @@ them with `scripts/pre-flight.sh` or manually with `openssl rand -base64 32`.
 | `RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_ID` | — | Microsoft/Outlook OAuth client ID. Both Microsoft credentials must be set for the connect button to work; empty/absent disables the provider (connect returns 503, not a startup error). |
 | `RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET` | — | Microsoft/Outlook OAuth client secret |
 
+### PostgreSQL audit roles
+
+The audit append-only migration creates the `rustshare_audit_maintainer`
+`NOLOGIN` role and the `audit_maintenance` schema. The role owns the purge
+function and receives only the table rights that function needs. The migration
+grants purge execution to the PostgreSQL role that applies the migration, so
+the default Compose setup remains compatible: its `DATABASE_URL` role is also
+the backend runtime role. The migration role needs permission to create roles.
+
+If migrations run with a separate operator account, also revoke direct audit
+mutation privileges from the runtime account and grant it access to the schema
+and purge function after the migration (replace `rustshare_app` with its role
+name):
+
+```sql
+REVOKE UPDATE, DELETE, TRUNCATE ON public.admin_actions, public.user_security_events, public.share_access_log, public.events FROM rustshare_app;
+GRANT USAGE ON SCHEMA audit_maintenance TO rustshare_app;
+GRANT EXECUTE ON FUNCTION audit_maintenance.purge_audit_before(regclass, timestamptz, text) TO rustshare_app;
+```
+
+Do not grant the maintenance role to the runtime account. Database owners and
+superusers retain implicit DDL authority and can alter or remove triggers. For
+that reason, deployments where the application role owns the audit tables do
+not protect against that role changing the schema; move runtime access to a
+non-owner role and keep schema ownership with an operator role as part of the
+role separation work tracked by #801. The production server checks that all
+eight guard triggers exist and are enabled at startup. Audit retention has a
+hard 30-day minimum; smaller `RETENTION_AUDIT_LOG_DAYS` values cause the purge
+to fail safely and be logged.
+
 ### Frontend / build-time
 
 These are passed as `ARG` values in `docker/backend.Dockerfile`:
