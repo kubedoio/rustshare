@@ -14,6 +14,7 @@ async fn pool() -> sqlx::PgPool {
 #[ignore = "requires a disposable PostgreSQL database"]
 async fn audit_rows_are_append_only_and_purge_is_self_audited() {
     let pool = pool().await;
+    let quote_ident = |value: &str| format!("\"{}\"", value.replace('"', "\"\""));
     let maintenance_role_can_login: bool = sqlx::query_scalar(
         "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'rustshare_audit_maintainer'",
     )
@@ -31,12 +32,27 @@ async fn audit_rows_are_append_only_and_purge_is_self_audited() {
     .await
     .expect("purge function exists");
     assert_eq!(purge_owner, "rustshare_audit_maintainer");
+    let migration_role_has_maintainer_membership: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = current_user AND m.roleid = (SELECT oid FROM pg_roles WHERE rolname = 'rustshare_audit_maintainer'))",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("migration role membership query");
+    assert!(
+        !migration_role_has_maintainer_membership,
+        "migration role must not be a maintainer member"
+    );
     let user_id = Uuid::new_v4();
     let security_id = Uuid::new_v4();
+    let recent_security_id = Uuid::new_v4();
     let share_id = Uuid::new_v4();
     let share_log_id = Uuid::new_v4();
+    let recent_share_log_id = Uuid::new_v4();
+    let event_id = Uuid::new_v4();
     let file_id = Uuid::new_v4();
     let old = chrono::Utc::now() - chrono::Duration::days(60);
+    let reason = format!("audit test {}", Uuid::new_v4().simple());
+    let recent_event_type = format!("audit.recent.{}", Uuid::new_v4().simple());
 
     sqlx::query("INSERT INTO users (id, username, email, password_hash, display_name, is_admin, storage_quota) VALUES ($1,$2,$3,'x','x',false,1)")
         .bind(user_id).bind(format!("audit_{user_id}")).bind(format!("{user_id}@test.local"))
@@ -45,6 +61,8 @@ async fn audit_rows_are_append_only_and_purge_is_self_audited() {
         .bind(user_id).bind(old).execute(&pool).await.expect("seed old admin action");
     sqlx::query("INSERT INTO user_security_events (id,user_id,event_type,description,occurred_at) VALUES ($1,$2,'test','test',$3)")
         .bind(security_id).bind(user_id).bind(old).execute(&pool).await.expect("seed security event");
+    sqlx::query("INSERT INTO user_security_events (id,user_id,event_type,description) VALUES ($1,$2,'test.recent','recent')")
+        .bind(recent_security_id).bind(user_id).execute(&pool).await.expect("seed recent security event");
     sqlx::query("INSERT INTO files (id,name,path,size,content_hash,storage_key,mime_type,owner_id,current_version,tenant_id) VALUES ($1,'audit','/audit',1,'hash',$2,'text/plain',$3,1,$4)")
         .bind(file_id).bind(format!("audit/{file_id}")).bind(user_id).bind(Uuid::new_v4())
         .execute(&pool).await.expect("seed file");
@@ -60,16 +78,24 @@ async fn audit_rows_are_append_only_and_purge_is_self_audited() {
     .execute(&pool)
     .await
     .expect("seed share access");
+    sqlx::query("INSERT INTO share_access_log (id,share_id,action) VALUES ($1,$2,'test.recent')")
+        .bind(recent_share_log_id)
+        .bind(share_id)
+        .execute(&pool)
+        .await
+        .expect("seed recent share access");
     sqlx::query("INSERT INTO events (event_type,aggregate_id,aggregate_type,payload,user_id,timestamp,version,event_id) VALUES ('test',$1,'test','{}',$2,$3,1,$4)")
-        .bind(Uuid::new_v4()).bind(user_id).bind(old).bind(Uuid::new_v4())
+        .bind(Uuid::new_v4()).bind(user_id).bind(old).bind(event_id)
         .execute(&pool).await.expect("seed event");
+    sqlx::query("INSERT INTO events (event_type,aggregate_id,aggregate_type,payload,user_id,version,event_id) VALUES ($1,$2,'test','{}',$3,1,$4)")
+        .bind(&recent_event_type).bind(Uuid::new_v4()).bind(user_id).bind(Uuid::new_v4())
+        .execute(&pool).await.expect("seed recent event");
 
     let runtime_role = format!("audit_runtime_{}", Uuid::new_v4().simple());
     let session_role: String = sqlx::query_scalar("SELECT current_user")
         .fetch_one(&pool)
         .await
         .unwrap();
-    let quote_ident = |value: &str| format!("\"{}\"", value.replace('"', "\"\""));
     sqlx::query(&format!(
         "CREATE ROLE {} NOLOGIN",
         quote_ident(&runtime_role)
@@ -196,7 +222,45 @@ async fn audit_rows_are_append_only_and_purge_is_self_audited() {
         .fetch_one(&mut *conn).await;
     assert!(rejected.is_err(), "unknown table must be rejected");
 
-    let purged: i64 = sqlx::query_scalar("SELECT audit_maintenance.purge_audit_before('public.admin_actions'::regclass, now() - interval '30 days', 'integration test')")
+    for (table, event_id) in [
+        ("user_security_events", security_id),
+        ("share_access_log", share_log_id),
+    ] {
+        let purged: i64 = sqlx::query_scalar("SELECT audit_maintenance.purge_audit_before($1::regclass, now() - interval '30 days', $2)")
+            .bind(format!("public.{table}"))
+            .bind(&reason)
+            .fetch_one(&mut *conn).await.expect("purge old audit rows");
+        assert!(purged >= 1, "purge count for {table}");
+        let row_remains: bool = match table {
+            "user_security_events" => {
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM user_security_events WHERE id=$1)")
+                    .bind(event_id)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+            }
+            _ => sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM share_access_log WHERE id=$1)")
+                .bind(event_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+        };
+        assert!(!row_remains, "old row remains in {table}");
+    }
+    let purged_events: i64 = sqlx::query_scalar("SELECT audit_maintenance.purge_audit_before('public.events'::regclass, now() - interval '30 days', $1)")
+        .bind(&reason)
+        .fetch_one(&mut *conn).await.expect("purge old events");
+    assert!(purged_events >= 1);
+    let old_event_remains: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE event_id=$1)")
+            .bind(event_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!old_event_remains);
+
+    let purged: i64 = sqlx::query_scalar("SELECT audit_maintenance.purge_audit_before('public.admin_actions'::regclass, now() - interval '30 days', $1)")
+        .bind(&reason)
         .fetch_one(&mut *conn).await.expect("run authorized purge as runtime role");
     sqlx::query("SELECT set_config('rustshare.audit_maintenance','off',false)")
         .execute(&mut *conn)
@@ -204,13 +268,34 @@ async fn audit_rows_are_append_only_and_purge_is_self_audited() {
         .unwrap();
     sqlx::query("RESET ROLE").execute(&mut *conn).await.unwrap();
     drop(conn);
-    assert_eq!(purged, 1);
-    let record = sqlx::query("SELECT detail FROM admin_actions WHERE action_type='audit.retention_purge' ORDER BY performed_at DESC LIMIT 1")
+    assert!(purged >= 1);
+    let record = sqlx::query("SELECT detail FROM admin_actions WHERE action_type='audit.retention_purge' AND detail->>'reason'=$1 ORDER BY performed_at DESC LIMIT 1")
+        .bind(&reason)
         .fetch_one(&pool).await.expect("purge record survives its own purge");
     let detail: serde_json::Value = record.try_get("detail").unwrap();
     assert_eq!(detail["table"], "admin_actions");
-    assert_eq!(detail["row_count"], 1);
-    assert_eq!(detail["reason"], "integration test");
+    assert_eq!(detail["row_count"], purged);
+    assert_eq!(detail["reason"], reason);
+
+    let preserved_recent_rows: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM user_security_events WHERE id=$1) + (SELECT count(*) FROM share_access_log WHERE id=$2) + (SELECT count(*) FROM events WHERE event_type=$3 AND user_id=$4)",
+    )
+    .bind(recent_security_id)
+    .bind(recent_share_log_id)
+    .bind(recent_event_type)
+    .bind(user_id)
+    .fetch_one(&pool)
+    .await
+    .expect("recent audit rows remain");
+    assert_eq!(preserved_recent_rows, 3);
+    let purge_records: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT detail->>'table') FROM admin_actions WHERE action_type='audit.retention_purge' AND detail->>'reason'=$1 AND (detail->>'row_count')::bigint > 0",
+    )
+    .bind(&reason)
+    .fetch_one(&pool)
+    .await
+    .expect("self-auditing retention records");
+    assert_eq!(purge_records, 4);
 
     let recent_action_id: Uuid = sqlx::query_scalar(
         "INSERT INTO admin_actions (actor_id, action_type) VALUES ($1, 'audit.test.recent') RETURNING id",
@@ -236,7 +321,7 @@ async fn audit_rows_are_append_only_and_purge_is_self_audited() {
         .await
         .expect("share deletion keeps access logs");
     let preserved: i64 = sqlx::query_scalar("SELECT count(*) FROM share_access_log WHERE id=$1")
-        .bind(share_log_id)
+        .bind(recent_share_log_id)
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -248,7 +333,7 @@ async fn audit_rows_are_append_only_and_purge_is_self_audited() {
         .expect("user deletion keeps security events");
     let preserved: i64 =
         sqlx::query_scalar("SELECT count(*) FROM user_security_events WHERE id=$1")
-            .bind(security_id)
+            .bind(recent_security_id)
             .fetch_one(&pool)
             .await
             .unwrap();

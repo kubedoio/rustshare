@@ -1,11 +1,17 @@
 -- Audit rows are append-only for application sessions. Rollback requires
 -- dropping the maintenance functions and triggers and restoring the original
 -- audit foreign keys, which makes the audit history mutable again.
--- Apply this migration as the DATABASE_URL role used by the backend so that
--- only that configured application role receives purge execution.
+-- Apply this migration as a PostgreSQL superuser. The operator can grant
+-- purge execution to a separate non-owner runtime role after migration.
 
 DO $$
 BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_roles WHERE rolname = current_user AND rolsuper
+    ) THEN
+        RAISE EXCEPTION 'audit retention migration must run as a PostgreSQL superuser'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rustshare_audit_maintainer') THEN
         CREATE ROLE rustshare_audit_maintainer NOLOGIN;
     END IF;

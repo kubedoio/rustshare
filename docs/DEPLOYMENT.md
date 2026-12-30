@@ -372,14 +372,13 @@ them with `scripts/pre-flight.sh` or manually with `openssl rand -base64 32`.
 The audit append-only migration creates the `rustshare_audit_maintainer`
 `NOLOGIN` role and the `audit_maintenance` schema. The role owns the purge
 function and receives only the table rights that function needs. The migration
-grants purge execution to the PostgreSQL role that applies the migration, so
-the default Compose setup remains compatible: its `DATABASE_URL` role is also
-the backend runtime role. The migration role needs permission to create roles.
+must run as a PostgreSQL superuser because it creates a restricted owner role
+and transfers schema and function ownership. The default Compose setup remains
+compatible because its `DATABASE_URL` role is the PostgreSQL superuser.
 
-If migrations run with a separate operator account, also revoke direct audit
-mutation privileges from the runtime account and grant it access to the schema
-and purge function after the migration (replace `rustshare_app` with its role
-name):
+When migrations run as a separate operator, grant the non-owner runtime role
+access to the schema and purge function after the migration (replace
+`rustshare_app` with its role name):
 
 ```sql
 REVOKE UPDATE, DELETE, TRUNCATE ON public.admin_actions, public.user_security_events, public.share_access_log, public.events FROM rustshare_app;
