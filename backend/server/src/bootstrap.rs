@@ -667,7 +667,6 @@ async fn init_services(
 }
 
 pub async fn init_app() -> Result<AppState> {
-
     let config = match AppConfig::from_env() {
         Ok(c) => c,
         Err(errors) => {
