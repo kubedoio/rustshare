@@ -127,12 +127,22 @@ async fn audit_rows_are_append_only_and_purge_is_self_audited() {
     .unwrap();
     sqlx::query(&format!("GRANT SELECT, INSERT ON public.admin_actions, public.user_security_events, public.share_access_log, public.events TO {}", quote_ident(&runtime_role)))
         .execute(&pool).await.unwrap();
+    sqlx::query(&format!(
+        "GRANT USAGE, SELECT ON SEQUENCE public.events_id_seq TO {}",
+        quote_ident(&runtime_role)
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let mut conn = pool.acquire().await.expect("acquire test connection");
     sqlx::query(&format!("SET ROLE {}", quote_ident(&runtime_role)))
         .execute(&mut *conn)
         .await
         .expect("assume non-owner runtime role");
+    sqlx::query("INSERT INTO events (event_id,event_type,aggregate_id,aggregate_type,payload,user_id,version) VALUES ($1,'audit.runtime.insert',$2,'test','{}',$3,1)")
+        .bind(Uuid::new_v4()).bind(Uuid::new_v4()).bind(user_id)
+        .execute(&mut *conn).await.expect("non-owner runtime role can append events");
     for (table, privilege) in [
         ("admin_actions", "UPDATE"),
         ("admin_actions", "DELETE"),
@@ -314,6 +324,7 @@ async fn audit_rows_are_append_only_and_purge_is_self_audited() {
 
     for statement in [
         format!("REVOKE ALL ON public.admin_actions, public.user_security_events, public.share_access_log, public.events FROM {}", quote_ident(&runtime_role)),
+        format!("REVOKE ALL ON SEQUENCE public.events_id_seq FROM {}", quote_ident(&runtime_role)),
         format!("REVOKE ALL ON FUNCTION audit_maintenance.purge_audit_before(regclass, timestamptz, text) FROM {}", quote_ident(&runtime_role)),
         format!("REVOKE ALL ON SCHEMA public, audit_maintenance FROM {}", quote_ident(&runtime_role)),
         format!("REVOKE {} FROM {}", quote_ident(&runtime_role), quote_ident(&session_role)),

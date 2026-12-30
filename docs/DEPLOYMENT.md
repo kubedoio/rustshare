@@ -379,12 +379,14 @@ The default Compose setup remains
 compatible because its `DATABASE_URL` role is the PostgreSQL superuser.
 
 When migrations run as a separate operator, grant the non-owner runtime role
-access to the schema and purge function after the migration (replace
-`rustshare_app` with its role name):
+only the audit reads, appends, sequence access, and purge execution it needs
+(replace `rustshare_app` with its role name):
 
 ```sql
 REVOKE UPDATE, DELETE, TRUNCATE ON public.admin_actions, public.user_security_events, public.share_access_log, public.events FROM rustshare_app;
-GRANT USAGE ON SCHEMA audit_maintenance TO rustshare_app;
+GRANT USAGE ON SCHEMA public, audit_maintenance TO rustshare_app;
+GRANT SELECT, INSERT ON public.admin_actions, public.user_security_events, public.share_access_log, public.events TO rustshare_app;
+GRANT USAGE, SELECT ON SEQUENCE public.events_id_seq TO rustshare_app;
 GRANT EXECUTE ON FUNCTION audit_maintenance.purge_audit_before(regclass, timestamptz, text) TO rustshare_app;
 ```
 
