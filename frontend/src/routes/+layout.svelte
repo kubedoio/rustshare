@@ -6,6 +6,10 @@
 	import favicon from '$lib/assets/favicon.svg';
 	import { productBranding } from '$lib/branding';
 	import './layout.css';
+	if (typeof window !== 'undefined') {
+		(window as Window & { EXCALIDRAW_ASSET_PATH?: string }).EXCALIDRAW_ASSET_PATH =
+			'/excalidraw-assets/';
+	}
 	let { children }: { children: Snippet } = $props();
 
 	onMount(() => {

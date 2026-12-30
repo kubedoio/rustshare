@@ -41,6 +41,7 @@
 
 	onMount(() => {
 		editor = new Editor({
+			injectCSS: false,
 			element,
 			extensions: getEditorExtensions({ placeholder }),
 			content,

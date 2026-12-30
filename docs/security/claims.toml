@@ -411,7 +411,7 @@ doc = "security-model.md#nginx-as-security-boundary"
 claim = "Nginx security boundary"
 status = "operator-responsibility"
 evidence = []
-last_reviewed = "2026-12-27"
+last_reviewed = "2026-12-30"
 
 [[claim]]
 id = "UPLOAD-SIZE-LIMITS"
@@ -531,7 +531,7 @@ doc = "DEPLOYMENT.md#security-headers"
 claim = "Response header configuration"
 status = "being-hardened"
 evidence = []
-last_reviewed = "2026-12-27"
+last_reviewed = "2026-12-30"
 
 [[claim]]
 id = "CONFIG-AUTH"

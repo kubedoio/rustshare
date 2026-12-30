@@ -4,8 +4,12 @@
 	"version": "0.8.0-alpha.1",
 	"type": "module",
 	"scripts": {
+		"assets:excalidraw": "node scripts/copy-excalidraw-assets.mjs",
+		"predev": "npm run assets:excalidraw",
 		"dev": "vite dev",
-		"build": "vite build",
+		"prebuild": "npm run assets:excalidraw",
+		"build": "vite build && npm run check:csp-build",
+		"check:csp-build": "node scripts/check-csp-build.mjs",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --compiler-warnings \"state_referenced_locally:error\" --fail-on-warnings",
