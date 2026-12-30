@@ -29,6 +29,9 @@ if [[ "$*" == *" -d postgres -v ON_ERROR_STOP=1" ]]; then
 	printf '%s\n' "-- $*" >>"${DOCKER_SQL_FILE}"
 	cat >>"${DOCKER_SQL_FILE}"
 fi
+if [[ "$*" == *" psql -U "*" -d rustshare -v ON_ERROR_STOP=1"* ]]; then
+	cat >/dev/null
+fi
 case "$*" in
 	*" ps -q "*) echo fake-container ;;
 	"inspect --format "*) echo healthy ;;
