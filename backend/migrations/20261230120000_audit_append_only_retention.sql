@@ -12,9 +12,11 @@ BEGIN
         RAISE EXCEPTION 'audit retention migration must run as a PostgreSQL superuser'
             USING ERRCODE = 'insufficient_privilege';
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rustshare_audit_maintainer') THEN
-        CREATE ROLE rustshare_audit_maintainer NOLOGIN;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rustshare_audit_maintainer') THEN
+        RAISE EXCEPTION 'audit maintainer role already exists; refusing to reuse it'
+            USING ERRCODE = 'duplicate_object';
     END IF;
+    CREATE ROLE rustshare_audit_maintainer NOLOGIN;
 END;
 $$;
 ALTER ROLE rustshare_audit_maintainer

@@ -42,6 +42,13 @@ async fn audit_rows_are_append_only_and_purge_is_self_audited() {
         !migration_role_has_maintainer_membership,
         "migration role must not be a maintainer member"
     );
+    let maintenance_role_has_memberships: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_auth_members WHERE member=(SELECT oid FROM pg_roles WHERE rolname='rustshare_audit_maintainer') OR roleid=(SELECT oid FROM pg_roles WHERE rolname='rustshare_audit_maintainer'))",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("audit maintainer membership query");
+    assert!(!maintenance_role_has_memberships);
     let user_id = Uuid::new_v4();
     let security_id = Uuid::new_v4();
     let recent_security_id = Uuid::new_v4();

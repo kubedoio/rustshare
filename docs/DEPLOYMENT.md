@@ -373,7 +373,9 @@ The audit append-only migration creates the `rustshare_audit_maintainer`
 `NOLOGIN` role and the `audit_maintenance` schema. The role owns the purge
 function and receives only the table rights that function needs. The migration
 must run as a PostgreSQL superuser because it creates a restricted owner role
-and transfers schema and function ownership. The default Compose setup remains
+and transfers schema and function ownership. It aborts if the owner role name
+already exists, so an operator must inspect an existing role before migration.
+The default Compose setup remains
 compatible because its `DATABASE_URL` role is the PostgreSQL superuser.
 
 When migrations run as a separate operator, grant the non-owner runtime role
