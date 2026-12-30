@@ -92,6 +92,18 @@ npm run test        # vitest unit tests
 npm run test:e2e    # Playwright E2E tests; requires a running backend
 ```
 
+The installed public-share acceptance creates and tears down its own synthetic
+Compose project, including password-only file and folder links, a 48-hour expiry,
+a few-hour owner/recipient expiry display, and expiry/revocation denial:
+
+```bash
+./scripts/run-public-share-installed-acceptance.sh
+```
+
+Candidate qualification must set `PUBLIC_SHARE_QUALIFICATION_MODE=true` and pass
+a digest-pinned candidate image plus its expected source SHA and version; that
+mode does not build a local backend image.
+
 ## Smoke test
 
 After `docker compose up -d`, run the launch smoke test:
