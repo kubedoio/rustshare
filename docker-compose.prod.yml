@@ -50,6 +50,10 @@ services:
       SERVER_HOST: 0.0.0.0
       RUST_LOG: ${RUST_LOG:-info}
       SESSION_COOKIE_SECURE: "true"
+      RUSTSHARE_LOCAL_DEVELOPMENT: "false"
+      # Provide the browser-facing HTTPS origin, for example https://files.example.com.
+      # Custom endpoint CA paths refer to files mounted read-only in the container.
+      RUSTFS_PUBLIC_ENDPOINT: ${RUSTFS_PUBLIC_ENDPOINT:-}
       HEALTHCHECK_PATH: /health/ready
     healthcheck:
       test: ["CMD", "/usr/local/bin/rustshare-server", "--healthcheck"]

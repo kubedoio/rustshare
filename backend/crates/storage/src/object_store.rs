@@ -5,8 +5,13 @@ use aws_sdk_s3::operation::get_object::GetObjectError;
 use aws_sdk_s3::operation::head_object::HeadObjectError;
 use aws_sdk_s3::types::BucketVersioningStatus;
 use aws_sdk_s3::{primitives::ByteStream, Client as S3Client};
+use aws_smithy_http_client::{
+    tls::{rustls_provider::CryptoMode, Provider, TlsContext, TrustStore},
+    Builder as HttpClientBuilder,
+};
 use bytes::Bytes;
 use futures::{Stream, StreamExt};
+use rustls::{pki_types::pem::PemObject, pki_types::CertificateDer, RootCertStore};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, Transaction};
 use std::pin::Pin;
@@ -15,6 +20,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 const BLOB_KEY_PREFIX: &str = "blobs/";
 const SHA256_HEX_LEN: usize = 64;
 const STREAM_BUFFER_SIZE: usize = 64 * 1024;
+const RUSTFS_CA_BUNDLE: &str = "RUSTFS_CA_BUNDLE";
 const OBJECT_STORE_AUTO_CREATE_BUCKET_ENV: &str = "RUSTSHARE_OBJECT_STORE_AUTO_CREATE_BUCKET";
 
 /// Object storage abstraction for RustFS/S3
@@ -67,6 +73,25 @@ pub enum BucketVersioningState {
     Unknown,
 }
 
+fn object_store_tls_context(path: &std::ffi::OsStr) -> Result<TlsContext> {
+    let pem = std::fs::read(path)
+        .map_err(|_| anyhow::anyhow!("{RUSTFS_CA_BUNDLE} must point to a readable PEM file"))?;
+    let invalid = || anyhow::anyhow!("{RUSTFS_CA_BUNDLE} must contain a valid PEM CA bundle");
+    // Smithy validates custom roots when constructing a connector. Check them
+    // here so configuration errors fail startup without panicking in the SDK.
+    let mut roots = RootCertStore::empty();
+    for cert in CertificateDer::pem_slice_iter(&pem) {
+        roots
+            .add(cert.map_err(|_| invalid())?)
+            .map_err(|_| invalid())?;
+    }
+    anyhow::ensure!(!roots.is_empty(), invalid());
+    TlsContext::builder()
+        .with_trust_store(TrustStore::default().with_pem_certificate(pem))
+        .build()
+        .context("could not configure RUSTFS_CA_BUNDLE")
+}
+
 impl ObjectStore {
     /// Create new object store
     pub async fn new(endpoint: String, region: String, bucket: String) -> Result<Self> {
@@ -80,40 +105,43 @@ impl ObjectStore {
         bucket: String,
         options: ObjectStoreOptions,
     ) -> Result<Self> {
-        // Check if there's a public endpoint for presigned URLs
-        let public_endpoint = std::env::var("RUSTFS_PUBLIC_ENDPOINT").ok();
+        let public_endpoint = std::env::var("RUSTFS_PUBLIC_ENDPOINT")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| endpoint.clone());
+        Self::new_with_endpoints(endpoint, public_endpoint, region, bucket, options).await
+    }
 
-        // Use public endpoint for presigned URLs if configured
-        let presign_endpoint = public_endpoint.clone().unwrap_or_else(|| endpoint.clone());
-
+    /// Create an object store with explicit endpoints for operations and presigning.
+    pub async fn new_with_endpoints(
+        endpoint: String,
+        public_endpoint: String,
+        region: String,
+        bucket: String,
+        options: ObjectStoreOptions,
+    ) -> Result<Self> {
+        let tls = std::env::var_os(RUSTFS_CA_BUNDLE)
+            .filter(|path| !path.is_empty())
+            .as_deref()
+            .map(object_store_tls_context)
+            .transpose()?;
         let config = aws_config::defaults(BehaviorVersion::latest())
-            .endpoint_url(&endpoint)
-            .region(aws_config::Region::new(region.clone()))
+            .region(aws_config::Region::new(region))
             .load()
             .await;
-
-        // Use path-style addressing for RustFS/S3-compatible object storage
-        let s3_config = aws_sdk_s3::config::Builder::from(&config)
-            .force_path_style(true)
-            .build();
-
-        let client = S3Client::from_conf(s3_config);
-
+        let mut s3_config = aws_sdk_s3::config::Builder::from(&config).force_path_style(true);
+        if let Some(tls) = tls {
+            s3_config = s3_config.http_client(
+                HttpClientBuilder::new()
+                    .tls_provider(Provider::Rustls(CryptoMode::AwsLc))
+                    .tls_context(tls)
+                    .build_https(),
+            );
+        }
+        let client = S3Client::from_conf(s3_config.clone().endpoint_url(endpoint).build());
         ensure_bucket_exists(&client, &bucket, options.auto_create_bucket).await?;
 
-        // Create a second client for presigned URLs with public endpoint
-        let region_str = config.region().map(|r| r.to_string()).unwrap_or(region);
-        let presign_config = aws_config::defaults(BehaviorVersion::latest())
-            .endpoint_url(&presign_endpoint)
-            .region(aws_config::Region::new(region_str))
-            .load()
-            .await;
-
-        let presign_s3_config = aws_sdk_s3::config::Builder::from(&presign_config)
-            .force_path_style(true)
-            .build();
-
-        let presign_client = S3Client::from_conf(presign_s3_config);
+        let presign_client = S3Client::from_conf(s3_config.endpoint_url(public_endpoint).build());
 
         Ok(Self {
             client,
@@ -788,6 +816,21 @@ mod tests {
     #[cfg(not(unix))]
     fn peak_rss_bytes() -> usize {
         0
+    }
+
+    #[test]
+    fn object_store_tls_rejects_missing_or_invalid_ca_bundle() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("object-store-ca.pem");
+        assert!(object_store_tls_context(path.as_os_str()).is_err());
+        for malformed in [
+            b"".as_slice(),
+            b"-----BEGIN CERTIFICATE-----\nYWJjZA==\n-----END CERTIFICATE-----",
+        ] {
+            std::fs::write(&path, malformed).unwrap();
+            let error = object_store_tls_context(path.as_os_str()).unwrap_err();
+            assert!(error.to_string().contains("RUSTFS_CA_BUNDLE"));
+        }
     }
 
     #[test]

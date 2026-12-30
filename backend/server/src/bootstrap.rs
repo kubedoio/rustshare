@@ -1,9 +1,10 @@
 use crate::authz;
 use crate::buzz_gateway::{BuzzGatewayAuthority, BuzzGatewayClient};
 use crate::buzz_observation::BuzzObservationService;
+use crate::config::transport::TransportPolicy;
 use crate::config::{
     http_webhooks_allowed, object_gc_grace_period_hours, AppConfig, ChatProvisioningMode,
-    DefaultTenantConfig, OutboxWorkerConfig,
+    DefaultTenantConfig, OutboxWorkerConfig, StartupTransport,
 };
 use crate::handlers::collab::CollabRooms;
 use crate::handlers::ensure_optional_seed_user;
@@ -43,7 +44,7 @@ use rustshare_storage::{
     MemoryCatalogStore, MemoryExecutionMode, MemoryExecutionModeStore, MetadataStore, ObjectStore,
     OutboxStore,
 };
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{Connection, PgConnection, PgPool};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -90,7 +91,7 @@ type ChatBuzzRuntime = (
     Option<Arc<ChatBootstrapService>>,
 );
 
-fn init_tracing(log_format: &str) {
+pub fn init_tracing(log_format: &str) {
     let env_filter =
         std::env::var("RUST_LOG").unwrap_or_else(|_| "info,rustshare=debug".to_string());
 
@@ -115,17 +116,24 @@ fn init_tracing(log_format: &str) {
 
 /// Apply the embedded schema using a dedicated, short-lived operator connection.
 pub async fn run_database_migrations(database_url: &str) -> Result<()> {
-    let mut connection = PgConnection::connect(database_url).await?;
+    let mut policy = TransportPolicy::from_env();
+    let options = policy.database_options("DATABASE_URL", database_url)?;
+    policy.warn_if_opted_out();
+    migrate_database(&options).await
+}
+
+async fn migrate_database(options: &PgConnectOptions) -> Result<()> {
+    let mut connection = PgConnection::connect_with(options).await?;
     info!("Connected to database for schema migrations");
     sqlx::migrate!("../migrations").run(&mut connection).await?;
     connection.close().await?;
     Ok(())
 }
 
-async fn init_database(config: &AppConfig) -> Result<PgPool> {
+async fn init_database(config: &AppConfig, options: PgConnectOptions) -> Result<PgPool> {
     if config.run_migrations {
         // Legacy automatic setup finishes before any request pool exists.
-        run_database_migrations(&config.database_url).await?;
+        migrate_database(&options).await?;
         info!("Database migrations applied on a dedicated startup connection");
     } else {
         info!("Automatic migrations disabled; schema provisioning is operator-managed");
@@ -157,7 +165,7 @@ async fn init_database(config: &AppConfig) -> Result<PgPool> {
                 Ok(true)
             })
         })
-        .connect(&config.database_url)
+        .connect_with(options)
         .await?;
     info!(
         max_connections,
@@ -171,7 +179,7 @@ async fn init_database(config: &AppConfig) -> Result<PgPool> {
     Ok(db_pool)
 }
 
-async fn init_blob_lock_pool(config: &AppConfig) -> Result<PgPool> {
+async fn init_blob_lock_pool(options: PgConnectOptions) -> Result<PgPool> {
     // Separate, small pool for PostgreSQL advisory locks on content-addressed
     // blobs. Isolating it from the main application pool prevents saturation
     // deadlocks where a writer holds a main-pool connection as a lock guard
@@ -186,7 +194,7 @@ async fn init_blob_lock_pool(config: &AppConfig) -> Result<PgPool> {
         .min_connections(0)
         .acquire_timeout(Duration::from_secs(acquire_timeout_secs))
         .max_lifetime(Some(Duration::from_secs(3600)))
-        .connect(&config.database_url)
+        .connect_with(options)
         .await?;
     info!(
         max_connections,
@@ -231,10 +239,10 @@ fn parse_chat_webhook_max_age_seconds(value: Option<&str>) -> i64 {
 
 async fn init_stores(
     config: &AppConfig,
+    transport: &StartupTransport,
     db_pool: PgPool,
     blob_lock_pool: PgPool,
 ) -> Result<(Arc<MetadataStore>, Arc<EventStore>, Arc<ObjectStore>)> {
-    let rustfs_endpoint = config.rustfs_endpoint.clone();
     let rustfs_region = config.rustfs_region.clone();
     let rustfs_bucket = config.rustfs_bucket.clone();
     let object_store_options = rustshare_storage::ObjectStoreOptions {
@@ -245,8 +253,9 @@ async fn init_stores(
         async { Arc::new(MetadataStore::new(db_pool.clone())) },
         async { Arc::new(EventStore::new(db_pool.clone())) },
         async {
-            ObjectStore::new_with_options(
-                rustfs_endpoint,
+            ObjectStore::new_with_endpoints(
+                transport.object_store_internal.to_string(),
+                transport.object_store_public.to_string(),
                 rustfs_region,
                 rustfs_bucket,
                 object_store_options,
@@ -667,7 +676,9 @@ async fn init_services(
 }
 
 pub async fn init_app() -> Result<AppState> {
-    let config = match AppConfig::from_env() {
+    dotenvy::dotenv().ok();
+
+    let (config, transport) = match AppConfig::from_env_with_transport() {
         Ok(c) => c,
         Err(errors) => {
             eprintln!("\n❌ Configuration errors — server cannot start:\n");
@@ -680,14 +691,15 @@ pub async fn init_app() -> Result<AppState> {
     };
 
     init_tracing(&config.log_format);
+    transport.policy.warn_if_opted_out();
 
     info!("Starting RustShare server");
 
-    let db_pool = init_database(&config).await?;
-    let blob_lock_pool = init_blob_lock_pool(&config).await?;
+    let db_pool = init_database(&config, transport.database.clone()).await?;
+    let blob_lock_pool = init_blob_lock_pool(transport.database.clone()).await?;
 
     let (metadata_store, event_store, object_store) =
-        init_stores(&config, db_pool.clone(), blob_lock_pool).await?;
+        init_stores(&config, &transport, db_pool.clone(), blob_lock_pool).await?;
 
     let jwt_manager = init_jwt_manager(&config).await?;
 
