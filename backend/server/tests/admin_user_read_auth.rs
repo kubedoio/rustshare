@@ -79,32 +79,51 @@ async fn jwt_legacy_cutoff_is_persisted_after_first_initialization() {
     .execute(&mut *tx)
     .await
     .unwrap();
+    let first_deployed_after_migration =
+        sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
+            "SELECT first_deployed_at FROM security_config WHERE id = 1",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(first_deployed_after_migration, None);
     sqlx::query("UPDATE security_config SET jwt_legacy_accept_until = NULL WHERE id = 1")
         .execute(&mut *tx)
         .await
         .unwrap();
-    let default = persist(&mut tx, None, 24).await.unwrap().unwrap();
-    let first_deployed_at = sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(
-        "SELECT first_deployed_at FROM security_config WHERE id = 1",
-    )
-    .fetch_one(&mut *tx)
-    .await
-    .unwrap();
+    let initialized_at = chrono::Utc::now();
+    let (first_deployed_at, default) = persist(&mut tx, None, 24, initialized_at).await.unwrap();
+    let default = default.unwrap();
+    assert_eq!(
+        first_deployed_at.timestamp_micros(),
+        initialized_at.timestamp_micros()
+    );
     assert_eq!(default, first_deployed_at + chrono::Duration::hours(24));
-    assert_eq!(persist(&mut tx, None, 48).await.unwrap(), Some(default));
+    assert_eq!(
+        persist(&mut tx, None, 48, initialized_at).await.unwrap(),
+        (first_deployed_at, Some(default))
+    );
     let earlier = default - chrono::Duration::hours(25);
     for value in [Some(earlier), None, Some(default)] {
-        assert_eq!(persist(&mut tx, value, 48).await.unwrap(), Some(earlier));
+        assert_eq!(
+            persist(&mut tx, value, 48, initialized_at).await.unwrap(),
+            (first_deployed_at, Some(earlier))
+        );
     }
     sqlx::query("UPDATE security_config SET jwt_legacy_accept_until = NULL WHERE id = 1")
         .execute(&mut *tx)
         .await
         .unwrap();
     assert_eq!(
-        persist(&mut tx, Some(earlier), 24).await.unwrap(),
-        Some(earlier)
+        persist(&mut tx, Some(earlier), 24, initialized_at)
+            .await
+            .unwrap(),
+        (first_deployed_at, Some(earlier))
     );
-    assert_eq!(persist(&mut tx, None, 24).await.unwrap(), Some(earlier));
+    assert_eq!(
+        persist(&mut tx, None, 24, initialized_at).await.unwrap(),
+        (first_deployed_at, Some(earlier))
+    );
     tx.rollback().await.unwrap();
 }
 

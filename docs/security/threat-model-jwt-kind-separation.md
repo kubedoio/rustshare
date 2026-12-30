@@ -54,7 +54,7 @@ An API caller presents a bearer JWT to the server. The server selects a local ve
 ## 5. Failure and recovery
 
 - **Errors / timeouts:** Invalid or cross-kind tokens return generic unauthorized responses. Missing migration state or invalid configuration prevents startup.
-- **Migration / rollback:** The migration adds first-deployment and cutoff columns to the existing `security_config` singleton row. Keep those values through the legacy window. Rollback to a pre-change server invalidates tokens issued by this version; users sign in again or reopen shares. Do not remove the columns while running this version.
+- **Migration / rollback:** The migration adds first-deployment and cutoff columns to the existing `security_config` singleton row. Keep those values through the legacy window. Rollback to a pre-change server invalidates tokens issued by this version; users sign in again or reopen shares. SQLx rejects migration versions unknown to an older binary, so preserve the added schema and start the older binary with `RUSTSHARE_RUN_MIGRATIONS=false` only after confirming its code is compatible with that schema. Do not remove the columns while running this version.
 
 ## 6. Residual risk and follow-ups
 

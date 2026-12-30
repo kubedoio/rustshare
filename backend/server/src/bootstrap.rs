@@ -45,7 +45,7 @@ use rustshare_storage::{
     OutboxStore,
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{Connection, PgConnection, PgPool};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -275,29 +275,37 @@ pub async fn persist_jwt_legacy_cutoff(
     connection: &mut sqlx::PgConnection,
     configured_until: Option<chrono::DateTime<chrono::Utc>>,
     user_ttl_hours: i64,
-) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
-    let cutoff = sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
+    initialized_at: chrono::DateTime<chrono::Utc>,
+) -> Result<(
+    chrono::DateTime<chrono::Utc>,
+    Option<chrono::DateTime<chrono::Utc>>,
+)> {
+    let (first_deployed_at, cutoff) = sqlx::query_as::<
+        _,
+        (
+            chrono::DateTime<chrono::Utc>,
+            Option<chrono::DateTime<chrono::Utc>>,
+        ),
+    >(
         "UPDATE security_config
-         SET first_deployed_at = COALESCE(first_deployed_at, transaction_timestamp()),
+         SET first_deployed_at = COALESCE(first_deployed_at, $3),
              jwt_legacy_accept_until = LEAST(
              jwt_legacy_accept_until,
-             COALESCE(first_deployed_at, transaction_timestamp()) + ($1 * INTERVAL '1 hour'),
+             COALESCE(first_deployed_at, $3) + ($1 * INTERVAL '1 hour'),
              $2::timestamptz
          )
          WHERE id = 1
-         RETURNING jwt_legacy_accept_until",
+         RETURNING first_deployed_at, jwt_legacy_accept_until",
     )
     .bind(user_ttl_hours as f64)
     .bind(configured_until)
+    .bind(initialized_at)
     .fetch_one(connection)
     .await?;
-    Ok(cutoff)
+    Ok((first_deployed_at, cutoff))
 }
 
-async fn init_jwt_manager(
-    config: &AppConfig,
-    db_pool: &PgPool,
-) -> Result<(Arc<JwtManager>, Transaction<'static, Postgres>)> {
+async fn init_jwt_manager(config: &AppConfig, db_pool: &PgPool) -> Result<Arc<JwtManager>> {
     let configured_until = config
         .jwt_accept_legacy_until
         .as_deref()
@@ -307,9 +315,6 @@ async fn init_jwt_manager(
                 .map(|date| date.with_timezone(&chrono::Utc))
         })
         .transpose()?;
-    let mut tx = db_pool.begin().await?;
-    let legacy_until =
-        persist_jwt_legacy_cutoff(&mut tx, configured_until, config.jwt_expiry_hours).await?;
     let accepted_kids = config
         .jwt_accepted_kids
         .as_deref()
@@ -319,7 +324,15 @@ async fn init_jwt_manager(
         .filter(|kid| !kid.is_empty())
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    let manager = JwtManager::with_key_ring(
+    let mut tx = db_pool.begin().await?;
+    let (deployed_at, legacy_until) = persist_jwt_legacy_cutoff(
+        &mut tx,
+        configured_until,
+        config.jwt_expiry_hours,
+        chrono::Utc::now(),
+    )
+    .await?;
+    let manager = JwtManager::with_key_ring_at(
         config.jwt_secret.clone(),
         config.jwt_issuer.clone(),
         config.jwt_audience.clone(),
@@ -327,8 +340,10 @@ async fn init_jwt_manager(
         &config.jwt_active_kid,
         &accepted_kids,
         legacy_until,
+        deployed_at,
     )?;
-    Ok((Arc::new(manager), tx))
+    tx.commit().await?;
+    Ok(Arc::new(manager))
 }
 
 async fn init_broadcaster(config: &AppConfig) -> Result<Arc<EventBroadcaster>> {
@@ -753,7 +768,7 @@ pub async fn init_app() -> Result<AppState> {
     let (metadata_store, event_store, object_store) =
         init_stores(&config, &transport, db_pool.clone(), blob_lock_pool).await?;
 
-    let (jwt_manager, jwt_startup_tx) = init_jwt_manager(&config, &db_pool).await?;
+    let jwt_manager = init_jwt_manager(&config, &db_pool).await?;
 
     let broadcaster = init_broadcaster(&config).await?;
 
@@ -1325,7 +1340,6 @@ pub async fn init_app() -> Result<AppState> {
         prometheus_handle,
     };
 
-    jwt_startup_tx.commit().await?;
     Ok(state)
 }
 

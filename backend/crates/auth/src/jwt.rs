@@ -166,6 +166,29 @@ impl JwtManager {
         accepted_kids: &[String],
         legacy_until: Option<DateTime<Utc>>,
     ) -> Result<Self, JwtError> {
+        Self::with_key_ring_at(
+            secret,
+            issuer,
+            audience,
+            expiry_hours,
+            active_kid,
+            accepted_kids,
+            legacy_until,
+            Utc::now(),
+        )
+    }
+
+    /// Validate a persisted cutoff against its database-stored deployment time.
+    pub fn with_key_ring_at(
+        secret: impl Into<String>,
+        issuer: impl Into<String>,
+        audience: impl Into<String>,
+        expiry_hours: i64,
+        active_kid: &str,
+        accepted_kids: &[String],
+        legacy_until: Option<DateTime<Utc>>,
+        deployed_at: DateTime<Utc>,
+    ) -> Result<Self, JwtError> {
         let secret = Zeroizing::new(secret.into());
         if secret.len() < 32 {
             return Err(JwtError::ShortSecret);
@@ -176,8 +199,7 @@ impl JwtManager {
         if expiry_hours <= 0 || issuer.trim().is_empty() || audience.trim().is_empty() {
             return Err(JwtError::InvalidConfig);
         }
-        let now = Utc::now();
-        if legacy_until.is_some_and(|until| until - now > access_ttl) {
+        if legacy_until.is_some_and(|until| until - deployed_at > access_ttl) {
             return Err(JwtError::InvalidCutoff);
         }
 
@@ -204,7 +226,7 @@ impl JwtManager {
             keys,
             active_kid: active_kid.to_owned(),
             legacy: legacy_until
-                .filter(|until| *until > now)
+                .filter(|until| *until > Utc::now())
                 .map(|until| (until, secret)),
             issuer,
             audience,

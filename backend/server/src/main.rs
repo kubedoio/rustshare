@@ -134,6 +134,11 @@ async fn main() -> Result<()> {
         &shell,
     )?;
     let staged = policy.staged_shell.clone();
+    let host = std::env::var("SERVER_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
+    let port = std::env::var("SERVER_PORT").unwrap_or_else(|_| "8080".to_string());
+    let addr = format!("{}:{}", host, port);
+    let listener = tokio::net::TcpListener::bind(&addr).await?;
+    info!("Server listening on {}", addr);
     let state = bootstrap::init_app().await?;
     let frontend = ServiceBuilder::new()
         .layer(axum::middleware::from_fn(middleware::metrics_middleware))
@@ -251,14 +256,6 @@ async fn main() -> Result<()> {
             middleware::security_headers_middleware,
         ));
 
-    // Start server
-    let host = std::env::var("SERVER_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
-    let port = std::env::var("SERVER_PORT").unwrap_or_else(|_| "8080".to_string());
-    let addr = format!("{}:{}", host, port);
-
-    info!("Server listening on {}", addr);
-
-    let listener = tokio::net::TcpListener::bind(&addr).await?;
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),

@@ -400,6 +400,23 @@ fn legacy_window_cannot_outlive_the_maximum_token_lifetime() {
 }
 
 #[test]
+fn legacy_deadline_uses_the_persisted_deployment_clock() {
+    let database_time = Utc::now() + Duration::seconds(2);
+    let cutoff = database_time + Duration::hours(24);
+    assert!(JwtManager::with_key_ring_at(
+        ROOT,
+        "rustshare",
+        "api",
+        24,
+        "k1",
+        &[],
+        Some(cutoff),
+        database_time,
+    )
+    .is_ok());
+}
+
+#[test]
 fn legacy_path_only_accepts_the_previous_user_header_and_claim_shape() {
     let open = JwtManager::with_key_ring(
         ROOT,
