@@ -152,6 +152,26 @@ if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
 	exit 1
 fi
 
+printf '%s\n' 'COPY public.example (value) FROM stdin;' '-- PostgreSQL database dump complete' | gzip -c >"${TEMP_DIR}/backup/postgres.sql.gz"
+: >"${DOCKER_CALLS_FILE}"
+if "${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup" >/dev/null 2>&1; then
+	echo "A dump marker inside an unterminated COPY block unexpectedly passed preflight." >&2
+	exit 1
+fi
+if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
+	echo "An unterminated COPY dump stopped services or modified the database." >&2
+	exit 1
+fi
+
+printf '%s\n' 'COPY public.example (value) FROM stdin;' '-- PostgreSQL database dump complete' '\.' '-- PostgreSQL database dump complete' | gzip -c >"${TEMP_DIR}/backup/postgres.sql.gz"
+printf '%s\n' '-- PostgreSQL database dump complete' | gzip -c >"${TEMP_DIR}/backup/buzz-postgres.sql.gz"
+: >"${DOCKER_CALLS_FILE}"
+"${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup" >/dev/null
+grep -Fq 'stop backend nginx' "${DOCKER_CALLS_FILE}" || {
+	echo "A complete COPY block with a marker row was rejected." >&2
+	exit 1
+}
+
 printf '%s\n' '-- PostgreSQL database dump complete' | gzip -c >"${TEMP_DIR}/backup/postgres.sql.gz"
 printf '%s\n' 'payload' >"${TEMP_DIR}/payload"
 tar -czf "${TEMP_DIR}/complete.tar.gz" -C "${TEMP_DIR}" payload
@@ -163,6 +183,35 @@ if "${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup" >/dev/nul
 fi
 if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
 	echo "A truncated RustFS tar stopped services or modified the database." >&2
+	exit 1
+fi
+
+python3 - "${TEMP_DIR}/backup/rustfs-data.tar.gz" <<'PYTHON'
+import gzip
+import io
+import sys
+import tarfile
+
+raw = io.BytesIO()
+with tarfile.open(fileobj=raw, mode="w") as archive:
+    root = tarfile.TarInfo(".")
+    root.type = tarfile.DIRTYPE
+    archive.addfile(root)
+    payload = b"payload"
+    entry = tarfile.TarInfo("payload")
+    entry.size = len(payload)
+    archive.addfile(entry, io.BytesIO(payload))
+with open(sys.argv[1], "wb") as compressed:
+    with gzip.GzipFile(fileobj=compressed, mode="wb") as output:
+        output.write(raw.getvalue()[:512])
+PYTHON
+: >"${DOCKER_CALLS_FILE}"
+if "${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup" >/dev/null 2>&1; then
+	echo "A tar truncated at a complete entry boundary unexpectedly passed preflight." >&2
+	exit 1
+fi
+if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
+	echo "An entry-boundary truncated tar stopped services or modified the database." >&2
 	exit 1
 fi
 

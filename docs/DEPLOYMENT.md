@@ -505,8 +505,9 @@ directory to verify extraction, and requires PostgreSQL's dump-complete marker,
 so corrupt or truncated payloads cannot be mistaken for a pre-migration
 backup. The host needs temporary free space for the uncompressed RustFS
 archives during this check. Treat restore bundles as trusted operator input;
-staging expands their full contents under `TMPDIR`. Pre-migration backups have
-no audit schema and restore without the role step.
+staging expands their full contents under `TMPDIR`. Python 3 is required on the
+restore host for safe archive path, entry-type, and end-marker validation.
+Pre-migration backups have no audit schema and restore without the role step.
 
 ### Frontend / build-time
 

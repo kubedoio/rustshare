@@ -182,8 +182,10 @@ tar_archives=("${BACKUP_DIR}/rustfs-data.tar.gz")
 if [[ "${WITH_CHAT}" == true ]]; then
 	tar_archives+=("${BACKUP_DIR}/buzz-rustfs-data.tar.gz")
 fi
-staging_dir="$(mktemp -d "${TMPDIR:-/tmp}/rustshare-restore.XXXXXX")"
-trap 'rm -rf -- "${staging_dir}"' EXIT
+staging_root="$(mktemp -d "${TMPDIR:-/tmp}/rustshare-restore.XXXXXX")"
+staging_dir="${staging_root}/contents"
+mkdir "${staging_dir}"
+trap 'rm -rf -- "${staging_root}"' EXIT
 trap 'exit 1' HUP INT TERM
 if ! command -v python3 >/dev/null 2>&1; then
 	echo "Python 3 is required to validate RustFS backup archives." >&2
@@ -203,6 +205,10 @@ try:
                 raise ValueError(f"unsafe archive path: {member.name!r}")
             if not (member.isdir() or member.isfile()):
                 raise ValueError(f"unsupported archive entry: {member.name!r}")
+        bundle.fileobj.seek(bundle.offset)
+        trailer = bundle.fileobj.read()
+        if len(trailer) < 1024 or any(trailer):
+            raise ValueError("missing or invalid tar end-of-archive blocks")
 except (OSError, tarfile.TarError, ValueError) as error:
     print(f"Backup tar archive contains an unsafe entry: {error}", file=sys.stderr)
     raise SystemExit(1)
@@ -216,21 +222,26 @@ PYTHON
 		exit 1
 	fi
 	find "${staging_dir}" -mindepth 1 -delete
+	chmod 700 "${staging_dir}"
 done
 
 if ! gzip -dc "${BACKUP_DIR}/postgres.sql.gz" | awk '
+    /^COPY .* FROM stdin;$/ { if (found) invalid = 1; in_copy = 1; next }
+    in_copy { if ($0 == "\\.") in_copy = 0; next }
     $0 == "-- PostgreSQL database dump complete" { if (found) invalid = 1; found = 1; next }
     found && $0 != "" && $0 != "--" && $0 !~ /^\\unrestrict [[:alnum:]_+\/=.-]+$/ { invalid = 1 }
-    END { exit !(found && !invalid) }
+    END { exit !(found && !invalid && !in_copy) }
 '; then
 	echo "PostgreSQL backup is incomplete: ${BACKUP_DIR}/postgres.sql.gz" >&2
 	exit 1
 fi
 if [[ "${WITH_CHAT}" == true ]]; then
 	if ! gzip -dc "${BACKUP_DIR}/buzz-postgres.sql.gz" | awk '
+        /^COPY .* FROM stdin;$/ { if (found) invalid = 1; in_copy = 1; next }
+        in_copy { if ($0 == "\\.") in_copy = 0; next }
         $0 == "-- PostgreSQL database dump complete" { if (found) invalid = 1; found = 1; next }
         found && $0 != "" && $0 != "--" && $0 !~ /^\\unrestrict [[:alnum:]_+\/=.-]+$/ { invalid = 1 }
-        END { exit !(found && !invalid) }
+        END { exit !(found && !invalid && !in_copy) }
     '; then
 		echo "PostgreSQL backup is incomplete: ${BACKUP_DIR}/buzz-postgres.sql.gz" >&2
 		exit 1
