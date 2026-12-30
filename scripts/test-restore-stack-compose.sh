@@ -201,9 +201,10 @@ with tarfile.open(fileobj=raw, mode="w") as archive:
     entry = tarfile.TarInfo("payload")
     entry.size = len(payload)
     archive.addfile(entry, io.BytesIO(payload))
+# Keep both complete entries, including the payload's padded data block, but no tar trailer.
 with open(sys.argv[1], "wb") as compressed:
     with gzip.GzipFile(fileobj=compressed, mode="wb") as output:
-        output.write(raw.getvalue()[:512])
+        output.write(raw.getvalue()[:1536])
 PYTHON
 : >"${DOCKER_CALLS_FILE}"
 if "${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup" >/dev/null 2>&1; then

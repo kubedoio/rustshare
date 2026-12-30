@@ -225,13 +225,15 @@ PYTHON
 	chmod 700 "${staging_dir}"
 done
 
-if ! gzip -dc "${BACKUP_DIR}/postgres.sql.gz" | awk '
+if ! postgres_dump_state="$(gzip -dc "${BACKUP_DIR}/postgres.sql.gz" | awk '
+    BEGIN { has_audit_schema = 0 }
     /^COPY .* FROM stdin;$/ { if (found) invalid = 1; in_copy = 1; next }
     in_copy { if ($0 == "\\.") in_copy = 0; next }
+    $0 == "CREATE SCHEMA audit_maintenance;" { has_audit_schema = 1 }
     $0 == "-- PostgreSQL database dump complete" { if (found) invalid = 1; found = 1; next }
     found && $0 != "" && $0 != "--" && $0 !~ /^\\unrestrict [[:alnum:]_+\/=.-]+$/ { invalid = 1 }
-    END { exit !(found && !invalid && !in_copy) }
-'; then
+	END { if (!(found && !invalid && !in_copy)) exit 1; print has_audit_schema ? "audit" : "legacy" }
+')"; then
 	echo "PostgreSQL backup is incomplete: ${BACKUP_DIR}/postgres.sql.gz" >&2
 	exit 1
 fi
@@ -248,12 +250,7 @@ if [[ "${WITH_CHAT}" == true ]]; then
 	fi
 fi
 
-if gzip -dc "${BACKUP_DIR}/postgres.sql.gz" | awk '
-    /^COPY .* FROM stdin;$/ { in_copy = 1; next }
-    in_copy { if ($0 == "\\.") in_copy = 0; next }
-    $0 == "CREATE SCHEMA audit_maintenance;" { found = 1 }
-    END { exit !found }
-'; then
+if [[ "${postgres_dump_state}" == audit ]]; then
 	echo "Verifying audit maintenance role before stopping application traffic..."
 	compose up -d "${POSTGRES_SERVICE}"
 	wait_for_healthy "${POSTGRES_SERVICE}"
