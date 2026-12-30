@@ -25,6 +25,8 @@ pub struct MemoryWorkerRequestAuth {
 pub enum MemoryWorkerAuthError {
     #[error("{SECRET_ENV} is not configured")]
     MissingSecret,
+    #[error("{SECRET_ENV} could not be loaded: {0}")]
+    SecretSource(String),
     #[error("{SECRET_ENV} must contain at least {MIN_SECRET_CHARS} characters")]
     WeakSecret,
     #[error("Memory worker request method or path is invalid")]
@@ -54,7 +56,9 @@ impl MemoryWorkerRequestAuth {
 
     /// Loads the shared worker secret from `RUSTSHARE_MEMORY_WORKER_SECRET`.
     pub fn from_env() -> Result<Self, MemoryWorkerAuthError> {
-        let secret = std::env::var(SECRET_ENV).map_err(|_| MemoryWorkerAuthError::MissingSecret)?;
+        let secret = rustshare_crypto::read_secret(SECRET_ENV)
+            .map_err(|error| MemoryWorkerAuthError::SecretSource(error.to_string()))?
+            .ok_or(MemoryWorkerAuthError::MissingSecret)?;
         Self::new(&secret)
     }
 

@@ -98,7 +98,7 @@ pub async fn auth_config(
         .await
         .map_err(|_| internal_oidc_error(StatusCode::BAD_GATEWAY, "runtime_settings"))?;
     let web_oidc = oidc_settings.web_login_config();
-    let mobile_oidc = oidc_settings.mobile_config();
+    let mobile_oidc = oidc_settings.mobile_config(state.oidc_mobile_client_secret.as_deref());
 
     Ok(Json(AuthConfigResponse {
         password_login_enabled: password_login_enabled(),
@@ -171,12 +171,14 @@ pub async fn mobile_oidc_authorize(
     let settings = load_oidc_runtime_settings(&state)
         .await
         .map_err(|_| internal_oidc_error(StatusCode::BAD_GATEWAY, "runtime_settings"))?;
-    let config = settings.mobile_config().ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            "Mobile OIDC is not configured".to_string(),
-        )
-    })?;
+    let config = settings
+        .mobile_config(state.oidc_mobile_client_secret.as_deref())
+        .ok_or_else(|| {
+            (
+                StatusCode::NOT_FOUND,
+                "Mobile OIDC is not configured".to_string(),
+            )
+        })?;
     validate_mobile_oidc_request(
         &config,
         &req.redirect_uri,
@@ -200,12 +202,14 @@ pub async fn mobile_oidc_exchange(
     let settings = load_oidc_runtime_settings(&state)
         .await
         .map_err(|_| internal_oidc_error(StatusCode::BAD_GATEWAY, "runtime_settings"))?;
-    let config = settings.mobile_config().ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            "Mobile OIDC is not configured".to_string(),
-        )
-    })?;
+    let config = settings
+        .mobile_config(state.oidc_mobile_client_secret.as_deref())
+        .ok_or_else(|| {
+            (
+                StatusCode::NOT_FOUND,
+                "Mobile OIDC is not configured".to_string(),
+            )
+        })?;
     validate_mobile_oidc_exchange_request(&config, &req)?;
 
     let provider_metadata = load_provider_metadata(&state, &config.issuer_url)

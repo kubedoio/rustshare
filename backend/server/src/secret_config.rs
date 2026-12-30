@@ -16,34 +16,42 @@ pub const SERVER_TOKENS: &[&str] = &[
 ];
 
 /// Validate the external worker credential before its first database connection.
-pub fn validate_memory_worker_secret() -> Result<(), &'static str> {
-    let value = std::env::var("RUSTSHARE_MEMORY_WORKER_SECRET")
-        .map_err(|_| "RUSTSHARE_MEMORY_WORKER_SECRET: missing")?;
-    let mut inputs: Vec<(&'static str, SecretPolicy, String)> = SERVER_TOKENS
-        .iter()
-        .filter_map(|&name| {
-            let configured = std::env::var(name).ok()?;
-            (!configured.trim().is_empty()).then_some((
-                name,
-                SecretPolicy::Token,
-                configured.trim().to_owned(),
-            ))
-        })
-        .collect();
-    if let Ok(key) = std::env::var("RUSTSHARE_SECRET_ENCRYPTION_KEY") {
-        if !key.trim().is_empty() {
-            inputs.push((
-                "RUSTSHARE_SECRET_ENCRYPTION_KEY",
-                SecretPolicy::Key,
-                key.trim().to_owned(),
-            ));
+pub fn validate_memory_worker_secret() -> Result<zeroize::Zeroizing<String>, String> {
+    let value = rustshare_crypto::read_secret("RUSTSHARE_MEMORY_WORKER_SECRET")
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "RUSTSHARE_MEMORY_WORKER_SECRET: missing".to_string())?;
+    let mut inputs: Vec<(&'static str, SecretPolicy, String)> = vec![(
+        "RUSTSHARE_MEMORY_WORKER_SECRET",
+        SecretPolicy::Token,
+        value.trim().to_owned(),
+    )];
+    for &name in SERVER_TOKENS {
+        if name == "RUSTSHARE_MEMORY_WORKER_SECRET" {
+            continue;
         }
+        if let Some(configured) = rustshare_crypto::read_secret(name)
+            .map_err(|error| error.to_string())?
+            .filter(|value| !value.trim().is_empty())
+        {
+            inputs.push((name, SecretPolicy::Token, configured.trim().to_owned()));
+        }
+    }
+    if let Some(key) = rustshare_crypto::read_secret("RUSTSHARE_SECRET_ENCRYPTION_KEY")
+        .map_err(|error| error.to_string())?
+        .filter(|key| !key.trim().is_empty())
+    {
+        inputs.push((
+            "RUSTSHARE_SECRET_ENCRYPTION_KEY",
+            SecretPolicy::Key,
+            key.trim().to_owned(),
+        ));
     }
     let refs: Vec<_> = inputs
         .iter()
         .map(|(name, policy, value)| (*name, *policy, value.as_str()))
         .collect();
-    validate_worker_secret(&value, &refs)
+    validate_worker_secret(&value, &refs).map_err(str::to_owned)?;
+    Ok(value)
 }
 
 fn validate_worker_secret(
@@ -75,10 +83,17 @@ fn validate_worker_secret(
 
 /// Validate configured machine credentials without including their contents in errors.
 pub fn validate_machine_secrets() -> Vec<String> {
-    validate_machine_secrets_from(|name| std::env::var(name).ok())
+    validate_machine_secrets_from(|name| {
+        rustshare_crypto::read_secret(name)
+            .ok()
+            .flatten()
+            .map(|value| value.to_string())
+    })
 }
 
-fn validate_machine_secrets_from(mut get: impl FnMut(&str) -> Option<String>) -> Vec<String> {
+pub(super) fn validate_machine_secrets_from(
+    mut get: impl FnMut(&str) -> Option<String>,
+) -> Vec<String> {
     let mut errors = Vec::new();
     let mut required_secrets = vec![
         "JWT_SECRET",

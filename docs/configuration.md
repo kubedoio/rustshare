@@ -280,6 +280,31 @@ RUST_LOG=error                   # Quiet: errors only
 
 ---
 
+## Supplying secrets from files
+
+The server accepts a secret through either its normal environment variable or
+the corresponding `<VARIABLE>_FILE` path. Set exactly one non-empty form;
+empty environment placeholders are treated as unset. For example,
+`JWT_SECRET_FILE=/run/secrets/jwt_secret` makes the server read that mounted
+file during startup. The path is resolved inside the server container; a
+Compose host source path belongs in the secret definition, while Kubernetes
+uses the pod's mounted volume path. File values use the same secret validation
+as environment values, and missing, unreadable, or non-regular files stop
+startup. The server reads once at startup, so changes require a service/pod
+restart.
+
+The supported Docker Compose example is [docker-compose.secrets.yml](../docker-compose.secrets.yml);
+deployment steps, Kubernetes `secretKeyRef` and volume examples, and a Vault
+Agent template are in the [deployment guide](DEPLOYMENT.md#file-based-secrets).
+The pinned PostgreSQL image supports `POSTGRES_PASSWORD_FILE`. RustFS image
+credentials and the backend `DATABASE_URL` still use their existing
+environment configuration in the Compose example.
+
+For `secretKeyRef`, supply the value under the normal variable name (such as
+`JWT_SECRET`). For a mounted secret, use the `_FILE` variable. Never set both;
+the server rejects ambiguous configuration. Keep mounted files readable by
+the service account and limit access to operators and the service.
+
 ## Generating Secrets
 
 Use `scripts/pre-flight.sh` to automatically generate and validate all required secrets:

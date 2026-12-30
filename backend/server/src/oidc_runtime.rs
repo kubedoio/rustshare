@@ -174,13 +174,16 @@ impl OidcRuntimeSettings {
         })
     }
 
-    pub fn mobile_config(&self) -> Option<MobileOidcRuntimeConfig> {
+    pub fn mobile_config(
+        &self,
+        mobile_client_secret: Option<&str>,
+    ) -> Option<MobileOidcRuntimeConfig> {
         let issuer_url = self
             .issuer_url
             .clone()
             .or_else(|| non_empty_env("OIDC_ISSUER_URL"))?;
         let client_id = non_empty_env("OIDC_MOBILE_CLIENT_ID")?;
-        let client_secret = non_empty_env("OIDC_MOBILE_CLIENT_SECRET");
+        let client_secret = trim_to_option(mobile_client_secret.map(str::to_owned));
         let allowed_redirect_uris = mobile_redirect_uris_from_env();
 
         if allowed_redirect_uris.is_empty() {
@@ -352,8 +355,9 @@ pub async fn invalidate_oidc_runtime_cache(state: &AppState) {
 pub async fn seed_oidc_config_from_env(
     pool: &PgPool,
     secret_key: &SecretEncryptionKey,
+    client_secret: Option<&str>,
 ) -> anyhow::Result<bool> {
-    let Some(seed) = OidcEnvBootstrapConfig::from_env() else {
+    let Some(seed) = OidcEnvBootstrapConfig::from_env(client_secret) else {
         return Ok(false);
     };
 
@@ -427,10 +431,10 @@ fn oidc_row_needs_bootstrap(row: &OidcConfigRow) -> bool {
 }
 
 impl OidcEnvBootstrapConfig {
-    fn from_env() -> Option<Self> {
+    fn from_env(client_secret: Option<&str>) -> Option<Self> {
         Some(Self {
             client_id: non_empty_env("OIDC_CLIENT_ID")?,
-            client_secret: non_empty_env("OIDC_CLIENT_SECRET")?,
+            client_secret: trim_to_option(client_secret.map(str::to_owned))?,
             issuer_url: non_empty_env("OIDC_ISSUER_URL")?,
             redirect_url: non_empty_env("OIDC_REDIRECT_URL")?,
             login_label: non_empty_env("OIDC_LOGIN_LABEL"),

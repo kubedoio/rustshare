@@ -145,6 +145,30 @@ def rust_string_list(path: Path, constant: str) -> tuple[str, ...]:
     return tuple(re.findall(r'"([^"\\]*)"', match.group(1)))
 
 
+def direct_secret_env_reads(root: Path) -> list[str]:
+    """Find runtime reads that bypass the shared _FILE-aware helper."""
+    names = tuple(name for name, (kind, _) in SECRET_SPECS.items() if kind == "token") + (
+        "RUSTSHARE_SECRET_ENCRYPTION_KEY",
+    )
+    pattern = re.compile(
+        r"(?:std::)?env::var(?:_os)?\s*\(\s*\"(" + "|".join(map(re.escape, names)) + r")\""
+    )
+    findings: list[str] = []
+    for source_root in (root / "backend/server/src", root / "backend/crates/crypto/src"):
+        for path in source_root.rglob("*.rs"):
+            if path.name == "secret_source.rs" or "tests" in path.parts:
+                continue
+            source = path.read_text(encoding="utf-8")
+            # Unit tests may inspect environment restoration; they do not form
+            # a runtime secret-loading path.
+            source = re.split(r"\n#\[cfg\(test\)\]\s*mod tests\s*\{", source, maxsplit=1)[0]
+            for line_number, line in enumerate(source.splitlines(), 1):
+                match = pattern.search(line)
+                if match:
+                    findings.append(f"{path.relative_to(root)}:{line_number}: {match.group(1)}")
+    return findings
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -155,7 +179,17 @@ def main(argv: list[str] | None = None) -> int:
     drift.add_argument("rust_file", type=Path)
     tokens = subparsers.add_parser("check-rust-server-tokens", help="verify the Rust token inventory mirror")
     tokens.add_argument("rust_file", type=Path)
+    reads = subparsers.add_parser("check-direct-secret-env-reads", help="reject runtime secret reads outside the shared helper")
+    reads.add_argument("root", type=Path, nargs="?", default=Path(__file__).resolve().parents[1])
     args = parser.parse_args(argv)
+
+    if args.command == "check-direct-secret-env-reads":
+        findings = direct_secret_env_reads(args.root)
+        if findings:
+            print("Direct secret environment reads must use rustshare_crypto::read_secret:", file=sys.stderr)
+            print("\n".join(findings), file=sys.stderr)
+            return 1
+        return 0
 
     if args.command in {"check-rust-placeholders", "check-rust-server-tokens"}:
         try:

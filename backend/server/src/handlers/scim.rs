@@ -75,11 +75,12 @@ fn scim_scope_or_error() -> Result<Uuid, (StatusCode, Json<serde_json::Value>)> 
 
 /// Verify SCIM bearer token from Authorization header.
 fn verify_scim_token(
+    expected_token: Option<&str>,
     headers: &axum::http::HeaderMap,
 ) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
-    let expected_token = match std::env::var("RUSTSHARE_SCIM_BEARER_TOKEN") {
-        Ok(token) if !token.is_empty() => token,
-        _ => {
+    let expected_token = match expected_token.filter(|token| !token.is_empty()) {
+        Some(token) => token,
+        None => {
             tracing::error!("RUSTSHARE_SCIM_BEARER_TOKEN not configured");
             return Err((
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -128,7 +129,7 @@ pub async fn provision_user(
     headers: axum::http::HeaderMap,
     Json(scim_user): Json<ScimUser>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), (StatusCode, Json<serde_json::Value>)> {
-    verify_scim_token(&headers)?;
+    verify_scim_token(state.scim_bearer_token.as_deref(), &headers)?;
 
     // Validate required fields
     if scim_user.external_id.trim().is_empty() {
@@ -212,7 +213,7 @@ pub async fn deprovision_user(
     headers: axum::http::HeaderMap,
     Path(external_id): Path<String>,
 ) -> Result<StatusCode, (StatusCode, Json<serde_json::Value>)> {
-    verify_scim_token(&headers)?;
+    verify_scim_token(state.scim_bearer_token.as_deref(), &headers)?;
 
     // URL decode the external_id
     let external_id = percent_encoding::percent_decode_str(&external_id)
@@ -264,7 +265,7 @@ pub async fn provision_group(
     headers: axum::http::HeaderMap,
     Json(scim_group): Json<ScimGroup>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), (StatusCode, Json<serde_json::Value>)> {
-    verify_scim_token(&headers)?;
+    verify_scim_token(state.scim_bearer_token.as_deref(), &headers)?;
 
     // Validate required fields
     if scim_group.external_id.trim().is_empty() {
@@ -397,7 +398,7 @@ pub async fn delete_group(
     headers: axum::http::HeaderMap,
     Path(external_id): Path<String>,
 ) -> Result<StatusCode, (StatusCode, Json<serde_json::Value>)> {
-    verify_scim_token(&headers)?;
+    verify_scim_token(state.scim_bearer_token.as_deref(), &headers)?;
 
     // URL decode the external_id
     let external_id = percent_encoding::percent_decode_str(&external_id)

@@ -18,7 +18,7 @@ use rustshare_storage::MemoryFilesCatalogStore;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{memory_worker_auth::MemoryWorkerRequestAuth, AppState};
+use crate::AppState;
 
 const TENANTS_PATH: &str = "/internal/v1/memory/files/reconcile/tenants";
 const PAGE_PATH: &str = "/internal/v1/memory/files/reconcile/page";
@@ -72,7 +72,10 @@ async fn authenticate(
         .get(SIGNATURE_HEADER)
         .and_then(|v| v.to_str().ok())
         .ok_or(StatusCode::UNAUTHORIZED)?;
-    let auth = MemoryWorkerRequestAuth::from_env().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let auth = state
+        .memory_worker_auth
+        .as_ref()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     auth.verify_and_claim(
         signature,
         method.as_str(),

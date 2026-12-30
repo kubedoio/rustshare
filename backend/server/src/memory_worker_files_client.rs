@@ -54,7 +54,10 @@ pub struct MemoryWorkerFilesClient {
 }
 
 impl MemoryWorkerFilesClient {
-    pub fn from_env(policy: &mut TransportPolicy) -> anyhow::Result<Self> {
+    pub fn from_env(
+        policy: &mut TransportPolicy,
+        memory_worker_secret: &str,
+    ) -> anyhow::Result<Self> {
         let base_url = std::env::var("RUSTSHARE_API_BASE_URL")
             .map_err(|_| anyhow::anyhow!("RUSTSHARE_API_BASE_URL is required"))?;
         let url = policy.http_endpoint(EndpointKind::WorkerApi, &base_url, false)?;
@@ -71,7 +74,7 @@ impl MemoryWorkerFilesClient {
         Ok(Self {
             client,
             base_url: url.as_str().trim_end_matches('/').to_owned(),
-            auth: MemoryWorkerRequestAuth::from_env()?,
+            auth: MemoryWorkerRequestAuth::new(memory_worker_secret)?,
         })
     }
 

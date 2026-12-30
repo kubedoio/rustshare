@@ -120,15 +120,48 @@ impl ObjectStore {
         bucket: String,
         options: ObjectStoreOptions,
     ) -> Result<Self> {
+        Self::new_with_endpoints_and_secret(
+            endpoint,
+            public_endpoint,
+            region,
+            bucket,
+            options,
+            None,
+        )
+        .await
+    }
+
+    /// Create an object store with an explicitly loaded S3 secret when the
+    /// credential was supplied through a mounted secret file.
+    pub async fn new_with_endpoints_and_secret(
+        endpoint: String,
+        public_endpoint: String,
+        region: String,
+        bucket: String,
+        options: ObjectStoreOptions,
+        secret_access_key: Option<String>,
+    ) -> Result<Self> {
         let tls = std::env::var_os(RUSTFS_CA_BUNDLE)
             .filter(|path| !path.is_empty())
             .as_deref()
             .map(object_store_tls_context)
             .transpose()?;
-        let config = aws_config::defaults(BehaviorVersion::latest())
-            .region(aws_config::Region::new(region))
-            .load()
-            .await;
+        let mut config_loader =
+            aws_config::defaults(BehaviorVersion::latest()).region(aws_config::Region::new(region));
+        if let Some(secret_access_key) = secret_access_key {
+            let access_key_id = std::env::var("AWS_ACCESS_KEY_ID").map_err(|_| {
+                anyhow::anyhow!("AWS_ACCESS_KEY_ID is required with AWS_SECRET_ACCESS_KEY")
+            })?;
+            config_loader =
+                config_loader.credentials_provider(aws_sdk_s3::config::Credentials::new(
+                    access_key_id,
+                    secret_access_key,
+                    None,
+                    None,
+                    "rustshare-config",
+                ));
+        }
+        let config = config_loader.load().await;
         let mut s3_config = aws_sdk_s3::config::Builder::from(&config).force_path_style(true);
         if let Some(tls) = tls {
             s3_config = s3_config.http_client(

@@ -1,9 +1,9 @@
 use serde::Deserialize;
-use std::time::Duration;
+use std::{collections::HashMap, ffi::OsString, time::Duration};
 
 pub mod transport;
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct AppConfig {
     pub database_url: String,
     /// Disable after provisioning migrations with separate operator credentials.
@@ -13,6 +13,10 @@ pub struct AppConfig {
     )]
     pub run_migrations: bool,
     pub jwt_secret: String,
+    #[serde(default, rename = "aws_secret_access_key")]
+    pub aws_secret_access_key: Option<String>,
+    #[serde(default, rename = "rustshare_secret_encryption_key")]
+    pub secret_encryption_key: Option<String>,
     #[serde(default = "default_jwt_issuer")]
     pub jwt_issuer: String,
     #[serde(default = "default_jwt_audience")]
@@ -54,6 +58,18 @@ pub struct AppConfig {
     #[serde(default = "default_pool_lifetime")]
     pub db_pool_max_lifetime_secs: u64,
     pub rustshare_chat_webhook_secret: String,
+    #[serde(default, rename = "rustshare_memory_worker_secret")]
+    pub memory_worker_secret: Option<String>,
+    #[serde(default, rename = "rustshare_scim_bearer_token")]
+    pub scim_bearer_token: Option<String>,
+    #[serde(default, rename = "metrics_api_token")]
+    pub metrics_api_token: Option<String>,
+    #[serde(default, rename = "elembra_llm_api_key")]
+    pub llm_api_key: Option<String>,
+    #[serde(default, rename = "oidc_client_secret")]
+    pub oidc_client_secret: Option<String>,
+    #[serde(default, rename = "oidc_mobile_client_secret")]
+    pub oidc_mobile_client_secret: Option<String>,
     #[serde(default = "default_chat_authority")]
     pub rustshare_chat_authority: String,
     #[serde(default)]
@@ -185,6 +201,16 @@ pub struct AppConfig {
         rename = "rustshare_calendar_sync_future_days"
     )]
     pub calendar_sync_future_days: i64,
+}
+
+impl std::fmt::Debug for AppConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AppConfig")
+            .field("configuration", &"[omitted]")
+            .field("secrets", &"[REDACTED]")
+            .finish()
+    }
 }
 
 /// Read webhook URL transport policy at the server boundary. Core only receives
@@ -756,6 +782,37 @@ impl AppConfig {
         vars: impl IntoIterator<Item = (String, String)>,
         mut policy: transport::TransportPolicy,
     ) -> Result<(Self, StartupTransport), Vec<String>> {
+        let mut vars: HashMap<String, String> = vars.into_iter().collect();
+        let mut errors = Vec::new();
+        for name in crate::secret_config::SERVER_TOKENS
+            .iter()
+            .copied()
+            .chain(std::iter::once("RUSTSHARE_SECRET_ENCRYPTION_KEY"))
+        {
+            let file_name = format!("{name}_FILE");
+            let value = rustshare_crypto::resolve_secret_sources(
+                name,
+                vars.remove(name).map(OsString::from),
+                vars.remove(&file_name).map(OsString::from),
+            );
+            match value {
+                Ok(Some(value)) => {
+                    vars.insert(name.to_owned(), value.to_string());
+                }
+                Ok(None) => {}
+                Err(error) => errors.push(error.to_string()),
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+
+        let strict = transport::strict_startup_checks();
+        let machine_errors = if strict {
+            crate::secret_config::validate_machine_secrets_from(|name| vars.get(name).cloned())
+        } else {
+            Vec::new()
+        };
         match envy::from_iter::<_, Self>(vars) {
             Ok(mut config) => {
                 // An empty or whitespace-only `RUSTSHARE_PUBLIC_URL` behaves as
@@ -789,11 +846,7 @@ impl AppConfig {
                 // provider clients, and the provider-status endpoint) derives
                 // redirect URIs without a doubled slash.
                 config.public_url = normalize_public_url(&config.public_url);
-                let mut errors = Vec::new();
-                let strict = transport::strict_startup_checks();
-                if strict {
-                    errors.extend(crate::secret_config::validate_machine_secrets());
-                }
+                let mut errors = machine_errors;
                 if config.jwt_secret.len() < 32 {
                     errors.push(
                         "JWT_SECRET must be at least 32 characters. Generate one with: openssl rand -base64 32".to_string(),
@@ -931,6 +984,112 @@ impl DefaultTenantConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_config_debug_redacts_all_values() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let previous = std::env::var_os("RUSTSHARE_CHAT_WEBHOOK_SECRET");
+        set_valid_base_env();
+        let sentinel = "config-debug-secret-sentinel";
+        std::env::set_var("RUSTSHARE_CHAT_WEBHOOK_SECRET", sentinel);
+        let config = AppConfig::from_env();
+        match previous {
+            Some(value) => std::env::set_var("RUSTSHARE_CHAT_WEBHOOK_SECRET", value),
+            None => std::env::remove_var("RUSTSHARE_CHAT_WEBHOOK_SECRET"),
+        }
+        let debug = format!("{:?}", config.expect("base config must pass"));
+        assert!(debug.contains("[REDACTED]"));
+        assert!(!debug.contains(sentinel));
+    }
+
+    #[test]
+    fn app_config_reads_file_based_machine_secrets_without_setting_env() {
+        let jwt = tempfile::NamedTempFile::new().unwrap();
+        let webhook = tempfile::NamedTempFile::new().unwrap();
+        let encryption = tempfile::NamedTempFile::new().unwrap();
+        use base64::Engine as _;
+        std::fs::write(
+            encryption.path(),
+            base64::engine::general_purpose::STANDARD.encode((0u8..32).collect::<Vec<_>>()),
+        )
+        .unwrap();
+        std::fs::write(jwt.path(), "test-jwt-secret-0123456789abcdef0123456789\n").unwrap();
+        std::fs::write(webhook.path(), "test-webhook-secret\r\n").unwrap();
+        let vars = [
+            (
+                "DATABASE_URL",
+                "postgres://postgres/rustshare?sslmode=require",
+            ),
+            ("JWT_SECRET_FILE", jwt.path().to_str().unwrap()),
+            (
+                "RUSTSHARE_CHAT_WEBHOOK_SECRET_FILE",
+                webhook.path().to_str().unwrap(),
+            ),
+            (
+                "RUSTSHARE_SECRET_ENCRYPTION_KEY_FILE",
+                encryption.path().to_str().unwrap(),
+            ),
+            ("RUSTFS_ENDPOINT", "https://rustfs.example.test"),
+            ("RUSTFS_REGION", "us-east-1"),
+            ("RUSTFS_BUCKET", "rustshare-files"),
+            ("RUSTSHARE_PUBLIC_URL", "https://app.example.test"),
+        ]
+        .map(|(key, value)| (key.to_owned(), value.to_owned()));
+        let (config, _) = AppConfig::from_iter_with_transport(
+            vars,
+            transport::TransportPolicy::new(true, false, false, None),
+        )
+        .expect("file secrets must parse through the same config validation");
+        assert_eq!(
+            config.jwt_secret,
+            "test-jwt-secret-0123456789abcdef0123456789"
+        );
+        assert_eq!(config.rustshare_chat_webhook_secret, "test-webhook-secret");
+    }
+
+    #[test]
+    fn production_rejects_weak_secret_loaded_from_file() {
+        use base64::Engine as _;
+
+        let jwt = tempfile::NamedTempFile::new().unwrap();
+        let webhook = tempfile::NamedTempFile::new().unwrap();
+        let encryption = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(jwt.path(), "weak-file-secret").unwrap();
+        std::fs::write(webhook.path(), "fedcba9876543210fedcba9876543210").unwrap();
+        let mut key = [1u8; 32];
+        key[31] = 2;
+        std::fs::write(
+            encryption.path(),
+            base64::engine::general_purpose::STANDARD.encode(key),
+        )
+        .unwrap();
+        let vars = [
+            ("DATABASE_URL", "postgres://postgres/rustshare"),
+            ("JWT_SECRET_FILE", jwt.path().to_str().unwrap()),
+            (
+                "RUSTSHARE_CHAT_WEBHOOK_SECRET_FILE",
+                webhook.path().to_str().unwrap(),
+            ),
+            (
+                "RUSTSHARE_SECRET_ENCRYPTION_KEY_FILE",
+                encryption.path().to_str().unwrap(),
+            ),
+            ("RUSTFS_ENDPOINT", "https://rustfs.example.test"),
+            ("RUSTFS_REGION", "us-east-1"),
+            ("RUSTFS_BUCKET", "rustshare-files"),
+            ("RUSTSHARE_PUBLIC_URL", "https://app.example.test"),
+        ]
+        .map(|(key, value)| (key.to_owned(), value.to_owned()));
+        let errors = match AppConfig::from_iter_with_transport(
+            vars,
+            transport::TransportPolicy::new(true, false, false, None),
+        ) {
+            Ok(_) => panic!("weak file-sourced JWT secret must be rejected in production"),
+            Err(errors) => errors.join("\n"),
+        };
+        assert!(errors.contains("JWT_SECRET"), "{errors}");
+        assert!(!errors.contains("weak-file-secret"));
+    }
 
     #[test]
     fn startup_config_checks_all_backend_transport_endpoints() {
