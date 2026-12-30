@@ -315,10 +315,15 @@ last_reviewed = "2026-12-27"
 [[claim]]
 id = "CRYPTO-INTERNAL-NETWORK"
 doc = "security-model.md#data-in-transit"
-claim = "Internal network transport"
-status = "operator-responsibility"
-evidence = []
-last_reviewed = "2026-12-27"
+claim = "Production transport startup policy"
+status = "verified"
+evidence = [
+  "backend/server/src/config.rs::startup_config_checks_all_backend_transport_endpoints",
+  "backend/server/src/config/transport.rs::production_database_transport_checks_resolved_host_and_ssl_mode",
+  "backend/server/src/config/transport.rs::production_http_transport_checks_endpoint_kind_and_host",
+  "backend/server/src/config/transport.rs::internal_transport_opt_out_reports_only_the_actual_host",
+]
+last_reviewed = "2026-12-29"
 
 [[claim]]
 id = "SECRET-REQUIRED-SECRETS"

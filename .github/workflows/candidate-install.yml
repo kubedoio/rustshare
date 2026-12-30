@@ -167,6 +167,8 @@ jobs:
           backend:
             environment:
               SESSION_COOKIE_SECURE: "false"
+              RUSTSHARE_LOCAL_DEVELOPMENT: "true"
+              RUSTFS_PUBLIC_ENDPOINT: http://localhost:9000
               METRICS_API_TOKEN: ${METRICS_API_TOKEN}
         EOF
         export ELEMBRA_COMPOSE_EXTRA_FILE=${GITHUB_WORKSPACE}/source/.candidate-core-overlay.yml
