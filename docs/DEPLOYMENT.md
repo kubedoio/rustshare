@@ -436,9 +436,27 @@ Response header configuration is tracked in the security claims registry. Verify
 | Header | Value | Purpose |
 |--------|-------|---------|
 | `Referrer-Policy` | `strict-origin-when-cross-origin` | Limits referrer information leaked to third parties |
-| `X-Frame-Options` | `SAMEORIGIN` | Prevents clickjacking by restricting iframe embedding |
+| `X-Frame-Options` | `DENY` except `SAMEORIGIN` on file previews | Prevents clickjacking by restricting iframe embedding |
 | `X-Content-Type-Options` | `nosniff` | Prevents MIME-type sniffing |
-| `X-XSS-Protection` | `1; mode=block` | Legacy XSS filter (defense in depth) |
+| `Strict-Transport-Security` | `max-age=63072000; includeSubDomains` | Sent when `RUSTSHARE_PUBLIC_URL` uses HTTPS |
+| `Content-Security-Policy` | Same-origin resources and generated bootstrap hashes | Limits script execution and embedding |
+
+Deploy frontend and server together and restart after replacing the build.
+The backend reads the SvelteKit bootstrap hashes from `200.html` at startup.
+Health probes at `/health` and `/health/ready` are exempt. Only
+`/api/v1/files/{id}/preview` permits same-origin framing. Inline style
+attributes support editor geometry. Inline scripts require a build hash.
+Serve all subdomains over HTTPS before enabling the HTTPS public URL.
+Preload requires a separate operator decision.
+
+For a staged rollout set `RUSTSHARE_CSP_REPORT_ONLY=true` and optionally
+set `RUSTSHARE_CSP_REPORT_URI` to an operator-controlled HTTPS endpoint or
+same-origin absolute path. Protect the collector because reports may contain
+document URLs. The backend removes the enforcing meta tag from the staged
+shell and sends `Content-Security-Policy-Report-Only`, including a Trusted
+Types trial for editor DOM operations. Restore `false` after reviewing
+violations. Check the public edge for additional policies that could still
+enforce restrictions. Standalone static hosting retains the enforcing meta tag.
 
 The documented header values are a configuration reference, not a deployment verification result.
 

@@ -83,6 +83,8 @@ services:
       # RUSTSHARE_ALLOW_DEV_PUBLIC_URL=1 only opts a throwaway local
       # environment out of the release guard.
       RUSTSHARE_PUBLIC_URL: ${RUSTSHARE_PUBLIC_URL:-http://localhost}
+      RUSTSHARE_CSP_REPORT_ONLY: ${RUSTSHARE_CSP_REPORT_ONLY:-false}
+      RUSTSHARE_CSP_REPORT_URI: ${RUSTSHARE_CSP_REPORT_URI:-}
       RUSTSHARE_ALLOW_DEV_PUBLIC_URL: ${RUSTSHARE_ALLOW_DEV_PUBLIC_URL:-}
       # Calendar OAuth provider credentials. Empty/unset leaves the provider
       # disabled (connect returns 503); see .env.example for registration.

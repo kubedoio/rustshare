@@ -94,9 +94,47 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
+    let shell = match std::fs::read_to_string(frontend_dist_dir().join("200.html")) {
+        Ok(html) => html,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
+    };
+    let policy = middleware::BrowserPolicy::new(
+        &std::env::var("RUSTSHARE_CSP_REPORT_ONLY").unwrap_or_else(|_| "false".into()),
+        std::env::var("RUSTSHARE_CSP_REPORT_URI").ok().as_deref(),
+        &std::env::var("RUSTSHARE_PUBLIC_URL").unwrap_or_default(),
+        &shell,
+    )?;
+    let staged = policy.staged_shell.clone();
     let state = bootstrap::init_app().await?;
     let frontend = ServiceBuilder::new()
         .layer(axum::middleware::from_fn(middleware::metrics_middleware))
+        .layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                let staged = staged.clone();
+                async move {
+                    let head = request.method() == axum::http::Method::HEAD;
+                    let response = next.run(request).await;
+                    // A meta CSP always enforces, even when the response header only reports.
+                    if let Some(html) = staged {
+                        if response.status().is_success()
+                            && response
+                                .headers()
+                                .get("content-type")
+                                .is_some_and(|v| v.as_bytes().starts_with(b"text/html"))
+                        {
+                            return axum::response::Html(if head {
+                                String::new()
+                            } else {
+                                html.to_string()
+                            })
+                            .into_response();
+                        }
+                    }
+                    response
+                }
+            },
+        ))
         .service(frontend_service());
 
     // Build router.
@@ -176,13 +214,14 @@ async fn main() -> Result<()> {
         // Tracing
         .layer(TraceLayer::new_for_http().make_span_with(middleware::http_trace_span))
         .layer(axum::middleware::from_fn(middleware::metrics_middleware))
-        .layer(axum::middleware::from_fn(
-            middleware::security_headers_middleware,
-        ))
         // Request-scoped tracing with correlation IDs (outermost layer)
         .layer(axum::middleware::from_fn(middleware::trace_middleware))
         // All non-API requests are served by the compiled SPA bundle.
-        .fallback_service(frontend);
+        .fallback_service(frontend)
+        .layer(axum::middleware::from_fn_with_state(
+            policy,
+            middleware::security_headers_middleware,
+        ));
 
     // Start server
     let host = std::env::var("SERVER_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
