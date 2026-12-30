@@ -54,7 +54,8 @@ impl BrowserPolicy {
                 staged_shell = Some(format!("{before}{after}").into());
             }
         }
-        policy.push_str("; style-src 'self'; style-src-attr 'unsafe-inline'; base-uri 'self'; form-action 'self'");
+        // Mermaid generates diagram-specific CSS. Track removal of these style exceptions in #826.
+        policy.push_str("; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; base-uri 'self'; form-action 'self'");
         if report_only {
             policy.push_str("; require-trusted-types-for 'script'");
         }
@@ -256,6 +257,9 @@ mod tests {
             .unwrap();
         assert!(csp.contains("'sha256-YWJj'"));
         assert!(csp.contains("report-uri /report"));
+        assert!(csp.contains("style-src-elem 'self' 'unsafe-inline'"));
+        assert!(csp.contains("script-src 'self' 'sha256-YWJj';"));
+        assert!(!csp.contains("unsafe-eval"));
         assert_eq!(
             res.headers()["strict-transport-security"],
             "max-age=63072000; includeSubDomains"

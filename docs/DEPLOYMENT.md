@@ -445,7 +445,10 @@ Deploy frontend and server together and restart after replacing the build.
 The backend reads the SvelteKit bootstrap hashes from `200.html` at startup.
 Health probes at `/health` and `/health/ready` are exempt. Only
 `/api/v1/files/{id}/preview` permits same-origin framing. Inline style
-attributes support editor geometry. Inline scripts require a build hash.
+attributes support editor geometry. Mermaid generates diagram-specific CSS
+at runtime, so the SPA also permits inline style elements. These exceptions
+apply to the whole SPA. [Issue #826](https://github.com/kubedoio/rustshare/issues/826)
+tracks narrowing them. Inline scripts require a build hash.
 Serve all subdomains over HTTPS before enabling the HTTPS public URL.
 Preload requires a separate operator decision.
 
