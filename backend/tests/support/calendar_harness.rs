@@ -696,7 +696,8 @@ pub fn build_app(state: AppState) -> axum::Router<()> {
     rustshare_server::routes::calendar_routes()
         .with_state(state)
         .layer(axum::middleware::from_fn_with_state(
-            rustshare_server::middleware::BrowserPolicy::new("false", None, "http://localhost", "").unwrap(),
+            rustshare_server::middleware::BrowserPolicy::new("false", None, "http://localhost", "")
+                .unwrap(),
             rustshare_server::middleware::security_headers_middleware,
         ))
 }

@@ -844,7 +844,8 @@ async fn calendar_event_opens_persistent_meeting_and_denies_other_tenant() {
         .merge(rustshare_server::routes::meeting_routes())
         .with_state(state.clone())
         .layer(axum::middleware::from_fn_with_state(
-            rustshare_server::middleware::BrowserPolicy::new("false", None, "http://localhost", "").unwrap(),
+            rustshare_server::middleware::BrowserPolicy::new("false", None, "http://localhost", "")
+                .unwrap(),
             rustshare_server::middleware::security_headers_middleware,
         ));
 
@@ -991,7 +992,8 @@ async fn calendar_event_opens_persistent_meeting_and_denies_other_tenant() {
         .merge(rustshare_server::routes::meeting_routes())
         .with_state(restarted_state)
         .layer(axum::middleware::from_fn_with_state(
-            rustshare_server::middleware::BrowserPolicy::new("false", None, "http://localhost", "").unwrap(),
+            rustshare_server::middleware::BrowserPolicy::new("false", None, "http://localhost", "")
+                .unwrap(),
             rustshare_server::middleware::security_headers_middleware,
         ));
     let response = restarted_app
@@ -1350,7 +1352,8 @@ async fn calendar_meeting_upload_failure_recovers_reserved_note_after_restart() 
         .merge(rustshare_server::routes::meeting_routes())
         .with_state(state.clone())
         .layer(axum::middleware::from_fn_with_state(
-            rustshare_server::middleware::BrowserPolicy::new("false", None, "http://localhost", "").unwrap(),
+            rustshare_server::middleware::BrowserPolicy::new("false", None, "http://localhost", "")
+                .unwrap(),
             rustshare_server::middleware::security_headers_middleware,
         ));
 

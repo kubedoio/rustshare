@@ -143,7 +143,8 @@ async fn same_tenant_non_owner_cannot_read_change_or_delete_meeting_context_reso
         .merge(rustshare_server::routes::standup_routes())
         .with_state(state.clone())
         .layer(axum::middleware::from_fn_with_state(
-            rustshare_server::middleware::BrowserPolicy::new("false", None, "http://localhost", "").unwrap(),
+            rustshare_server::middleware::BrowserPolicy::new("false", None, "http://localhost", "")
+                .unwrap(),
             rustshare_server::middleware::security_headers_middleware,
         ));
 
