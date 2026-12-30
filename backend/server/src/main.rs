@@ -108,10 +108,19 @@ async fn main() -> Result<()> {
         }
         Err(e) => return Err(e.into()),
     };
+    let optional_setting = |name: &str| match std::env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => anyhow::bail!("{name} must be UTF-8"),
+    };
     let policy = middleware::BrowserPolicy::new(
-        &std::env::var("RUSTSHARE_CSP_REPORT_ONLY").unwrap_or_else(|_| "false".into()),
-        std::env::var("RUSTSHARE_CSP_REPORT_URI").ok().as_deref(),
-        &std::env::var("RUSTSHARE_PUBLIC_URL").unwrap_or_default(),
+        optional_setting("RUSTSHARE_CSP_REPORT_ONLY")?
+            .as_deref()
+            .unwrap_or("false"),
+        optional_setting("RUSTSHARE_CSP_REPORT_URI")?.as_deref(),
+        optional_setting("RUSTSHARE_PUBLIC_URL")?
+            .as_deref()
+            .unwrap_or_default(),
         &shell,
     )?;
     let staged = policy.staged_shell.clone();
