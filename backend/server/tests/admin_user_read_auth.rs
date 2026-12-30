@@ -145,6 +145,8 @@ async fn jwt_legacy_cutoff_commit_is_visible_to_another_connection() {
     .fetch_one(&pool)
     .await
     .unwrap();
+    let database_url = std::env::var("DATABASE_URL").expect("disposable test database URL");
+    let observer = sqlx::PgPool::connect(&database_url).await.unwrap();
     let initialized_at = chrono::Utc::now();
     let mut tx = pool.begin().await.unwrap();
     sqlx::query(
@@ -159,8 +161,6 @@ async fn jwt_legacy_cutoff_commit_is_visible_to_another_connection() {
     let persisted = persist(&mut tx, None, 24, initialized_at).await.unwrap();
     tx.commit().await.unwrap();
 
-    let database_url = std::env::var("DATABASE_URL").expect("disposable test database URL");
-    let observer = sqlx::PgPool::connect(&database_url).await.unwrap();
     let observed = sqlx::query_as::<
         _,
         (
