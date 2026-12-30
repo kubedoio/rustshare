@@ -20,7 +20,10 @@ impl BrowserPolicy {
         let report_only = mode
             .parse::<bool>()
             .map_err(|_| anyhow::anyhow!("RUSTSHARE_CSP_REPORT_ONLY must be true or false"))?;
-        let mut policy=String::from("default-src 'self'; worker-src 'self' blob:; connect-src 'self'; font-src 'self'; img-src 'self' data: blob:; object-src 'none'; script-src 'self'");
+        let mut policy = String::from(concat!(
+            "default-src 'self'; worker-src 'self' blob:; connect-src 'self' wss:; ",
+            "font-src 'self'; img-src 'self' data: blob:; object-src 'none'; script-src 'self'"
+        ));
         let mut staged_shell = None;
         // Only the trusted build output supplies bootstrap hashes. Never copy arbitrary directives.
         const PREFIX: &str = r#"<meta http-equiv="content-security-policy" content=""#;
@@ -257,6 +260,7 @@ mod tests {
             .unwrap();
         assert!(csp.contains("'sha256-YWJj'"));
         assert!(csp.contains("report-uri /report"));
+        assert!(csp.contains("connect-src 'self' wss:;"));
         assert!(csp.contains("style-src-elem 'self' 'unsafe-inline'"));
         assert!(csp.contains("script-src 'self' 'sha256-YWJj';"));
         assert!(!csp.contains("unsafe-eval"));

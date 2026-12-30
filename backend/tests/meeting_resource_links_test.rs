@@ -27,7 +27,8 @@ fn app(state: rustshare_server::state::AppState) -> axum::Router<()> {
         .merge(rustshare_server::routes::note_routes())
         .merge(rustshare_server::routes::admin_routes())
         .with_state(state)
-        .layer(axum::middleware::from_fn(
+        .layer(axum::middleware::from_fn_with_state(
+            rustshare_server::middleware::BrowserPolicy::new("false", None, "http://localhost", "").unwrap(),
             rustshare_server::middleware::security_headers_middleware,
         ))
 }

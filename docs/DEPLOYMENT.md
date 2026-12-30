@@ -435,7 +435,7 @@ Response header configuration is tracked in the security claims registry. Verify
 
 | Header | Value | Purpose |
 |--------|-------|---------|
-| `Referrer-Policy` | `strict-origin-when-cross-origin` | Limits referrer information leaked to third parties |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` directly, `no-referrer` through bundled nginx | Limits referrer information leaked to third parties |
 | `X-Frame-Options` | `DENY` except `SAMEORIGIN` on file previews | Prevents clickjacking by restricting iframe embedding |
 | `X-Content-Type-Options` | `nosniff` | Prevents MIME-type sniffing |
 | `Strict-Transport-Security` | `max-age=63072000; includeSubDomains` | Sent when `RUSTSHARE_PUBLIC_URL` uses HTTPS |
@@ -459,7 +459,18 @@ document URLs. The backend removes the enforcing meta tag from the staged
 shell and sends `Content-Security-Policy-Report-Only`, including a Trusted
 Types trial for editor DOM operations. Restore `false` after reviewing
 violations. Check the public edge for additional policies that could still
-enforce restrictions. Standalone static hosting retains the enforcing meta tag.
+enforce restrictions. Standalone static hosting retains the enforcing meta tag. Static hosts must
+also set the HTTP headers above because meta policies cannot enforce
+`frame-ancestors`, HSTS or `X-Frame-Options`.
+
+The enforcing response uses the following policy with the actual bootstrap
+hashes substituted at startup. The preview route changes only
+`frame-ancestors` to `'self'`. Report-only adds
+`require-trusted-types-for 'script'`. Either mode appends `report-uri` when configured.
+
+```text
+default-src 'self'; worker-src 'self' blob:; connect-src 'self' wss:; font-src 'self'; img-src 'self' data: blob:; object-src 'none'; script-src 'self' <bootstrap-hashes>; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+```
 
 The documented header values are a configuration reference, not a deployment verification result.
 

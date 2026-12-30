@@ -34,7 +34,7 @@ export default defineConfig({
 					'style-src-attr': ['unsafe-inline'],
 					'img-src': ['self', 'data:', 'blob:'],
 					'font-src': ['self'],
-					'connect-src': ['self'],
+					'connect-src': ['self', 'wss:'],
 					'object-src': ['none'],
 					'base-uri': ['self'],
 					'form-action': ['self'],

@@ -15,6 +15,7 @@ assert.match(
 assert.match(csp, /style-src 'self'/i);
 assert.match(csp, /style-src-elem 'self' 'unsafe-inline'/i);
 assert.match(csp, /style-src-attr 'unsafe-inline'/i);
+assert.match(csp, /connect-src 'self' wss:/i);
 assert.match(csp, /object-src 'none'/i);
 assert.match(csp, /base-uri 'self'/i);
 assert.match(csp, /form-action 'self'/i);
