@@ -12,8 +12,8 @@ export default defineConfig({
 			name: 'excalidraw-local-font-fallback',
 			enforce: 'pre',
 			transform(code, id) {
-				if (!id.includes('/node_modules/@excalidraw/excalidraw/dist/prod/')) return;
-				if (!code.includes('ASSETS_FALLBACK_URL') || !code.includes('https://esm.sh/')) return;
+				if (!id.includes('/node_modules/@excalidraw/excalidraw/dist/')) return;
+				if (!code.includes('ASSETS_FALLBACK_URL')) return;
 				// The vendored fallback must stay on-origin for installs without external font access.
 				return code.replace(
 					/https:\/\/esm\.sh\/.*?\/dist\/prod\//,
