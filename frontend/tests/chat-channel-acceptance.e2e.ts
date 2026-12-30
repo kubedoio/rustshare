@@ -11,7 +11,7 @@
 //   ACCEPTANCE_ADMIN_PASSWORD         first-boot admin (bootstrap) password
 // Optional env:
 //   ACCEPTANCE_BASE_URL               default http://127.0.0.1:18080
-//   ACCEPTANCE_RELAY_URL              default ws://localhost:17447
+//   ACCEPTANCE_RELAY_URL              default ws://127.0.0.1:18080
 //   ACCEPTANCE_EVIDENCE               evidence JSON output path
 //   ACCEPTANCE_GIT_SHA / ACCEPTANCE_IMAGE_DIGESTS / ACCEPTANCE_STACK
 //                                     provenance recorded verbatim in evidence
@@ -35,7 +35,7 @@ declare global {
 }
 
 const BASE_URL = process.env.ACCEPTANCE_BASE_URL ?? 'http://127.0.0.1:18080';
-const RELAY_URL = process.env.ACCEPTANCE_RELAY_URL ?? 'ws://localhost:17447';
+const RELAY_URL = process.env.ACCEPTANCE_RELAY_URL ?? 'ws://127.0.0.1:18080';
 const ADMIN_EMAIL = process.env.ACCEPTANCE_ADMIN_EMAIL ?? 'admin@localhost';
 const ADMIN_PASSWORD = process.env.ACCEPTANCE_ADMIN_PASSWORD ?? '';
 const EVIDENCE_PATH =
