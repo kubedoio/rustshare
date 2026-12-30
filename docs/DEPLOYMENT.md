@@ -464,8 +464,11 @@ also set the HTTP headers above because meta policies cannot enforce
 `frame-ancestors`, HSTS or `X-Frame-Options`.
 
 The enforcing response uses the following policy with the actual bootstrap
-hashes substituted at startup. The preview route changes only
-`frame-ancestors` to `'self'`. Report-only adds
+hashes substituted at startup. File previews always enforce a separate policy, including during rollout,
+with `default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`.
+A configured `FRONTEND_DIST_DIR` must contain a complete `200.html` with
+matching bootstrap hashes. API-only installations can omit the directory
+and variable. Report-only adds
 `require-trusted-types-for 'script'`. Either mode appends `report-uri` when configured.
 
 ```text

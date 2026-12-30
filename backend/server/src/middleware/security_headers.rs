@@ -27,7 +27,12 @@ impl BrowserPolicy {
         let mut staged_shell = None;
         // Only the trusted build output supplies bootstrap hashes. Never copy arbitrary directives.
         const PREFIX: &str = r#"<meta http-equiv="content-security-policy" content=""#;
-        if let Some((before, rest)) = html.split_once(PREFIX) {
+        if !html.is_empty() {
+            use base64::{engine::general_purpose::STANDARD, Engine};
+            use sha2::{Digest, Sha256};
+            let (before, rest) = html
+                .split_once(PREFIX)
+                .ok_or_else(|| anyhow::anyhow!("missing frontend CSP meta"))?;
             let (meta, after) = rest
                 .split_once("\">")
                 .ok_or_else(|| anyhow::anyhow!("invalid frontend CSP meta"))?;
@@ -35,24 +40,24 @@ impl BrowserPolicy {
                 .split(';')
                 .find_map(|s| s.trim().strip_prefix("script-src "))
                 .unwrap_or_default();
-            for hash in scripts
-                .split_ascii_whitespace()
-                .filter(|s| s.starts_with("'sha256-"))
-            {
-                let value = hash
-                    .trim_start_matches("'sha256-")
-                    .strip_suffix('\'')
-                    .unwrap_or_default();
+            let mut found = false;
+            for tail in html.split("<script>").skip(1) {
+                let (body, _) = tail
+                    .split_once("</script>")
+                    .ok_or_else(|| anyhow::anyhow!("incomplete frontend bootstrap"))?;
+                let hash = format!(
+                    "'sha256-{}'",
+                    STANDARD.encode(Sha256::digest(body.as_bytes()))
+                );
                 ensure!(
-                    !value.is_empty()
-                        && value
-                            .bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || b"+/=".contains(&c)),
-                    "invalid frontend CSP hash"
+                    scripts.split_ascii_whitespace().any(|token| token == hash),
+                    "frontend bootstrap hash mismatch"
                 );
                 policy.push(' ');
-                policy.push_str(hash);
+                policy.push_str(&hash);
+                found = true;
             }
+            ensure!(found, "missing frontend bootstrap");
             if report_only {
                 staged_shell = Some(format!("{before}{after}").into());
             }
@@ -77,7 +82,7 @@ impl BrowserPolicy {
         }
         Ok(Self {
             normal: HeaderValue::from_str(&format!("{policy}; frame-ancestors 'none'"))?,
-            preview: HeaderValue::from_str(&format!("{policy}; frame-ancestors 'self'"))?,
+            preview: HeaderValue::from_static("default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"),
             https: url::Url::parse(public_url).is_ok_and(|u| u.scheme() == "https"),
             report_only,
             staged_shell,
@@ -99,7 +104,7 @@ pub async fn security_headers_middleware(
     let headers = response.headers_mut();
     // Preserve stricter route-specific policies, including sanitized mail.
     headers.append(
-        if policy.report_only {
+        if policy.report_only && !allows_same_origin_frame {
             "content-security-policy-report-only"
         } else {
             "content-security-policy"
@@ -229,6 +234,10 @@ mod tests {
                 .unwrap();
             let headers = response.headers();
             let csp = headers["content-security-policy"].to_str().unwrap();
+            if path == "/api/v1/files/123/preview" {
+                assert!(csp.contains("script-src 'none'"));
+                assert!(!csp.contains("script-src 'self'"));
+            }
             assert!(csp.contains(if path == "/api/v1/files/123/preview" {
                 "frame-ancestors 'self'"
             } else {
@@ -241,12 +250,16 @@ mod tests {
 
     #[tokio::test]
     async fn report_only_stages_the_generated_shell() {
-        let html = r#"<meta http-equiv="content-security-policy" content="script-src 'self' 'sha256-YWJj'"><main></main>"#;
+        let html = r#"<meta http-equiv="content-security-policy" content="script-src 'self' 'sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0='"><script>abc</script>"#;
+        assert!(BrowserPolicy::new("false", None, "", "<main></main>").is_err());
+        assert!(
+            BrowserPolicy::new("false", None, "", &html.replace(">abc<", ">changed<")).is_err()
+        );
         assert!(BrowserPolicy::new("yes", None, "", html).is_err());
         assert!(BrowserPolicy::new("true", Some("/report; script-src *"), "", html).is_err());
         let policy =
             BrowserPolicy::new("true", Some("/report"), "https://example.test", html).unwrap();
-        assert_eq!(policy.staged_shell.as_deref(), Some("<main></main>"));
+        assert_eq!(policy.staged_shell.as_deref(), Some("<script>abc</script>"));
         let app = Router::new().route("/", get(|| async { "ok" })).layer(
             axum::middleware::from_fn_with_state(policy, security_headers_middleware),
         );
@@ -258,11 +271,12 @@ mod tests {
         let csp = res.headers()["content-security-policy-report-only"]
             .to_str()
             .unwrap();
-        assert!(csp.contains("'sha256-YWJj'"));
+        assert!(csp.contains("'sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0='"));
         assert!(csp.contains("report-uri /report"));
         assert!(csp.contains("connect-src 'self' wss:;"));
         assert!(csp.contains("style-src-elem 'self' 'unsafe-inline'"));
-        assert!(csp.contains("script-src 'self' 'sha256-YWJj';"));
+        assert!(csp
+            .contains("script-src 'self' 'sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=';"));
         assert!(!csp.contains("unsafe-eval"));
         assert_eq!(
             res.headers()["strict-transport-security"],

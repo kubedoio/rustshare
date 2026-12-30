@@ -95,8 +95,17 @@ async fn main() -> Result<()> {
     }
 
     let shell = match std::fs::read_to_string(frontend_dist_dir().join("200.html")) {
-        Ok(html) => html,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Ok(html) => {
+            anyhow::ensure!(!html.trim().is_empty(), "empty frontend 200.html");
+            html
+        }
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && std::env::var_os("FRONTEND_DIST_DIR").is_none()
+                && !frontend_dist_dir().exists() =>
+        {
+            String::new()
+        }
         Err(e) => return Err(e.into()),
     };
     let policy = middleware::BrowserPolicy::new(
