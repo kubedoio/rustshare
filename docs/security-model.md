@@ -73,7 +73,7 @@ The registry below tracks the security statements in this model, the deployment 
 | RATE-CLIENT-IP-TRUST | Client IP trust boundary | verified | [backend/server/src/middleware/client_ip.rs::untrusted_peer_ignores_forwarded_headers](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::no_connect_info_never_trusts_forwarded_headers](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::trusted_proxy_chain_is_skipped](../backend/server/src/middleware/client_ip.rs) |
 | RATE-OPERATOR-PROXY-CIDR | Trusted proxy configuration | operator-responsibility | — |
 | AUDIT-TAXONOMY | Audit event coverage | being-hardened | — |
-| AUDIT-APPEND-ONLY-STORAGE | Database-enforced append-only audit tables and self-auditing retention | being-hardened | [audit append-only integration test](../backend/tests/audit_append_only_test.rs) |
+| AUDIT-APPEND-ONLY-STORAGE | Database-enforced append-only audit storage and self-auditing retention | being-hardened | [backend/tests/audit_append_only_test.rs::audit_rows_are_append_only_and_purge_is_self_audited](../backend/tests/audit_append_only_test.rs) |
 | DEPLOY-TLS-TERMINATION | External TLS termination guidance | operator-responsibility | — |
 | DEPLOY-SECRET-GENERATION | Production secret configuration | operator-responsibility | — |
 | DEPLOY-SECRET-ROTATION | Production secret rotation guidance | operator-responsibility | — |

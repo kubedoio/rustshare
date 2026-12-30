@@ -490,7 +490,7 @@ id = "AUDIT-APPEND-ONLY-STORAGE"
 doc = "security-model.md#what-rustshare-protects-against"
 claim = "Database-enforced append-only audit storage and self-auditing retention"
 status = "being-hardened"
-evidence = ['backend/tests/audit_append_only_test.rs::audit_rows_are_append_only_and_purge_is_self_audited', 'backend/server/src/retention.rs::verify_audit_guards']
+evidence = ['backend/tests/audit_append_only_test.rs::audit_rows_are_append_only_and_purge_is_self_audited']
 last_reviewed = "2026-12-30"
 
 [[claim]]
