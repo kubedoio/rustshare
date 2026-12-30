@@ -504,8 +504,9 @@ before it stops application traffic, stages RustFS archives in a temporary
 directory to verify extraction, and requires PostgreSQL's dump-complete marker,
 so corrupt or truncated payloads cannot be mistaken for a pre-migration
 backup. The host needs temporary free space for the uncompressed RustFS
-archives during this check. Pre-migration backups have no audit schema and
-restore without the role step.
+archives during this check. Treat restore bundles as trusted operator input;
+staging expands their full contents under `TMPDIR`. Pre-migration backups have
+no audit schema and restore without the role step.
 
 ### Frontend / build-time
 

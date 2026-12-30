@@ -180,21 +180,31 @@ tar_archives=("${BACKUP_DIR}/rustfs-data.tar.gz")
 if [[ "${WITH_CHAT}" == true ]]; then
 	tar_archives+=("${BACKUP_DIR}/buzz-rustfs-data.tar.gz")
 fi
+staging_dir="$(mktemp -d "${TMPDIR:-/tmp}/rustshare-restore.XXXXXX")"
+trap 'rm -rf -- "${staging_dir}"' EXIT
+trap 'exit 1' HUP INT TERM
 for archive in "${tar_archives[@]}"; do
-	staging_dir="$(mktemp -d)"
 	if ! tar -xzf "${archive}" --no-same-owner --no-same-permissions -C "${staging_dir}"; then
-		rm -rf "${staging_dir}"
 		echo "Backup tar archive is invalid or truncated: ${archive}" >&2
 		exit 1
 	fi
-	rm -rf "${staging_dir}"
+	find "${staging_dir}" -mindepth 1 -delete
 done
-if ! gzip -dc "${BACKUP_DIR}/postgres.sql.gz" | awk '$0 == "-- PostgreSQL database dump complete" { found = 1 } END { exit !found }'; then
+
+if ! gzip -dc "${BACKUP_DIR}/postgres.sql.gz" | awk '
+    $0 == "-- PostgreSQL database dump complete" { if (found) invalid = 1; found = 1; next }
+    found && $0 != "" && $0 != "--" && $0 !~ /^\\unrestrict [[:alnum:]_+\/=.-]+$/ { invalid = 1 }
+    END { exit !(found && !invalid) }
+'; then
 	echo "PostgreSQL backup is incomplete: ${BACKUP_DIR}/postgres.sql.gz" >&2
 	exit 1
 fi
 if [[ "${WITH_CHAT}" == true ]]; then
-	if ! gzip -dc "${BACKUP_DIR}/buzz-postgres.sql.gz" | awk '$0 == "-- PostgreSQL database dump complete" { found = 1 } END { exit !found }'; then
+	if ! gzip -dc "${BACKUP_DIR}/buzz-postgres.sql.gz" | awk '
+        $0 == "-- PostgreSQL database dump complete" { if (found) invalid = 1; found = 1; next }
+        found && $0 != "" && $0 != "--" && $0 !~ /^\\unrestrict [[:alnum:]_+\/=.-]+$/ { invalid = 1 }
+        END { exit !(found && !invalid) }
+    '; then
 		echo "PostgreSQL backup is incomplete: ${BACKUP_DIR}/buzz-postgres.sql.gz" >&2
 		exit 1
 	fi

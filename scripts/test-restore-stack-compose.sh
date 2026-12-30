@@ -108,6 +108,17 @@ if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
 	exit 1
 fi
 
+printf '%s\n' '-- PostgreSQL database dump complete' 'SELECT 1;' | gzip -c >"${TEMP_DIR}/backup/postgres.sql.gz"
+: >"${DOCKER_CALLS_FILE}"
+if "${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup" >/dev/null 2>&1; then
+	echo "SQL after the dump-complete marker unexpectedly passed restore preflight." >&2
+	exit 1
+fi
+if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
+	echo "SQL after the dump-complete marker stopped services or modified the database." >&2
+	exit 1
+fi
+
 printf '%s\n' '-- PostgreSQL database dump complete' | gzip -c >"${TEMP_DIR}/backup/postgres.sql.gz"
 printf '%s\n' 'payload' >"${TEMP_DIR}/payload"
 tar -czf "${TEMP_DIR}/complete.tar.gz" -C "${TEMP_DIR}" payload
