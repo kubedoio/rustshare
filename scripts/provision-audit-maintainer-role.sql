@@ -2,16 +2,17 @@ DO $$
 DECLARE
     maintainer_oid oid;
 BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_roles WHERE rolname = current_user AND rolsuper
+    ) THEN
+        RAISE EXCEPTION 'restoring this backup needs a PostgreSQL superuser to provision the audit maintenance role'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
     SELECT oid INTO maintainer_oid
     FROM pg_roles
     WHERE rolname = 'rustshare_audit_maintainer';
     IF maintainer_oid IS NULL THEN
-        IF NOT EXISTS (
-            SELECT 1 FROM pg_roles WHERE rolname = current_user AND rolsuper
-        ) THEN
-            RAISE EXCEPTION 'restoring this backup needs a PostgreSQL superuser to provision the audit maintenance role'
-                USING ERRCODE = 'insufficient_privilege';
-        END IF;
         BEGIN
             CREATE ROLE rustshare_audit_maintainer
                 NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;

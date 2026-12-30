@@ -166,6 +166,17 @@ if [[ "${WITH_CHAT}" == true ]]; then
 	require_file "${BACKUP_DIR}/buzz-rustfs-data.tar.gz"
 fi
 
+archives=("${BACKUP_DIR}/postgres.sql.gz" "${BACKUP_DIR}/rustfs-data.tar.gz")
+if [[ "${WITH_CHAT}" == true ]]; then
+	archives+=("${BACKUP_DIR}/buzz-postgres.sql.gz" "${BACKUP_DIR}/buzz-rustfs-data.tar.gz")
+fi
+for archive in "${archives[@]}"; do
+	if ! gzip -t "${archive}"; then
+		echo "Backup archive is corrupt or truncated: ${archive}" >&2
+		exit 1
+	fi
+done
+
 if gzip -dc "${BACKUP_DIR}/postgres.sql.gz" | grep -F 'CREATE SCHEMA audit_maintenance' >/dev/null; then
 	echo "Verifying audit maintenance role before stopping application traffic..."
 	compose up -d "${POSTGRES_SERVICE}"

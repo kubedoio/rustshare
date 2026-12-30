@@ -495,10 +495,14 @@ Post-migration PostgreSQL backups include ownership references to the
 cluster-wide maintenance role, but `pg_dump` does not include global role
 creation. `scripts/restore-stack.sh` detects the audit schema in the backup
 and verifies or provisions the restricted no-login role before it drops or
-recreates the target database. If the role is missing, restore therefore needs
-a PostgreSQL superuser connection; the preflight aborts before database
-replacement if the supplied `POSTGRES_USER` cannot create it. Pre-migration
-backups have no audit schema and restore without this role step.
+recreates the target database. Every post-migration restore therefore needs a
+PostgreSQL superuser connection, even when the role already exists: a database
+owner cannot restore the dump's cluster-role ownership references. The
+preflight aborts before database replacement if the supplied `POSTGRES_USER`
+is not a superuser. Restore also validates every compressed backup archive
+before it stops application traffic, so a corrupt or truncated dump cannot be
+mistaken for a pre-migration backup. Pre-migration backups have no audit schema
+and restore without the role step.
 
 ### Frontend / build-time
 

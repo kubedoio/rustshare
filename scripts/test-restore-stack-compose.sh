@@ -89,4 +89,16 @@ drop_line="$(grep -nF 'DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}" | head -n
 }
 grep -Fq 'CREATE ROLE rustshare_audit_maintainer' "${DOCKER_SQL_FILE}"
 grep -Fq 'rustshare audit maintenance role v1' "${DOCKER_SQL_FILE}"
+grep -Fq "WHERE rolname = current_user AND rolsuper" "${ROOT}/scripts/provision-audit-maintainer-role.sql"
+
+printf '%s\n' 'not a gzip archive' >"${TEMP_DIR}/backup/postgres.sql.gz"
+: >"${DOCKER_CALLS_FILE}"
+if "${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup" >/dev/null 2>&1; then
+	echo "A corrupt backup archive unexpectedly passed restore preflight." >&2
+	exit 1
+fi
+if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
+	echo "A corrupt backup archive stopped services or modified the database." >&2
+	exit 1
+fi
 echo "All restore Compose calls preserved dogfood networking and the explicit extra file."
