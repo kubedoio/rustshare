@@ -10,16 +10,22 @@ mkdir -p "${TEMP_DIR}/bin" "${TEMP_DIR}/backup"
 for file in postgres.sql.gz rustfs-data.tar.gz buzz-postgres.sql.gz buzz-rustfs-data.tar.gz; do
 	: >"${TEMP_DIR}/backup/${file}"
 done
-gzip -c </dev/null >"${TEMP_DIR}/backup/postgres.sql.gz"
+printf '%s\n' '-- PostgreSQL database dump complete' | gzip -c >"${TEMP_DIR}/backup/postgres.sql.gz"
 gzip -c </dev/null >"${TEMP_DIR}/backup/rustfs-data.tar.gz"
-gzip -c </dev/null >"${TEMP_DIR}/backup/buzz-postgres.sql.gz"
+printf '%s\n' '-- PostgreSQL database dump complete' | gzip -c >"${TEMP_DIR}/backup/buzz-postgres.sql.gz"
 gzip -c </dev/null >"${TEMP_DIR}/backup/buzz-rustfs-data.tar.gz"
+mkdir -p "${TEMP_DIR}/empty"
+tar -czf "${TEMP_DIR}/backup/rustfs-data.tar.gz" -C "${TEMP_DIR}/empty" .
+tar -czf "${TEMP_DIR}/backup/buzz-rustfs-data.tar.gz" -C "${TEMP_DIR}/empty" .
 
 cat >"${TEMP_DIR}/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >>"${DOCKER_CALLS_FILE}"
 if [[ "$*" == *" -d postgres -v ON_ERROR_STOP=1" ]]; then
+	if [[ "${TEST_FAIL_ROLE_PREFLIGHT:-false}" == true ]]; then
+		exit 1
+	fi
 	printf '%s\n' "-- $*" >>"${DOCKER_SQL_FILE}"
 	cat >>"${DOCKER_SQL_FILE}"
 fi
@@ -76,7 +82,7 @@ if grep -Eq 'psql -U .* -d postgres -v ON_ERROR_STOP=1$' "${DOCKER_CALLS_FILE}";
 	exit 1
 fi
 
-printf '%s\n' 'CREATE SCHEMA audit_maintenance;' | gzip -c >"${TEMP_DIR}/backup/postgres.sql.gz"
+printf '%s\n' 'CREATE SCHEMA audit_maintenance;' '-- PostgreSQL database dump complete' | gzip -c >"${TEMP_DIR}/backup/postgres.sql.gz"
 : >"${DOCKER_CALLS_FILE}"
 : >"${DOCKER_SQL_FILE}"
 "${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup"
@@ -91,14 +97,37 @@ grep -Fq 'CREATE ROLE rustshare_audit_maintainer' "${DOCKER_SQL_FILE}"
 grep -Fq 'rustshare audit maintenance role v1' "${DOCKER_SQL_FILE}"
 grep -Fq "WHERE rolname = current_user AND rolsuper" "${ROOT}/scripts/provision-audit-maintainer-role.sql"
 
-printf '%s\n' 'not a gzip archive' >"${TEMP_DIR}/backup/postgres.sql.gz"
+printf '%s\n' 'SELECT 1;' | gzip -c >"${TEMP_DIR}/backup/postgres.sql.gz"
 : >"${DOCKER_CALLS_FILE}"
 if "${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup" >/dev/null 2>&1; then
-	echo "A corrupt backup archive unexpectedly passed restore preflight." >&2
+	echo "An incomplete SQL dump unexpectedly passed restore preflight." >&2
 	exit 1
 fi
 if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
-	echo "A corrupt backup archive stopped services or modified the database." >&2
+	echo "An incomplete SQL dump stopped services or modified the database." >&2
+	exit 1
+fi
+
+printf '%s\n' '-- PostgreSQL database dump complete' | gzip -c >"${TEMP_DIR}/backup/postgres.sql.gz"
+head -c 1024 /dev/urandom | gzip -c >"${TEMP_DIR}/backup/rustfs-data.tar.gz"
+: >"${DOCKER_CALLS_FILE}"
+if "${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup" >/dev/null 2>&1; then
+	echo "A malformed RustFS tar unexpectedly passed restore preflight." >&2
+	exit 1
+fi
+if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
+	echo "A malformed RustFS tar stopped services or modified the database." >&2
+	exit 1
+fi
+
+printf '%s\n' 'CREATE SCHEMA audit_maintenance;' '-- PostgreSQL database dump complete' | gzip -c >"${TEMP_DIR}/backup/postgres.sql.gz"
+: >"${DOCKER_CALLS_FILE}"
+TEST_FAIL_ROLE_PREFLIGHT=true "${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup" >/dev/null 2>&1 && {
+	echo "A failed audit-role preflight unexpectedly proceeded." >&2
+	exit 1
+}
+if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
+	echo "A failed audit-role preflight stopped services or modified the database." >&2
 	exit 1
 fi
 echo "All restore Compose calls preserved dogfood networking and the explicit extra file."
