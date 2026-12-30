@@ -109,6 +109,17 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 			expect(response.status()).toBe(201);
 			const body = await response.json();
 			shareIds.push(body.id);
+			const ownerExpiry = await page.evaluate((instant) => {
+				return new Intl.DateTimeFormat('en-US', {
+					year: 'numeric',
+					month: 'short',
+					day: 'numeric',
+					hour: 'numeric',
+					minute: '2-digit'
+				}).format(new Date(instant));
+			}, body.expires_at);
+			await expect(page.getByText(`Expires: ${ownerExpiry}`, { exact: true })).toBeVisible();
+			await page.getByRole('button', { name: 'Close', exact: true }).click();
 			return { token: body.share_token as string, expires_at: body.expires_at as string };
 		};
 		const openReader = async (): Promise<BrowserContext> => {
@@ -195,6 +206,42 @@ test('real public shares gate metadata, preserve sessions, expire, and revoke', 
 		evidence.expiry_timezone_display = 'passed';
 		await reader.close();
 		reader = undefined;
+
+		const fewHoursLocalTime = await page.evaluate(() => {
+			const future = new Date(Date.now() + 3 * 60 * 60 * 1000);
+			future.setSeconds(0, 0);
+			const pad = (value: number) => String(value).padStart(2, '0');
+			return `${future.getFullYear()}-${pad(future.getMonth() + 1)}-${pad(future.getDate())}T${pad(future.getHours())}:${pad(future.getMinutes())}`;
+		});
+		const fewHoursExpectedInstant = await page.evaluate(
+			(local) => new Date(local).toISOString(),
+			fewHoursLocalTime
+		);
+		const fewHoursShare = await createFileShareFromOwnerUi(fewHoursLocalTime);
+		expect(new Date(fewHoursShare.expires_at).toISOString()).toBe(fewHoursExpectedInstant);
+		const hoursRemaining = new Date(fewHoursShare.expires_at).getTime() - Date.now();
+		expect(hoursRemaining).toBeGreaterThan(2 * 60 * 60 * 1000);
+		expect(hoursRemaining).toBeLessThan(3 * 60 * 60 * 1000 + 60_000);
+		reader = await openReader();
+		recipient = await unlock(reader, fewHoursShare.token, fileName);
+		await expect(recipient.getByRole('heading', { name: fileName })).toBeVisible();
+		const fewHoursLocalExpiry = await recipient.evaluate((instant) => {
+			return new Intl.DateTimeFormat('en-US', {
+				year: 'numeric',
+				month: 'long',
+				day: 'numeric',
+				hour: '2-digit',
+				minute: '2-digit',
+				timeZone: 'Europe/Berlin'
+			}).format(new Date(instant));
+		}, fewHoursExpectedInstant);
+		await expect(recipient.getByText(/Expires on/)).toContainText(fewHoursLocalExpiry);
+		await page.goto('/shares');
+		await expect(page.getByText('3h left', { exact: true })).toBeVisible();
+		evidence.few_hours_expiry_owner_and_recipient_views = 'passed';
+		await reader.close();
+		reader = undefined;
+
 		const nearExpiry = new Date(Date.now() + 3_600_000).toISOString();
 		const expiringToken = await createShare('file', fileId, nearExpiry);
 		reader = await openReader();
