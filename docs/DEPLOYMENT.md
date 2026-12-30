@@ -291,8 +291,9 @@ Local PostgreSQL sockets, loopback and the known Compose hostnames
 `postgres`, `rustfs` and `backend` allow plaintext on internal hops.
 Set `RUSTSHARE_INTERNAL_PLAINTEXT_HOSTS` to replace the exact-name list.
 Use `RUSTSHARE_ALLOW_INSECURE_INTERNAL_TRANSPORT=true` only temporarily
-while moving an internal service to verified TLS. This flag cannot authorize
-an unlisted external host. Startup warns with the
+while moving an internal service to verified TLS. The exception covers backend database,
+internal S3 and worker API connections even to unlisted hosts. It never
+waives production HTTPS for browser-facing presigned URLs. Startup warns with the
 affected hosts. The public presigned endpoint still requires HTTPS under the
 production profile. The base Compose quickstart uses an explicit development
 setting for loopback HTTP when both public origins are on loopback.

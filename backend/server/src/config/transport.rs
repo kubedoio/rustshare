@@ -177,7 +177,8 @@ impl TransportPolicy {
         internal: bool,
         required: &str,
     ) -> Result<()> {
-        if self.strict && !internal {
+        // Only service-to-service callers reach this exception. Public presigns are checked separately.
+        if self.strict && !internal && !self.allow_insecure_internal {
             bail!("{variable} must use {required} for an external host");
         }
         if self.allow_insecure_internal {
@@ -332,21 +333,26 @@ mod tests {
 
     #[test]
     fn internal_transport_opt_out_reports_only_the_actual_host() {
-        let mut policy = TransportPolicy::new(
-            true,
-            false,
-            true,
-            Some("private.example.com,db.example.com"),
-        );
+        let mut policy = TransportPolicy::new(true, false, true, None);
+        let mut strict = TransportPolicy::new(true, false, false, None);
         for kind in [EndpointKind::WorkerApi, EndpointKind::ObjectStoreInternal] {
-            assert!(policy
+            assert!(strict
                 .http_endpoint(kind, "http://external.example.com", false)
                 .is_err());
         }
-        assert!(policy
-            .database_options(
-                "DATABASE_URL",
-                "postgres://external.example.com/db?sslmode=disable"
+        let external_db = "postgres://external.example.com/db?sslmode=disable";
+        assert!(strict
+            .database_options("DATABASE_URL", external_db)
+            .is_err());
+        let mut opted_out = TransportPolicy::new(true, false, true, None);
+        assert!(opted_out
+            .database_options("DATABASE_URL", external_db)
+            .is_ok());
+        assert!(opted_out
+            .http_endpoint(
+                EndpointKind::ObjectStorePublic,
+                "http://external.example.com",
+                false
             )
             .is_err());
         assert!(policy

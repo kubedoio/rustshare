@@ -63,7 +63,7 @@ RustShare supports any S3-compatible store (RustFS, AWS S3, etc.).
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `RUSTSHARE_INTERNAL_PLAINTEXT_HOSTS` | Comma-separated exact internal hosts that may use plaintext for PostgreSQL, the server-side S3 endpoint and the Files API. An empty value permits only loopback and local PostgreSQL sockets. | `postgres,rustfs,backend` |
-| `RUSTSHARE_ALLOW_INSECURE_INTERNAL_TRANSPORT` | Set to `true` for a temporary exception for internal hops. Startup warns with endpoint variable names and hosts. | `false` |
+| `RUSTSHARE_ALLOW_INSECURE_INTERNAL_TRANSPORT` | Set to `true` for a temporary exception for service connections, including unlisted hosts. Public S3 still requires HTTPS in production. Startup warns with endpoint variable names and hosts. | `false` |
 | `RUSTSHARE_LOCAL_DEVELOPMENT` | Allows loopback HTTP presigned URLs for a loopback application public origin. Base Compose enables this for quickstart and the production overlay forces it off. | `false` outside local Compose |
 | `RUSTSHARE_API_BASE_URL` | Files API origin for the external Memory worker. In Compose, set it with `MEMORY_WORKER_API_ORIGIN`. | `http://backend:8080` in Compose |
 | `RUSTSHARE_API_CA_BUNDLE` | Path to a PEM CA bundle added to the worker Files API client's trust store. | Standard roots |
