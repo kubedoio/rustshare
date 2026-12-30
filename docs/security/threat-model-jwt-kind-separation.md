@@ -45,7 +45,7 @@ An API caller presents a bearer JWT to the server. The server selects a local ve
 | Threat | Threat scenario | Mitigation | Test |
 | --- | --- | --- | --- |
 | Spoofing | Invalid key IDs or cutoff configuration is supplied. | Manager validates IDs and cutoff; config validates RFC3339 override. | Auth constructor validation tests; config unit test. |
-| Tampering | A restart or TTL edit shifts the default legacy deadline. | Persist the deadline once with `COALESCE`; migration seeds one deployment row. | Cutoff persistence integration test. |
+| Tampering | A restart or TTL edit shifts the default legacy deadline. | Use `LEAST` to persist the earliest stored, deployment-based or operator-supplied deadline in the existing singleton row. | Cutoff persistence integration test. |
 | Repudiation | Operator cannot identify whether legacy acceptance remains open. | Fixed cutoff is documented; value-free counter records accepted legacy tokens. | Legacy window auth tests. |
 | Information disclosure | Key material leaks through configuration errors. | Errors name settings only; root and derived keys are not logged. | Secret-value-free startup validation. |
 | Denial of service | Missing cutoff state or malformed override prevents startup. | Startup fails closed on DB/parse errors; explicit override is bounded by the manager. | Config and manager validation tests. |
