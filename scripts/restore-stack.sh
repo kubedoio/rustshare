@@ -32,6 +32,8 @@ Environment overrides:
 - RUSTFS_SERVICE (default: rustfs)
 - BACKEND_SERVICE (default: backend)
 - EDGE_SERVICE (default: nginx)
+
+Python 3 is required for safe RustFS archive preflight.
 EOF
 }
 
@@ -183,7 +185,32 @@ fi
 staging_dir="$(mktemp -d "${TMPDIR:-/tmp}/rustshare-restore.XXXXXX")"
 trap 'rm -rf -- "${staging_dir}"' EXIT
 trap 'exit 1' HUP INT TERM
+if ! command -v python3 >/dev/null 2>&1; then
+	echo "Python 3 is required to validate RustFS backup archives." >&2
+	exit 1
+fi
 for archive in "${tar_archives[@]}"; do
+	if ! python3 - "${archive}" <<'PYTHON'
+import pathlib
+import sys
+import tarfile
+
+try:
+    with tarfile.open(sys.argv[1], "r:gz") as bundle:
+        for member in bundle:
+            path = pathlib.PurePosixPath(member.name)
+            if path.is_absolute() or ".." in path.parts:
+                raise ValueError(f"unsafe archive path: {member.name!r}")
+            if not (member.isdir() or member.isfile()):
+                raise ValueError(f"unsupported archive entry: {member.name!r}")
+except (OSError, tarfile.TarError, ValueError) as error:
+    print(f"Backup tar archive contains an unsafe entry: {error}", file=sys.stderr)
+    raise SystemExit(1)
+PYTHON
+	then
+		echo "Backup tar archive is unsafe: ${archive}" >&2
+		exit 1
+	fi
 	if ! tar -xzf "${archive}" --no-same-owner --no-same-permissions -C "${staging_dir}"; then
 		echo "Backup tar archive is invalid or truncated: ${archive}" >&2
 		exit 1

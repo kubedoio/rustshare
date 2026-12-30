@@ -166,6 +166,52 @@ if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
 	exit 1
 fi
 
+mkdir -p "${TEMP_DIR}/tmp"
+export TMPDIR="${TEMP_DIR}/tmp"
+python3 - "${TEMP_DIR}/backup/rustfs-data.tar.gz" <<'PYTHON'
+import io
+import sys
+import tarfile
+
+with tarfile.open(sys.argv[1], "w:gz") as archive:
+    entry = tarfile.TarInfo("../escaped")
+    entry.size = 1
+    archive.addfile(entry, io.BytesIO(b"x"))
+PYTHON
+: >"${DOCKER_CALLS_FILE}"
+if "${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup" >/dev/null 2>&1; then
+	echo "A RustFS tar with a parent path unexpectedly passed restore preflight." >&2
+	exit 1
+fi
+if [[ -e "${TEMP_DIR}/tmp/escaped" ]] || grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
+	echo "A parent-path RustFS tar escaped staging or modified the database." >&2
+	exit 1
+fi
+
+python3 - "${TEMP_DIR}/backup/rustfs-data.tar.gz" <<'PYTHON'
+import io
+import sys
+import tarfile
+
+with tarfile.open(sys.argv[1], "w:gz") as archive:
+    link = tarfile.TarInfo("escape")
+    link.type = tarfile.SYMTYPE
+    link.linkname = "../"
+    archive.addfile(link)
+    entry = tarfile.TarInfo("escape/escaped")
+    entry.size = 1
+    archive.addfile(entry, io.BytesIO(b"x"))
+PYTHON
+: >"${DOCKER_CALLS_FILE}"
+if "${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup" >/dev/null 2>&1; then
+	echo "A symlink RustFS tar unexpectedly passed restore preflight." >&2
+	exit 1
+fi
+if [[ -e "${TEMP_DIR}/tmp/escaped" ]] || grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
+	echo "A symlink RustFS tar escaped staging or modified the database." >&2
+	exit 1
+fi
+
 python3 - "${TEMP_DIR}/backup/rustfs-data.tar.gz" <<'PYTHON'
 import io
 import sys

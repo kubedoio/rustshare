@@ -81,7 +81,7 @@ The registry below tracks the security statements in this model, the deployment 
 | DEPLOY-COOKIE-SECURE | Production session cookie setting | being-hardened | — |
 | DEPLOY-HEADERS | Response header configuration | being-hardened | — |
 | CONFIG-AUTH | Authentication and encryption secret settings | operator-responsibility | — |
-| CONFIG-PROXY | Trusted proxy configuration | verified | [backend/server/src/middleware/client_ip.rs::untrusted_peer_ignores_forwarded_headers](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::trusted_proxy_chain_is_skipped](../backend/server/src/middleware/client_ip.rs) |
+| CONFIG-PROXY | Trusted proxy configuration | verified | [backend/server/src/middleware/client_ip.rs::parse_accepts_comma_separated_bare_ips_and_cidrs](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::parse_rejects_invalid_entries](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::parse_rejects_ipv4_default_route](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::parse_rejects_ipv6_default_route](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::untrusted_peer_ignores_forwarded_headers](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::trusted_proxy_chain_is_skipped](../backend/server/src/middleware/client_ip.rs) |
 | CONFIG-RATE | Rate limiting configuration | being-hardened | — |
 | CONFIG-WARNINGS | Security-sensitive configuration warnings | operator-responsibility | — |
 | POLICY-SUPPORTED | Supported-version policy | being-hardened | — |
