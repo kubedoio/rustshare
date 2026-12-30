@@ -176,22 +176,25 @@ for archive in "${archives[@]}"; do
 		exit 1
 	fi
 done
-if ! tar -tzf "${BACKUP_DIR}/rustfs-data.tar.gz" >/dev/null; then
-	echo "Backup tar archive is invalid or truncated: ${BACKUP_DIR}/rustfs-data.tar.gz" >&2
-	exit 1
-fi
+tar_archives=("${BACKUP_DIR}/rustfs-data.tar.gz")
 if [[ "${WITH_CHAT}" == true ]]; then
-	if ! tar -tzf "${BACKUP_DIR}/buzz-rustfs-data.tar.gz" >/dev/null; then
-		echo "Backup tar archive is invalid or truncated: ${BACKUP_DIR}/buzz-rustfs-data.tar.gz" >&2
+	tar_archives+=("${BACKUP_DIR}/buzz-rustfs-data.tar.gz")
+fi
+for archive in "${tar_archives[@]}"; do
+	staging_dir="$(mktemp -d)"
+	if ! tar -xzf "${archive}" --no-same-owner --no-same-permissions -C "${staging_dir}"; then
+		rm -rf "${staging_dir}"
+		echo "Backup tar archive is invalid or truncated: ${archive}" >&2
 		exit 1
 	fi
-fi
-if ! gzip -dc "${BACKUP_DIR}/postgres.sql.gz" | tail -n 1 | grep -Fxq -- '-- PostgreSQL database dump complete'; then
+	rm -rf "${staging_dir}"
+done
+if ! gzip -dc "${BACKUP_DIR}/postgres.sql.gz" | awk '$0 == "-- PostgreSQL database dump complete" { found = 1 } END { exit !found }'; then
 	echo "PostgreSQL backup is incomplete: ${BACKUP_DIR}/postgres.sql.gz" >&2
 	exit 1
 fi
 if [[ "${WITH_CHAT}" == true ]]; then
-	if ! gzip -dc "${BACKUP_DIR}/buzz-postgres.sql.gz" | tail -n 1 | grep -Fxq -- '-- PostgreSQL database dump complete'; then
+	if ! gzip -dc "${BACKUP_DIR}/buzz-postgres.sql.gz" | awk '$0 == "-- PostgreSQL database dump complete" { found = 1 } END { exit !found }'; then
 		echo "PostgreSQL backup is incomplete: ${BACKUP_DIR}/buzz-postgres.sql.gz" >&2
 		exit 1
 	fi

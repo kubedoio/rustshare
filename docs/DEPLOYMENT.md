@@ -500,10 +500,12 @@ PostgreSQL superuser connection, even when the role already exists: a database
 owner cannot restore the dump's cluster-role ownership references. The
 preflight aborts before database replacement if the supplied `POSTGRES_USER`
 is not a superuser. Restore also validates every compressed backup archive
-before it stops application traffic, checks RustFS archive structure, and
-requires PostgreSQL's dump-complete marker, so corrupt or truncated payloads
-cannot be mistaken for a pre-migration backup. Pre-migration backups have no
-audit schema and restore without the role step.
+before it stops application traffic, stages RustFS archives in a temporary
+directory to verify extraction, and requires PostgreSQL's dump-complete marker,
+so corrupt or truncated payloads cannot be mistaken for a pre-migration
+backup. The host needs temporary free space for the uncompressed RustFS
+archives during this check. Pre-migration backups have no audit schema and
+restore without the role step.
 
 ### Frontend / build-time
 

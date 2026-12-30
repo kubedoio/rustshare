@@ -109,14 +109,37 @@ if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
 fi
 
 printf '%s\n' '-- PostgreSQL database dump complete' | gzip -c >"${TEMP_DIR}/backup/postgres.sql.gz"
-head -c 1024 /dev/urandom | gzip -c >"${TEMP_DIR}/backup/rustfs-data.tar.gz"
+printf '%s\n' 'payload' >"${TEMP_DIR}/payload"
+tar -czf "${TEMP_DIR}/complete.tar.gz" -C "${TEMP_DIR}" payload
+gzip -dc "${TEMP_DIR}/complete.tar.gz" | head -c 512 | gzip -c >"${TEMP_DIR}/backup/rustfs-data.tar.gz"
 : >"${DOCKER_CALLS_FILE}"
 if "${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup" >/dev/null 2>&1; then
-	echo "A malformed RustFS tar unexpectedly passed restore preflight." >&2
+	echo "A truncated RustFS tar unexpectedly passed restore preflight." >&2
 	exit 1
 fi
 if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
-	echo "A malformed RustFS tar stopped services or modified the database." >&2
+	echo "A truncated RustFS tar stopped services or modified the database." >&2
+	exit 1
+fi
+
+python3 - "${TEMP_DIR}/backup/rustfs-data.tar.gz" <<'PYTHON'
+import io
+import sys
+import tarfile
+
+with tarfile.open(sys.argv[1], "w:gz") as archive:
+    for name in ("conflict", "conflict/child"):
+        entry = tarfile.TarInfo(name)
+        entry.size = 1
+        archive.addfile(entry, io.BytesIO(b"x"))
+PYTHON
+: >"${DOCKER_CALLS_FILE}"
+if "${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup" >/dev/null 2>&1; then
+	echo "A conflicting RustFS tar unexpectedly passed restore preflight." >&2
+	exit 1
+fi
+if grep -Eq 'stop |DROP DATABASE IF EXISTS' "${DOCKER_CALLS_FILE}"; then
+	echo "A conflicting RustFS tar stopped services or modified the database." >&2
 	exit 1
 fi
 
