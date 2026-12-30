@@ -32,10 +32,18 @@ impl EndpointKind {
     }
 }
 
-/// Production policy for operator-configured service-to-service connections.
+/// Quickstart runs the release binary with an explicit non-production profile.
+/// Its service connections still use the same checks as production.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TransportMode {
+    Debug,
+    LocalQuickstart,
+    Production,
+}
+
+/// Policy for operator-configured service-to-service connections.
 pub struct TransportPolicy {
-    strict: bool,
-    local_development: bool,
+    mode: TransportMode,
     allow_insecure_internal: bool,
     internal_hosts: Vec<String>,
     insecure_endpoints: Vec<String>,
@@ -55,14 +63,17 @@ impl TransportPolicy {
     }
 
     pub(super) fn new(
-        strict: bool,
+        release_build: bool,
         local_development: bool,
         allow_insecure_internal: bool,
         internal_hosts: Option<&str>,
     ) -> Self {
         Self {
-            strict,
-            local_development,
+            mode: match (release_build, local_development) {
+                (false, _) => TransportMode::Debug,
+                (true, true) => TransportMode::LocalQuickstart,
+                (true, false) => TransportMode::Production,
+            },
             allow_insecure_internal,
             internal_hosts: internal_hosts
                 .unwrap_or(COMPOSE_HOSTS)
@@ -109,10 +120,12 @@ impl TransportPolicy {
         }
         if matches!(kind, EndpointKind::ObjectStorePublic) {
             ensure!(
-                !self.strict
-                    || (self.local_development
-                        && app_public_origin_is_loopback
-                        && is_loopback(&host)),
+                match self.mode {
+                    TransportMode::Production => false,
+                    TransportMode::LocalQuickstart =>
+                        app_public_origin_is_loopback && is_loopback(&host),
+                    TransportMode::Debug => true,
+                },
                 "{variable} must use https:// for client presigned URLs"
             );
         } else {
@@ -178,7 +191,7 @@ impl TransportPolicy {
         required: &str,
     ) -> Result<()> {
         // Only service-to-service callers reach this exception. Public presigns are checked separately.
-        if self.strict && !internal && !self.allow_insecure_internal {
+        if self.mode != TransportMode::Debug && !internal && !self.allow_insecure_internal {
             bail!("{variable} must use {required} for an external host");
         }
         if self.allow_insecure_internal {
@@ -399,6 +412,20 @@ mod tests {
             ":5432",
         ] {
             assert!(!warning.contains(forbidden));
+        }
+    }
+
+    #[test]
+    fn production_always_requires_https_for_public_s3() {
+        for opt_out in [false, true] {
+            let mut policy = TransportPolicy::new(true, false, opt_out, Some("localhost"));
+            assert!(policy
+                .http_endpoint(
+                    EndpointKind::ObjectStorePublic,
+                    "http://localhost:9000",
+                    true
+                )
+                .is_err());
         }
     }
 
