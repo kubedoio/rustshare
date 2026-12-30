@@ -410,8 +410,10 @@ fn legacy_deadline_uses_the_persisted_deployment_clock() {
         24,
         "k1",
         &[],
-        Some(cutoff),
-        database_time,
+        crate::JwtLegacyPolicy {
+            accepted_until: Some(cutoff),
+            deployed_at: database_time,
+        },
     )
     .is_ok());
 }

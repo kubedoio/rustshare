@@ -18,7 +18,7 @@ use crate::state::{AppAiService, AppState, AppUploadService, AppUserShareService
 use crate::trash_cleanup::{spawn_trash_cleanup_worker, TrashCleanupConfig};
 use anyhow::{Context, Result};
 use rand::RngExt;
-use rustshare_auth::{JwtManager, PasswordHasher};
+use rustshare_auth::{JwtLegacyPolicy, JwtManager, PasswordHasher};
 #[allow(deprecated)]
 use rustshare_core::{
     domain::{ApplicationRegistry, User},
@@ -305,8 +305,8 @@ pub async fn persist_jwt_legacy_cutoff(
     Ok((first_deployed_at, cutoff))
 }
 
-async fn init_jwt_manager(config: &AppConfig, db_pool: &PgPool) -> Result<Arc<JwtManager>> {
-    let configured_until = config
+fn jwt_legacy_cutoff_override(config: &AppConfig) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+    config
         .jwt_accept_legacy_until
         .as_deref()
         .map(|value| {
@@ -314,7 +314,14 @@ async fn init_jwt_manager(config: &AppConfig, db_pool: &PgPool) -> Result<Arc<Jw
                 .context("RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL must be RFC3339")
                 .map(|date| date.with_timezone(&chrono::Utc))
         })
-        .transpose()?;
+        .transpose()
+}
+
+fn jwt_manager_from_config(
+    config: &AppConfig,
+    deployed_at: chrono::DateTime<chrono::Utc>,
+    legacy_until: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<Arc<JwtManager>> {
     let accepted_kids = config
         .jwt_accepted_kids
         .as_deref()
@@ -324,6 +331,34 @@ async fn init_jwt_manager(config: &AppConfig, db_pool: &PgPool) -> Result<Arc<Jw
         .filter(|kid| !kid.is_empty())
         .map(str::to_owned)
         .collect::<Vec<_>>();
+    let manager = JwtManager::with_key_ring_at(
+        config.jwt_secret.clone(),
+        config.jwt_issuer.clone(),
+        config.jwt_audience.clone(),
+        config.jwt_expiry_hours,
+        &config.jwt_active_kid,
+        &accepted_kids,
+        JwtLegacyPolicy {
+            accepted_until: legacy_until,
+            deployed_at,
+        },
+    )?;
+    Ok(Arc::new(manager))
+}
+
+fn init_jwt_manager(config: &AppConfig) -> Result<Arc<JwtManager>> {
+    // ShareService needs a signer during service construction; request verifiers
+    // receive the persisted legacy policy after all fallible startup work.
+    let now = chrono::Utc::now();
+    let configured_until = jwt_legacy_cutoff_override(config)?;
+    if configured_until.is_some() {
+        let _ = jwt_manager_from_config(config, now, configured_until)?;
+    }
+    jwt_manager_from_config(config, now, None)
+}
+
+async fn finalize_jwt_manager(config: &AppConfig, db_pool: &PgPool) -> Result<Arc<JwtManager>> {
+    let configured_until = jwt_legacy_cutoff_override(config)?;
     let mut tx = db_pool.begin().await?;
     let (deployed_at, legacy_until) = persist_jwt_legacy_cutoff(
         &mut tx,
@@ -332,18 +367,9 @@ async fn init_jwt_manager(config: &AppConfig, db_pool: &PgPool) -> Result<Arc<Jw
         chrono::Utc::now(),
     )
     .await?;
-    let manager = JwtManager::with_key_ring_at(
-        config.jwt_secret.clone(),
-        config.jwt_issuer.clone(),
-        config.jwt_audience.clone(),
-        config.jwt_expiry_hours,
-        &config.jwt_active_kid,
-        &accepted_kids,
-        legacy_until,
-        deployed_at,
-    )?;
+    let manager = jwt_manager_from_config(config, deployed_at, legacy_until)?;
     tx.commit().await?;
-    Ok(Arc::new(manager))
+    Ok(manager)
 }
 
 async fn init_broadcaster(config: &AppConfig) -> Result<Arc<EventBroadcaster>> {
@@ -768,7 +794,7 @@ pub async fn init_app() -> Result<AppState> {
     let (metadata_store, event_store, object_store) =
         init_stores(&config, &transport, db_pool.clone(), blob_lock_pool).await?;
 
-    let jwt_manager = init_jwt_manager(&config, &db_pool).await?;
+    let jwt_manager = init_jwt_manager(&config)?;
 
     let broadcaster = init_broadcaster(&config).await?;
 
@@ -1280,7 +1306,7 @@ pub async fn init_app() -> Result<AppState> {
         llm_provider,
     ));
 
-    let state = AppState {
+    let mut state = AppState {
         db_pool,
         metadata_store,
         event_store,
@@ -1340,6 +1366,7 @@ pub async fn init_app() -> Result<AppState> {
         prometheus_handle,
     };
 
+    state.jwt_manager = finalize_jwt_manager(&config, &state.db_pool).await?;
     Ok(state)
 }
 

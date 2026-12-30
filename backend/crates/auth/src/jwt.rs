@@ -145,6 +145,12 @@ pub struct JwtManager {
     access_ttl: Duration,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct JwtLegacyPolicy {
+    pub accepted_until: Option<DateTime<Utc>>,
+    pub deployed_at: DateTime<Utc>,
+}
+
 impl JwtManager {
     /// Use one active key and reject all legacy tokens.
     pub fn new(
@@ -173,8 +179,10 @@ impl JwtManager {
             expiry_hours,
             active_kid,
             accepted_kids,
-            legacy_until,
-            Utc::now(),
+            JwtLegacyPolicy {
+                accepted_until: legacy_until,
+                deployed_at: Utc::now(),
+            },
         )
     }
 
@@ -186,8 +194,7 @@ impl JwtManager {
         expiry_hours: i64,
         active_kid: &str,
         accepted_kids: &[String],
-        legacy_until: Option<DateTime<Utc>>,
-        deployed_at: DateTime<Utc>,
+        legacy_policy: JwtLegacyPolicy,
     ) -> Result<Self, JwtError> {
         let secret = Zeroizing::new(secret.into());
         if secret.len() < 32 {
@@ -199,7 +206,10 @@ impl JwtManager {
         if expiry_hours <= 0 || issuer.trim().is_empty() || audience.trim().is_empty() {
             return Err(JwtError::InvalidConfig);
         }
-        if legacy_until.is_some_and(|until| until - deployed_at > access_ttl) {
+        if legacy_policy
+            .accepted_until
+            .is_some_and(|until| until - legacy_policy.deployed_at > access_ttl)
+        {
             return Err(JwtError::InvalidCutoff);
         }
 
@@ -225,7 +235,8 @@ impl JwtManager {
         Ok(Self {
             keys,
             active_kid: active_kid.to_owned(),
-            legacy: legacy_until
+            legacy: legacy_policy
+                .accepted_until
                 .filter(|until| *until > Utc::now())
                 .map(|until| (until, secret)),
             issuer,
