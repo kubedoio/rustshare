@@ -66,12 +66,23 @@ async fn jwt_legacy_cutoff_is_persisted_after_first_initialization() {
     use rustshare_server::bootstrap::persist_jwt_legacy_cutoff as persist;
     sqlx::query(
         "UPDATE security_config
-         SET first_deployed_at = NULL, jwt_legacy_accept_until = NULL
+         SET first_deployed_at = $1, jwt_legacy_accept_until = NULL
          WHERE id = 1",
     )
+    .bind(chrono::Utc::now() - chrono::Duration::days(7))
     .execute(&mut *tx)
     .await
     .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../migrations/20261230130000_jwt_cutoff_starts_on_initialization.sql"
+    ))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE security_config SET jwt_legacy_accept_until = NULL WHERE id = 1")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     let default = persist(&mut tx, None, 24).await.unwrap().unwrap();
     let first_deployed_at = sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(
         "SELECT first_deployed_at FROM security_config WHERE id = 1",

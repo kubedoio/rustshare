@@ -45,7 +45,7 @@ use rustshare_storage::{
     OutboxStore,
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{Connection, PgConnection, PgPool};
+use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -294,7 +294,10 @@ pub async fn persist_jwt_legacy_cutoff(
     Ok(cutoff)
 }
 
-async fn init_jwt_manager(config: &AppConfig, db_pool: &PgPool) -> Result<Arc<JwtManager>> {
+async fn init_jwt_manager(
+    config: &AppConfig,
+    db_pool: &PgPool,
+) -> Result<(Arc<JwtManager>, Transaction<'static, Postgres>)> {
     let configured_until = config
         .jwt_accept_legacy_until
         .as_deref()
@@ -325,8 +328,7 @@ async fn init_jwt_manager(config: &AppConfig, db_pool: &PgPool) -> Result<Arc<Jw
         &accepted_kids,
         legacy_until,
     )?;
-    tx.commit().await?;
-    Ok(Arc::new(manager))
+    Ok((Arc::new(manager), tx))
 }
 
 async fn init_broadcaster(config: &AppConfig) -> Result<Arc<EventBroadcaster>> {
@@ -751,7 +753,7 @@ pub async fn init_app() -> Result<AppState> {
     let (metadata_store, event_store, object_store) =
         init_stores(&config, &transport, db_pool.clone(), blob_lock_pool).await?;
 
-    let jwt_manager = init_jwt_manager(&config, &db_pool).await?;
+    let (jwt_manager, jwt_startup_tx) = init_jwt_manager(&config, &db_pool).await?;
 
     let broadcaster = init_broadcaster(&config).await?;
 
@@ -1323,6 +1325,7 @@ pub async fn init_app() -> Result<AppState> {
         prometheus_handle,
     };
 
+    jwt_startup_tx.commit().await?;
     Ok(state)
 }
 
