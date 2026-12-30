@@ -241,9 +241,9 @@ Before any restore operation, verify the bundle integrity:
 The script performs the following steps:
 
 1. Validates compressed archives, the PostgreSQL dump-complete footer, and RustFS tar paths, entry types, and end markers. Python 3 is required, and `TMPDIR` needs enough free space for the uncompressed RustFS archives.
-2. Starts `postgres` and `rustfs` if not running, then waits for them to be healthy.
-3. For post-migration backups containing `audit_maintenance`, verifies or provisions the restricted no-login audit role. This requires `POSTGRES_USER` to be a PostgreSQL superuser. If validation or role provisioning fails, the script exits before stopping application traffic or replacing data.
-4. Stops `backend` and `nginx` to prevent traffic during restore.
+2. For post-migration backups containing `audit_maintenance`, starts and waits for `postgres`, then verifies or provisions the restricted no-login audit role. This requires `POSTGRES_USER` to be a PostgreSQL superuser. If validation or role provisioning fails, the script exits before stopping application traffic or replacing data.
+3. Stops `backend` and `nginx` to prevent traffic during restore.
+4. Starts `postgres` and `rustfs` if not running, then waits for them to be healthy.
 5. Terminates active database connections, drops the existing database, recreates it, and replays the logical dump.
 6. Stops `rustfs`, replaces the data volume from the validated staged snapshot, then restarts `rustfs`, `backend`, and `nginx` and waits for each to become healthy.
 
