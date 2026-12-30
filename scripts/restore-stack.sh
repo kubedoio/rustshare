@@ -210,7 +210,12 @@ if [[ "${WITH_CHAT}" == true ]]; then
 	fi
 fi
 
-if gzip -dc "${BACKUP_DIR}/postgres.sql.gz" | grep -F 'CREATE SCHEMA audit_maintenance' >/dev/null; then
+if gzip -dc "${BACKUP_DIR}/postgres.sql.gz" | awk '
+    /^COPY .* FROM stdin;$/ { in_copy = 1; next }
+    in_copy { if ($0 == "\\.") in_copy = 0; next }
+    $0 == "CREATE SCHEMA audit_maintenance;" { found = 1 }
+    END { exit !found }
+'; then
 	echo "Verifying audit maintenance role before stopping application traffic..."
 	compose up -d "${POSTGRES_SERVICE}"
 	wait_for_healthy "${POSTGRES_SERVICE}"

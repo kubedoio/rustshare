@@ -82,6 +82,14 @@ if grep -Eq 'psql -U .* -d postgres -v ON_ERROR_STOP=1$' "${DOCKER_CALLS_FILE}";
 	exit 1
 fi
 
+printf '%s\n' 'COPY public.example (value) FROM stdin;' 'CREATE SCHEMA audit_maintenance;' '\.' '-- PostgreSQL database dump complete' | gzip -c >"${TEMP_DIR}/backup/postgres.sql.gz"
+: >"${DOCKER_CALLS_FILE}"
+"${ROOT}/scripts/restore-stack.sh" --with-chat "${TEMP_DIR}/backup"
+if grep -Eq 'psql -U .* -d postgres -v ON_ERROR_STOP=1$' "${DOCKER_CALLS_FILE}"; then
+	echo "A schema statement inside a COPY row unexpectedly provisioned the audit role." >&2
+	exit 1
+fi
+
 : >"${DOCKER_CALLS_FILE}"
 "${ROOT}/scripts/restore-stack.sh" "${TEMP_DIR}/backup"
 grep -q '^compose ' "${DOCKER_CALLS_FILE}" || {
