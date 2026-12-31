@@ -859,6 +859,17 @@ impl AppConfig {
             .collect::<Result<_, String>>()
             .map_err(|error| vec![error])?;
 
+        let credential_errors =
+            crate::secret_config::validate_object_store_credentials_from(|name| {
+                resolved_secrets
+                    .get(name)
+                    .map(|value| value.as_str())
+                    .or_else(|| vars.get(name).map(String::as_str))
+            });
+        if !credential_errors.is_empty() {
+            return Err(credential_errors);
+        }
+
         let strict = policy.requires_secret_validation();
         let machine_errors = if strict {
             crate::secret_config::validate_machine_secrets_from(|name| {

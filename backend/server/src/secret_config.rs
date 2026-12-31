@@ -171,6 +171,39 @@ pub(super) fn validate_machine_secrets_from<'a>(
     errors
 }
 
+pub(super) fn validate_object_store_credentials_from<'a>(
+    mut get: impl FnMut(&str) -> Option<&'a str>,
+) -> Vec<String> {
+    let access_key_id = get("AWS_ACCESS_KEY_ID");
+    let secret_access_key = get("AWS_SECRET_ACCESS_KEY");
+    let session_token = get("AWS_SESSION_TOKEN");
+    let mut errors = Vec::new();
+    for (name, value) in [
+        ("AWS_ACCESS_KEY_ID", access_key_id),
+        ("AWS_SECRET_ACCESS_KEY", secret_access_key),
+        ("AWS_SESSION_TOKEN", session_token),
+    ] {
+        if value.is_some_and(|value| value.trim().is_empty()) {
+            errors.push(format!("{name}: must not be blank"));
+        }
+    }
+    let has_access_key_id = access_key_id.is_some_and(|value| !value.trim().is_empty());
+    let has_secret_access_key = secret_access_key.is_some_and(|value| !value.trim().is_empty());
+    let has_session_token = session_token.is_some_and(|value| !value.trim().is_empty());
+    if has_access_key_id && secret_access_key.is_none() {
+        errors.push("AWS_SECRET_ACCESS_KEY: required with AWS_ACCESS_KEY_ID".to_owned());
+    }
+    if has_secret_access_key && access_key_id.is_none() {
+        errors.push("AWS_ACCESS_KEY_ID: required with AWS_SECRET_ACCESS_KEY".to_owned());
+    }
+    if has_session_token && (!has_access_key_id || !has_secret_access_key) {
+        errors.push(
+            "AWS_SESSION_TOKEN: requires AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY".to_owned(),
+        );
+    }
+    errors
+}
+
 fn validate_machine_secret_values(
     tokens: &[(&'static str, Option<&str>)],
     encryption_key: Option<&str>,
@@ -245,6 +278,48 @@ mod tests {
         std::env::remove_var(name);
         assert!(error.contains(name));
         assert!(!error.contains(&value));
+    }
+
+    #[test]
+    fn object_store_credentials_require_a_complete_nonblank_pair() {
+        use std::collections::HashMap;
+
+        let validate = |values: &HashMap<&str, &str>| {
+            validate_object_store_credentials_from(|name| values.get(name).copied())
+        };
+        assert!(validate(&HashMap::new()).is_empty());
+        assert_eq!(
+            validate(&HashMap::from([("AWS_ACCESS_KEY_ID", "access")])),
+            vec!["AWS_SECRET_ACCESS_KEY: required with AWS_ACCESS_KEY_ID".to_owned()]
+        );
+        assert_eq!(
+            validate(&HashMap::from([("AWS_ACCESS_KEY_ID", " ")])),
+            vec!["AWS_ACCESS_KEY_ID: must not be blank".to_owned()]
+        );
+        assert_eq!(
+            validate(&HashMap::from([("AWS_SECRET_ACCESS_KEY", "secret")])),
+            vec!["AWS_ACCESS_KEY_ID: required with AWS_SECRET_ACCESS_KEY".to_owned()]
+        );
+        assert_eq!(
+            validate(&HashMap::from([
+                ("AWS_ACCESS_KEY_ID", "access"),
+                ("AWS_SECRET_ACCESS_KEY", "\t"),
+            ])),
+            vec!["AWS_SECRET_ACCESS_KEY: must not be blank".to_owned()]
+        );
+        assert_eq!(
+            validate(&HashMap::from([("AWS_SESSION_TOKEN", "session")])),
+            vec![
+                "AWS_SESSION_TOKEN: requires AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"
+                    .to_owned()
+            ]
+        );
+        assert!(validate(&HashMap::from([
+            ("AWS_ACCESS_KEY_ID", "access"),
+            ("AWS_SECRET_ACCESS_KEY", "secret"),
+            ("AWS_SESSION_TOKEN", "session"),
+        ]))
+        .is_empty());
     }
 
     #[test]
