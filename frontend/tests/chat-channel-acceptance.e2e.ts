@@ -1905,8 +1905,9 @@ test.describe('Chat channel management product acceptance (PR #480)', () => {
 		}
 		const backendName = `${COMPOSE_PROJECT}-backend-1`;
 		execFileSync('docker', ['restart', backendName], { stdio: 'pipe', timeout: 120_000 });
-		// Recreate nginx as well: its configured backend address must resolve
-		// against the backend's fresh network namespace.
+		// Recreate both proxies as well: nginx's backend address and the
+		// acceptance proxy's relay address must resolve against the backend's
+		// fresh network namespace.
 		const composeArgs = [
 			'compose',
 			'-p',
@@ -1923,6 +1924,7 @@ test.describe('Chat channel management product acceptance (PR #480)', () => {
 			'-d',
 			'--force-recreate',
 			'nginx',
+			'acceptance-proxy',
 			'buzz-relay',
 			'chat-observer'
 		];
