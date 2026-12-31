@@ -401,7 +401,10 @@ pub async fn ensure_optional_seed_user(
     // leaves them blank, so treat empty or whitespace-only values as unset.
     let username = non_empty_env_value(std::env::var(username_env).ok());
     let email = non_empty_env_value(std::env::var(email_env).ok());
-    let password = non_empty_env_value(std::env::var(password_env).ok());
+    let password = rustshare_crypto::read_secret(password_env)
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?
+        .map(|value| value.to_string())
+        .and_then(|value| non_empty_env_value(Some(value)));
 
     if username.is_none() && email.is_none() && password.is_none() {
         return Ok(());

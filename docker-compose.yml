@@ -9,8 +9,9 @@ services:
     environment:
       POSTGRES_DB: rustshare
       POSTGRES_USER: rustshare
-      # Must be set via env var or .env file — see .env.example
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD (see scripts/pre-flight.sh)}
+      # Optional here so docker-compose.secrets.yml can use POSTGRES_PASSWORD_FILE;
+      # the database image and backend still fail closed when no password is supplied.
+      POSTGRES_PASSWORD:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
@@ -121,7 +122,8 @@ services:
       RUSTSHARE_BLOB_LOCK_POOL_MAX_CONNECTIONS: ${RUSTSHARE_BLOB_LOCK_POOL_MAX_CONNECTIONS:-16}
       RUSTSHARE_BLOB_LOCK_POOL_ACQUIRE_TIMEOUT_SECONDS: ${RUSTSHARE_BLOB_LOCK_POOL_ACQUIRE_TIMEOUT_SECONDS:-30}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Set AWS_ACCESS_KEY_ID (see scripts/pre-flight.sh)}
-      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Set AWS_SECRET_ACCESS_KEY (see scripts/pre-flight.sh)}
+      AWS_SECRET_ACCESS_KEY:
+      AWS_SESSION_TOKEN:
       # Optional bearer token protecting the /metrics endpoint. When set,
       # the backend requires it on every /metrics request (see
       # backend/server/src/metrics.rs). Consumed by
@@ -129,12 +131,12 @@ services:
       # the internal Docker network only (nginx does not proxy /metrics).
       METRICS_API_TOKEN: ${METRICS_API_TOKEN:-}
       # CRITICAL: Must be strong random values. Server refuses to start with weak secrets.
-      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (see scripts/pre-flight.sh)}
+      JWT_SECRET:
       RUSTSHARE_JWT_ACTIVE_KID: ${RUSTSHARE_JWT_ACTIVE_KID:-k1}
       RUSTSHARE_JWT_ACCEPTED_KIDS: ${RUSTSHARE_JWT_ACCEPTED_KIDS:-}
       RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL: ${RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL:-}
-      RUSTSHARE_SECRET_ENCRYPTION_KEY: ${RUSTSHARE_SECRET_ENCRYPTION_KEY:?Set RUSTSHARE_SECRET_ENCRYPTION_KEY (see scripts/pre-flight.sh)}
-      RUSTSHARE_CHAT_WEBHOOK_SECRET: ${RUSTSHARE_CHAT_WEBHOOK_SECRET:?Set RUSTSHARE_CHAT_WEBHOOK_SECRET (see scripts/pre-flight.sh)}
+      RUSTSHARE_SECRET_ENCRYPTION_KEY:
+      RUSTSHARE_CHAT_WEBHOOK_SECRET:
       RUSTSHARE_CHAT_AUTHORITY: ${RUSTSHARE_CHAT_AUTHORITY:-local}
       RUSTSHARE_CHAT_ALLOW_LOCAL_RELAY: ${RUSTSHARE_CHAT_ALLOW_LOCAL_RELAY:-false}
       RUSTSHARE_CHAT_DEPLOYMENT_RELAY_URL: ${RUSTSHARE_CHAT_DEPLOYMENT_RELAY_URL:-}

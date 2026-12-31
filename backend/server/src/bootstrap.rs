@@ -253,12 +253,20 @@ async fn init_stores(
         async { Arc::new(MetadataStore::new(db_pool.clone())) },
         async { Arc::new(EventStore::new(db_pool.clone())) },
         async {
-            ObjectStore::new_with_endpoints(
+            ObjectStore::new_with_endpoints_and_secret(
                 transport.object_store_internal.to_string(),
                 transport.object_store_public.to_string(),
                 rustfs_region,
                 rustfs_bucket,
                 object_store_options,
+                config
+                    .aws_secret_access_key
+                    .as_ref()
+                    .map(|secret| secret.to_string()),
+                config
+                    .aws_session_token
+                    .as_ref()
+                    .map(|token| token.to_string()),
             )
             .await
             .map(|store| store.with_blob_lock_pool(blob_lock_pool))
@@ -332,7 +340,7 @@ fn jwt_manager_from_config(
         .map(str::to_owned)
         .collect::<Vec<_>>();
     let manager = JwtManager::with_key_ring_at(
-        config.jwt_secret.clone(),
+        config.jwt_secret.to_string(),
         config.jwt_issuer.clone(),
         config.jwt_audience.clone(),
         config.jwt_expiry_hours,
@@ -509,14 +517,20 @@ async fn init_services(
     calendar_service.configure_google(
         crate::services::google_calendar::GoogleCalendarClient::from_config(
             config.calendar_google_client_id.clone(),
-            config.calendar_google_client_secret.clone(),
+            config
+                .calendar_google_client_secret
+                .as_ref()
+                .map(|secret| secret.to_string()),
             &config.public_url,
         ),
     );
     calendar_service.configure_outlook(
         crate::services::outlook_calendar::OutlookCalendarClient::from_config(
             config.calendar_microsoft_client_id.clone(),
-            config.calendar_microsoft_client_secret.clone(),
+            config
+                .calendar_microsoft_client_secret
+                .as_ref()
+                .map(|secret| secret.to_string()),
             &config.public_url,
         ),
     );
@@ -726,7 +740,7 @@ async fn init_services(
         upload_doc_store_path
     );
 
-    let chat_webhook_secret = config.rustshare_chat_webhook_secret.clone();
+    let chat_webhook_secret = config.rustshare_chat_webhook_secret.to_string();
     let chat_integration_service = Arc::new(ChatIntegrationService::new_with_max_age(
         Arc::clone(&metadata_store),
         Arc::clone(&event_store),
@@ -782,6 +796,15 @@ pub async fn init_app() -> Result<AppState> {
             return Err(anyhow::anyhow!("Configuration invalid"));
         }
     };
+    let memory_worker_auth = config
+        .memory_worker_secret
+        .as_ref()
+        .filter(|secret| !secret.trim().is_empty())
+        .map(|secret| crate::memory_worker_auth::MemoryWorkerRequestAuth::new(secret.as_str()))
+        .transpose()
+        .map_err(|error| anyhow::anyhow!("external Memory worker auth is invalid: {error}"))?;
+    let admin_password_secret = rustshare_crypto::read_secret("RUSTSHARE_ADMIN_PASSWORD")
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
 
     init_tracing(&config.log_format);
     transport.policy.warn_if_opted_out();
@@ -811,14 +834,18 @@ pub async fn init_app() -> Result<AppState> {
         permission_resolver,
     ) = init_repositories(db_pool.clone()).await?;
 
-    let encryption_key = std::env::var("RUSTSHARE_SECRET_ENCRYPTION_KEY").unwrap_or_default();
+    let encryption_key = config
+        .secret_encryption_key
+        .as_ref()
+        .map(|key| key.as_str())
+        .unwrap_or_default();
     if encryption_key == "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" {
         return Err(anyhow::anyhow!(
             "RUSTSHARE_SECRET_ENCRYPTION_KEY is using a known weak default value. Generate a strong key with: openssl rand -base64 32"
         ));
     }
     let secret_key = Arc::new(
-        SecretEncryptionKey::from_env()
+        SecretEncryptionKey::from_encoded(encryption_key)
             .map_err(|e| anyhow::anyhow!("Secret encryption key error: {}", e))?,
     );
 
@@ -976,8 +1003,10 @@ pub async fn init_app() -> Result<AppState> {
         shutdown_tx.subscribe(),
     );
     if memory_execution_mode == MemoryExecutionMode::External {
-        crate::memory_worker_auth::MemoryWorkerRequestAuth::from_env()
-            .map_err(|error| anyhow::anyhow!("external Memory worker auth is invalid: {error}"))?;
+        anyhow::ensure!(
+            memory_worker_auth.is_some(),
+            "external Memory worker auth is not configured"
+        );
     }
 
     if config.mail_import_worker_enabled {
@@ -1037,8 +1066,10 @@ pub async fn init_app() -> Result<AppState> {
         let admin_username = std::env::var("RUSTSHARE_ADMIN_USERNAME")?;
         let admin_email = std::env::var("RUSTSHARE_ADMIN_EMAIL")?;
 
-        let (admin_password, is_user_provided_password) =
-            resolve_admin_password(std::env::var("RUSTSHARE_ADMIN_PASSWORD").ok());
+        let admin_password = admin_password_secret
+            .as_ref()
+            .map(|value| value.to_string());
+        let (admin_password, is_user_provided_password) = resolve_admin_password(admin_password);
 
         let password_hash = PasswordHasher::hash(&admin_password)?;
         let admin_user = User::new(
@@ -1097,7 +1128,16 @@ pub async fn init_app() -> Result<AppState> {
         .map_err(|e| anyhow::anyhow!("Failed to seed default templates: {}", e))?;
     info!("Default Applications and templates seeded");
 
-    if seed_oidc_config_from_env(&db_pool, &services.secret_key).await? {
+    if seed_oidc_config_from_env(
+        &db_pool,
+        &services.secret_key,
+        config
+            .oidc_client_secret
+            .as_ref()
+            .map(|secret| secret.as_str()),
+    )
+    .await?
+    {
         info!("Seeded initial OIDC config from environment bootstrap values");
     }
 
@@ -1249,17 +1289,21 @@ pub async fn init_app() -> Result<AppState> {
         .with_execution_fence(memory_execution_fence),
     );
     let outbox_consumers: Vec<Arc<dyn rustshare_integration_events::OutboxConsumer>> =
-        crate::buzz_bridge::BuzzAdmissionBridge::from_env_with_pool(db_pool.clone())
-            .map(|consumer| {
-                Arc::new(consumer) as Arc<dyn rustshare_integration_events::OutboxConsumer>
-            })
-            .into_iter()
-            .chain([
-                memory_projection_consumer as Arc<dyn rustshare_integration_events::OutboxConsumer>,
-                memory_files_projection_consumer
-                    as Arc<dyn rustshare_integration_events::OutboxConsumer>,
-            ])
-            .collect();
+        crate::buzz_bridge::BuzzAdmissionBridge::from_env_with_pool(
+            db_pool.clone(),
+            config
+                .rustshare_chat_bridge_secret_key
+                .as_ref()
+                .map(|secret| secret.as_str()),
+        )
+        .map(|consumer| Arc::new(consumer) as Arc<dyn rustshare_integration_events::OutboxConsumer>)
+        .into_iter()
+        .chain([
+            memory_projection_consumer as Arc<dyn rustshare_integration_events::OutboxConsumer>,
+            memory_files_projection_consumer
+                as Arc<dyn rustshare_integration_events::OutboxConsumer>,
+        ])
+        .collect();
     let registration_only_consumers = if memory_execution_mode == MemoryExecutionMode::External {
         [crate::memory_files_projection::MEMORY_FILES_PROJECTION_CONSUMER_ID.to_owned()]
             .into_iter()
@@ -1299,8 +1343,10 @@ pub async fn init_app() -> Result<AppState> {
         .with_memory_files_catalog(Arc::clone(&memory_files_catalog_store)),
     );
     let llm_provider = if config.ai_enabled {
-        crate::services::ask_workspace::OpenAiCompatibleProvider::from_env()
-            .map_err(|error| anyhow::anyhow!("LLM provider configuration failed: {error}"))?
+        crate::services::ask_workspace::OpenAiCompatibleProvider::from_api_key(
+            config.llm_api_key.as_ref().map(|key| key.as_str()),
+        )
+        .map_err(|error| anyhow::anyhow!("LLM provider configuration failed: {error}"))?
     } else {
         None
     };
@@ -1343,6 +1389,23 @@ pub async fn init_app() -> Result<AppState> {
         brainstorming_service: services.brainstorming_service,
         user_repository: services.user_repository,
         public_base_url,
+        metrics_api_token: config
+            .metrics_api_token
+            .as_ref()
+            .map(|secret| Arc::new(secret.clone())),
+        scim_bearer_token: config
+            .scim_bearer_token
+            .as_ref()
+            .map(|secret| Arc::new(secret.clone())),
+        chat_bridge_secret_key: config
+            .rustshare_chat_bridge_secret_key
+            .as_ref()
+            .map(|secret| Arc::new(secret.clone())),
+        oidc_mobile_client_secret: config
+            .oidc_mobile_client_secret
+            .as_ref()
+            .map(|secret| Arc::new(secret.clone())),
+        memory_worker_auth: memory_worker_auth.map(Arc::new),
         collab_rooms: Arc::new(CollabRooms::new()),
         vault_sync_service: services.vault_sync_service,
         chat_integration_service: services.chat_integration_service,

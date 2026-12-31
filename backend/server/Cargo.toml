@@ -59,6 +59,7 @@ rustshare-resource-auth = { path = "../crates/resource-auth" }
 nostr = { workspace = true }
 rustshare-integration-events = { path = "../crates/integration-events" }
 rustshare-memory = { path = "../crates/memory" }
+zeroize = { version = "1", features = ["serde"] }
 
 tokio.workspace = true
 axum = { workspace = true, features = ["multipart", "ws"] }
@@ -532,7 +533,6 @@ ical = { version = "0.11", default-features = false, features = ["ical"] }
 rustshare-crypto = { path = "../crates/crypto" }
 hmac = { workspace = true }
 hex = { workspace = true }
-zeroize = "1"
 aes-gcm = { workspace = true }
 rand = { workspace = true }
 sha2 = { workspace = true }

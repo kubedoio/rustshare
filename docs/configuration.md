@@ -42,6 +42,7 @@ RustShare supports any S3-compatible store (RustFS, AWS S3, etc.).
 |----------|-------------|---------|-----------|
 | `AWS_ACCESS_KEY_ID` | AWS SDK access key. Typically set to the same value as `RUSTFS_ROOT_USER`. | — | **Yes** |
 | `AWS_SECRET_ACCESS_KEY` | AWS SDK secret key. Typically set to the same value as `RUSTFS_ROOT_PASSWORD`. | — | **Yes** |
+| `AWS_SESSION_TOKEN` | Optional AWS temporary credential session token. | — | Optional |
 
 **Docker-internal variables:**
 
@@ -279,6 +280,42 @@ RUST_LOG=error                   # Quiet: errors only
 | `RUSTSHARE_UPLOAD_STORE_PATH` | Path for temporary upload document storage. | — |
 
 ---
+
+## Supplying secrets from files
+
+The server accepts a secret through its normal environment variable or the
+corresponding `<VARIABLE>_FILE` path. Set exactly one source; an environment
+value and a file path cannot be set together, even when the value is empty.
+For example,
+`JWT_SECRET_FILE=/run/secrets/jwt_secret` makes the server read that mounted
+file during startup. The path is resolved inside the server container; a
+Compose host source path belongs in the secret definition, while Kubernetes
+uses the pod's mounted volume path. File values use the same secret validation
+as environment values, and missing, unreadable, or non-regular files stop
+startup. The server reads once at startup, so changes require a service/pod
+restart.
+
+The optional bootstrap passwords `RUSTSHARE_ADMIN_PASSWORD` and
+`RUSTSHARE_DEMO_VIEWER_PASSWORD` use the same resolver and also accept their
+`_FILE` forms. The admin password is validated on every startup but only
+applied when the database has no users. Resolved file contents are not written
+to the process environment or inherited by child processes.
+
+The supported Docker Compose example is [docker-compose.secrets.yml](../docker-compose.secrets.yml);
+deployment steps, Kubernetes `secretKeyRef` and volume examples, and a Vault
+Agent template are in the [deployment guide](DEPLOYMENT.md#file-based-secrets).
+The pinned PostgreSQL image supports `POSTGRES_PASSWORD_FILE`. RustFS image
+credentials and the backend `DATABASE_URL` still use their existing
+environment configuration in the Compose example.
+`AWS_SESSION_TOKEN` also supports the corresponding `_FILE` form when using
+temporary AWS credentials. For Compose, include
+`docker-compose.aws-session-token.secrets.yml` with the main secrets overlay.
+
+For `secretKeyRef`, supply the value under the normal variable name (such as
+`JWT_SECRET`). For a mounted secret, use the `_FILE` variable. Do not set both
+the environment value and its file path; the server rejects ambiguous
+configuration. Keep mounted files readable by
+the service account and limit access to operators and the service.
 
 ## Generating Secrets
 

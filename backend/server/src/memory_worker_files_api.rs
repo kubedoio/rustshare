@@ -17,7 +17,7 @@ use rustshare_storage::MemoryFilesCatalogStore;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{memory_worker_auth::MemoryWorkerRequestAuth, AppState};
+use crate::AppState;
 
 const ROUTE_PATH: &str = "/internal/v1/memory/files/snapshot";
 const SIGNATURE_HEADER: &str = "X-Elembra-Memory-Signature";
@@ -62,7 +62,7 @@ pub async fn files_snapshot(
     else {
         return error(StatusCode::UNAUTHORIZED).into_response();
     };
-    let Ok(auth) = MemoryWorkerRequestAuth::from_env() else {
+    let Some(auth) = state.memory_worker_auth.as_ref() else {
         return error(StatusCode::SERVICE_UNAVAILABLE).into_response();
     };
     if let Err(cause) = auth

@@ -259,6 +259,9 @@ fn assert_disposable_test_destination() {
 async fn setup_with_recording_sink() -> (rustshare_server::AppState, Arc<RecordingSink>) {
     assert_disposable_test_destination();
     let (mut state, _url) = common::setup_test_server().await;
+    state.scim_bearer_token = Some(std::sync::Arc::new(zeroize::Zeroizing::new(
+        SCIM_TEST_TOKEN.to_owned(),
+    )));
     let sink = Arc::new(RecordingSink::new());
 
     let note_service = Arc::new(

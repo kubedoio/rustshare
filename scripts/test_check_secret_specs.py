@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import secrets
 import subprocess
 import tempfile
 import unittest
@@ -92,6 +93,19 @@ class SecretPolicyTests(unittest.TestCase):
                 ],
             )
 
+    def test_configured_bridge_key_is_validated_with_local_authority(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            env = Path(directory) / ".env"
+            env.write_text(
+                "RUSTSHARE_CHAT_AUTHORITY=local\n"
+                "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY=weak\n",
+                encoding="utf-8",
+            )
+            self.assertIn(
+                "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY: TooShort",
+                policy.check_env(env, allow_missing=True),
+            )
+
     def test_reuse_matches_rust_when_one_duplicate_has_invalid_key_encoding(self) -> None:
         token = "0123456789abcdef0123456789abcdef"
         with tempfile.TemporaryDirectory() as directory:
@@ -149,10 +163,15 @@ class SecretPolicyTests(unittest.TestCase):
             for fields in [line.strip().strip('"').split("|")]
             if fields[1] in {"secret", "optional_secret"}
         }
-        self.assertEqual(machine_names, set(policy.SECRET_SPECS))
+        self.assertEqual(
+            machine_names,
+            set(policy.SECRET_SPECS) - {"AWS_SESSION_TOKEN"},
+        )
 
     def test_rust_server_token_inventory_drift_is_detected(self) -> None:
-        expected = tuple(name for name, (kind, _) in policy.SECRET_SPECS.items() if kind == "token")
+        expected = tuple(
+            name for name, (kind, _) in policy.SECRET_SPECS.items() if kind == "token"
+        ) + ("AWS_SESSION_TOKEN",)
         with tempfile.TemporaryDirectory() as directory:
             rust = Path(directory) / "secret_config.rs"
             rust.write_text(
@@ -168,11 +187,41 @@ class SecretPolicyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("inventory differs", result.stderr)
 
+    def test_direct_runtime_secret_reads_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for package in ("backend/server/src", "backend/crates/storage/src"):
+                (root / package).mkdir(parents=True)
+            (root / "backend/server/src/config.rs").write_text(
+                'let secret = std::env::var("JWT_SECRET");\n'
+                '#[cfg(test)]\nmod tests {\n let _ = std::env::var("METRICS_API_TOKEN");\n}\n',
+                encoding="utf-8",
+            )
+            (root / "backend/crates/storage/src/object_store.rs").write_text(
+                'let secret = std::env::var_os(\n    "AWS_SECRET_ACCESS_KEY"\n);\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                policy.direct_secret_env_reads(root),
+                [
+                    "backend/server/src/config.rs:1: JWT_SECRET",
+                    "backend/crates/storage/src/object_store.rs:1: AWS_SECRET_ACCESS_KEY",
+                ],
+            )
+
     def test_real_rust_token_list_matches_when_available(self) -> None:
         rust = ROOT / "backend/server/src/secret_config.rs"
         if not rust.exists():
             self.skipTest("Rust startup inventory lands in the sibling policy worktree")
-        self.assertEqual(set(policy.rust_string_list(rust, "SERVER_TOKENS")), {name for name, (kind, _) in policy.SECRET_SPECS.items() if kind == "token"})
+        self.assertEqual(
+            set(policy.rust_string_list(rust, "SERVER_TOKENS")),
+            {
+                name
+                for name, (kind, _) in policy.SECRET_SPECS.items()
+                if kind == "token"
+            }
+            | {"AWS_SESSION_TOKEN"},
+        )
 
     def test_real_rust_placeholder_list_matches_when_available(self) -> None:
         rust = ROOT / "backend/crates/crypto/src/secret_policy.rs"
@@ -203,7 +252,7 @@ class SecretPolicyTests(unittest.TestCase):
             for name in ("JWT_SECRET", "RUSTSHARE_SECRET_ENCRYPTION_KEY", "RUSTSHARE_CHAT_WEBHOOK_SECRET"):
                 self.assertNotIn(values[name], generated.stdout + generated.stderr)
 
-            unused_bridge = "a" * 64
+            unused_bridge = secrets.token_hex(32)
             with (copy / ".env").open("a", encoding="utf-8") as env:
                 env.write("RUSTSHARE_CHAT_BRIDGE_SECRET_KEY=" + unused_bridge + "\n")
             local = subprocess.run(

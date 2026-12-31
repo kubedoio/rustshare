@@ -3,6 +3,7 @@
 //! Format: base64(12-byte-nonce || ciphertext)
 //! Key: 32-byte key derived from RUSTSHARE_SECRET_ENCRYPTION_KEY env var (loaded at startup).
 
+use crate::read_secret;
 use aes_gcm::{
     aead::{Aead, Generate, KeyInit},
     Aes256Gcm, Nonce,
@@ -21,8 +22,13 @@ impl SecretEncryptionKey {
     /// Load and validate the key from `RUSTSHARE_SECRET_ENCRYPTION_KEY` (base64-encoded 32 bytes).
     /// Returns an error if the env var is missing or the decoded key is not exactly 32 bytes.
     pub fn from_env() -> Result<Self, String> {
-        let raw = std::env::var("RUSTSHARE_SECRET_ENCRYPTION_KEY")
-            .map_err(|_| "RUSTSHARE_SECRET_ENCRYPTION_KEY env var not set".to_string())?;
+        let raw = read_secret("RUSTSHARE_SECRET_ENCRYPTION_KEY")
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "RUSTSHARE_SECRET_ENCRYPTION_KEY is not set".to_string())?;
+        Self::from_encoded(&raw)
+    }
+
+    pub fn from_encoded(raw: &str) -> Result<Self, String> {
         let bytes = STANDARD
             .decode(raw.trim())
             .map_err(|_| "RUSTSHARE_SECRET_ENCRYPTION_KEY is not valid base64".to_string())?;

@@ -25,6 +25,8 @@ pub struct MemoryWorkerRequestAuth {
 pub enum MemoryWorkerAuthError {
     #[error("{SECRET_ENV} is not configured")]
     MissingSecret,
+    #[error("{SECRET_ENV} could not be loaded: {0}")]
+    SecretSource(String),
     #[error("{SECRET_ENV} must contain at least {MIN_SECRET_CHARS} characters")]
     WeakSecret,
     #[error("Memory worker request method or path is invalid")]
@@ -44,7 +46,7 @@ pub enum MemoryWorkerAuthError {
 impl MemoryWorkerRequestAuth {
     /// Creates request authentication from a secret of at least 32 characters.
     pub fn new(secret: &str) -> Result<Self, MemoryWorkerAuthError> {
-        if secret.chars().count() < MIN_SECRET_CHARS {
+        if secret.trim().chars().count() < MIN_SECRET_CHARS {
             return Err(MemoryWorkerAuthError::WeakSecret);
         }
         Ok(Self {
@@ -54,7 +56,9 @@ impl MemoryWorkerRequestAuth {
 
     /// Loads the shared worker secret from `RUSTSHARE_MEMORY_WORKER_SECRET`.
     pub fn from_env() -> Result<Self, MemoryWorkerAuthError> {
-        let secret = std::env::var(SECRET_ENV).map_err(|_| MemoryWorkerAuthError::MissingSecret)?;
+        let secret = rustshare_crypto::read_secret(SECRET_ENV)
+            .map_err(|error| MemoryWorkerAuthError::SecretSource(error.to_string()))?
+            .ok_or(MemoryWorkerAuthError::MissingSecret)?;
         Self::new(&secret)
     }
 
@@ -217,6 +221,10 @@ mod tests {
     fn secret_must_contain_at_least_32_characters() {
         assert!(matches!(
             MemoryWorkerRequestAuth::new("x".repeat(31).as_str()),
+            Err(MemoryWorkerAuthError::WeakSecret)
+        ));
+        assert!(matches!(
+            MemoryWorkerRequestAuth::new(" ".repeat(MIN_SECRET_CHARS).as_str()),
             Err(MemoryWorkerAuthError::WeakSecret)
         ));
         assert!(MemoryWorkerRequestAuth::new(TEST_SECRET).is_ok());

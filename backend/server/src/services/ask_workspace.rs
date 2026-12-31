@@ -91,13 +91,10 @@ pub struct OpenAiCompatibleProvider {
 }
 
 impl OpenAiCompatibleProvider {
-    pub fn from_env() -> Result<Option<Arc<dyn LlmProvider>>, String> {
-        let Ok(api_key) = std::env::var("ELEMBRA_LLM_API_KEY") else {
+    pub fn from_api_key(api_key: Option<&str>) -> Result<Option<Arc<dyn LlmProvider>>, String> {
+        let Some(api_key) = api_key.filter(|value| !value.trim().is_empty()) else {
             return Ok(None);
         };
-        if api_key.trim().is_empty() {
-            return Ok(None);
-        }
         let base_url = std::env::var("ELEMBRA_LLM_BASE_URL")
             .unwrap_or_else(|_| DEFAULT_OPENAI_BASE_URL.to_string());
         let endpoint = if base_url.ends_with("/chat/completions") {
@@ -120,7 +117,7 @@ impl OpenAiCompatibleProvider {
         Ok(Some(Arc::new(Self {
             client,
             endpoint,
-            api_key,
+            api_key: api_key.to_owned(),
             model,
             timeout: Duration::from_secs(timeout_secs),
             max_output_tokens,

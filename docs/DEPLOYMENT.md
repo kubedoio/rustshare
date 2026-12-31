@@ -126,7 +126,130 @@ Default accounts (when `PASSWORD_LOGIN_ENABLED=true`):
 
 > If you left the admin password blank, retrieve it from the secure bootstrap file inside the backend container with `scripts/read-bootstrap-password.sh "$(docker compose ps -q backend)"` (path configurable via `RUSTSHARE_BOOTSTRAP_PASSWORD_FILE`).
 >
-> **Record the admin password immediately.** The bootstrap file lives in container-local storage and does **not** survive container recreation (`docker compose down`, `--force-recreate`). `RUSTSHARE_ADMIN_PASSWORD` is read only when the database has no users, so changing it later does not reset an existing account. If the sole enabled administrator loses access, use the offline recovery procedure below.
+> **Record the admin password immediately.** The bootstrap file lives in container-local storage and does **not** survive container recreation (`docker compose down`, `--force-recreate`). `RUSTSHARE_ADMIN_PASSWORD` is validated on every startup, but its value is applied only when the database has no users; changing it later does not reset an existing account. If the sole enabled administrator loses access, use the offline recovery procedure below.
+
+## File-based secrets
+
+For Compose deployments, `docker-compose.secrets.yml` shows Docker Compose
+`secrets:` mounted read-only and the corresponding `_FILE` variables. Create
+the referenced files with the required credentials on the host, keep them
+outside source control, and grant read access only to the non-root service
+identity inside each container. This mounted-file approach is recommended for
+production because secret values stay out of Compose environment files and only
+their container paths enter the backend environment. Set the host file
+ownership/ACL and parent-directory traversal permissions so the container's
+numeric service identity can read the bind-mounted file; Compose ignores `uid`,
+`gid`, and `mode` for file sources. The backend and optional memory worker run
+as UID 65532 in the supplied images. Verify access from each container after
+mounting. The example uses the PostgreSQL image's `POSTGRES_PASSWORD_FILE`
+support. For the backend,
+the `_FILE` variable contains a path inside the container (for example
+`/run/secrets/jwt_secret`); it is not the host path used by the Compose
+`secrets.<name>.file` setting. Compose resolves relative host paths from the
+project directory. Set a `*_SOURCE` variable to use a different host path.
+
+When using temporary AWS credentials, add
+`docker-compose.aws-session-token.secrets.yml` alongside
+`docker-compose.secrets.yml`; it mounts `AWS_SESSION_TOKEN` from
+`AWS_SESSION_TOKEN_SOURCE` (default `./secrets/aws_session_token`). Remove
+`AWS_SESSION_TOKEN` from `.env` and unset it in the shell before starting
+Compose.
+
+The overlay clears values from the base Compose files and provides their
+`_FILE` paths. Remove the corresponding normal secret variables from `.env`
+and unset them in the shell that runs Compose. Compose can pass either source
+through; if both reach the backend, startup fails. RustShare rejects an
+environment value alongside its `_FILE` path, including an empty value.
+`DATABASE_URL` still needs its normal
+connection-string configuration, and RustFS's own root credentials remain
+environment settings because the pinned RustFS image's `_FILE` support is not
+established here. Review those values and the other optional credentials in
+your deployment-specific Compose configuration.
+
+The server reads configured secret files once during startup. Changing a host
+file does not rotate a running process; recreate/restart the service to load a
+new value. A configured secret file must exist and be a regular file. Secret
+contents must meet the same validation rules as values supplied in the
+environment. Do not put secret contents in this overlay or in command-line
+arguments.
+
+For the independent Memory worker profile, include
+`docker-compose.memory-worker.secrets.yml` after `docker-compose.memory-worker.yml`.
+That overlay mounts the same HMAC secret into the backend and worker so both
+ends authenticate with one value:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.memory-worker.yml \
+  -f docker-compose.secrets.yml -f docker-compose.memory-worker.secrets.yml \
+  --profile memory-worker up -d
+```
+
+### Kubernetes
+
+Create a Kubernetes Secret using your organization's secret-management
+workflow, then expose each value as an environment variable or mounted file.
+For a mounted file, set the corresponding `_FILE` variable to the path inside
+the container:
+
+```yaml
+spec:
+  securityContext:
+    fsGroup: 65532
+  containers:
+    - name: rustshare
+      env:
+        - name: JWT_SECRET_FILE
+          value: /run/rustshare-secrets/jwt-secret
+      volumeMounts:
+        - name: rustshare-secrets
+          mountPath: /run/rustshare-secrets
+          readOnly: true
+  volumes:
+    - name: rustshare-secrets
+      secret:
+        secretName: rustshare-runtime
+        defaultMode: 0440
+```
+
+Alternatively, pass a secret directly with `secretKeyRef` as `JWT_SECRET`;
+do not set both `JWT_SECRET` and `JWT_SECRET_FILE`. Mount the other supported
+secret keys at paths named in their corresponding `_FILE` variables. The pod
+must be recreated to ensure RustShare reads the new file contents at startup.
+
+For example, the direct environment form is:
+
+```yaml
+env:
+  - name: JWT_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: rustshare-runtime
+        key: jwt-secret
+```
+
+### Vault Agent template
+
+Vault Agent can render a secret to a file in a shared volume. Keep the
+template free of literal credentials and restrict the rendered file and
+volume permissions. For example, with a KV v2 secret containing a
+`jwt_secret` field:
+
+```hcl
+template {
+  destination = "/run/rustshare-secrets/jwt-secret"
+  perms       = "0400"
+  contents    = <<EOT
+{{- with secret "kv/data/rustshare" -}}
+{{ .Data.data.jwt_secret }}
+{{- end -}}
+EOT
+}
+```
+
+Mount the shared volume read-only in RustShare and set
+`JWT_SECRET_FILE=/run/rustshare-secrets/jwt-secret`. Vault Agent updates to a
+rendered file do not trigger runtime reload; restart the RustShare service
+after rotation.
 
 ### Recover the sole enabled administrator
 
