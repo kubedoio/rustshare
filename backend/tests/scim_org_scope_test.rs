@@ -29,7 +29,9 @@ const RETRY_ATTEMPTS: usize = 3;
 
 async fn setup_scim_state() -> rustshare_server::AppState {
     let mut state = setup_test_env().await;
-    state.scim_bearer_token = Some(TEST_TOKEN.to_owned());
+    state.scim_bearer_token = Some(std::sync::Arc::new(zeroize::Zeroizing::new(
+        TEST_TOKEN.to_owned(),
+    )));
     state
 }
 

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import secrets
 import subprocess
 import tempfile
 import unittest
@@ -90,6 +91,19 @@ class SecretPolicyTests(unittest.TestCase):
                     "BUZZ_SERVICE_SK: Reused",
                     "BUZZ_RELAY_PRIVATE_KEY: Reused",
                 ],
+            )
+
+    def test_configured_bridge_key_is_validated_with_local_authority(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            env = Path(directory) / ".env"
+            env.write_text(
+                "RUSTSHARE_CHAT_AUTHORITY=local\n"
+                "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY=weak\n",
+                encoding="utf-8",
+            )
+            self.assertIn(
+                "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY: TooShort",
+                policy.check_env(env, allow_missing=True),
             )
 
     def test_reuse_matches_rust_when_one_duplicate_has_invalid_key_encoding(self) -> None:
@@ -238,7 +252,7 @@ class SecretPolicyTests(unittest.TestCase):
             for name in ("JWT_SECRET", "RUSTSHARE_SECRET_ENCRYPTION_KEY", "RUSTSHARE_CHAT_WEBHOOK_SECRET"):
                 self.assertNotIn(values[name], generated.stdout + generated.stderr)
 
-            unused_bridge = "a" * 64
+            unused_bridge = secrets.token_hex(32)
             with (copy / ".env").open("a", encoding="utf-8") as env:
                 env.write("RUSTSHARE_CHAT_BRIDGE_SECRET_KEY=" + unused_bridge + "\n")
             local = subprocess.run(

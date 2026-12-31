@@ -109,8 +109,6 @@ def check_env(path: Path, allow_missing: bool) -> list[str]:
     if values.get("RUSTSHARE_MEMORY_EXECUTION_MODE", "").strip().casefold() == "external":
         required_names.add("RUSTSHARE_MEMORY_WORKER_SECRET")
     for name, (kind, _) in SECRET_SPECS.items():
-        if name == "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY" and not chat_bridge_enabled:
-            continue
         value = values.get(name, "").strip()
         if not value:
             if name in required_names and not allow_missing:

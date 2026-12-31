@@ -43,7 +43,9 @@ fn request(method: Method, path: &str, body: Vec<u8>, signature: Option<String>)
 #[ignore = "requires disposable PostgreSQL and RustFS"]
 async fn memory_worker_http_rejects_unbounded_unauthenticated_and_malformed_requests() {
     let mut state = support::calendar_harness::setup_test_env().await;
-    state.memory_worker_auth = Some(MemoryWorkerRequestAuth::new(SECRET).unwrap());
+    state.memory_worker_auth = Some(std::sync::Arc::new(
+        MemoryWorkerRequestAuth::new(SECRET).unwrap(),
+    ));
     let restart_app = routes::memory_worker_routes().with_state(state.clone());
     let app = routes::memory_worker_routes().with_state(state);
 

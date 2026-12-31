@@ -129,7 +129,10 @@ pub async fn provision_user(
     headers: axum::http::HeaderMap,
     Json(scim_user): Json<ScimUser>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), (StatusCode, Json<serde_json::Value>)> {
-    verify_scim_token(state.scim_bearer_token.as_deref(), &headers)?;
+    verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    )?;
 
     // Validate required fields
     if scim_user.external_id.trim().is_empty() {
@@ -213,7 +216,10 @@ pub async fn deprovision_user(
     headers: axum::http::HeaderMap,
     Path(external_id): Path<String>,
 ) -> Result<StatusCode, (StatusCode, Json<serde_json::Value>)> {
-    verify_scim_token(state.scim_bearer_token.as_deref(), &headers)?;
+    verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    )?;
 
     // URL decode the external_id
     let external_id = percent_encoding::percent_decode_str(&external_id)
@@ -265,7 +271,10 @@ pub async fn provision_group(
     headers: axum::http::HeaderMap,
     Json(scim_group): Json<ScimGroup>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), (StatusCode, Json<serde_json::Value>)> {
-    verify_scim_token(state.scim_bearer_token.as_deref(), &headers)?;
+    verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    )?;
 
     // Validate required fields
     if scim_group.external_id.trim().is_empty() {
@@ -398,7 +407,10 @@ pub async fn delete_group(
     headers: axum::http::HeaderMap,
     Path(external_id): Path<String>,
 ) -> Result<StatusCode, (StatusCode, Json<serde_json::Value>)> {
-    verify_scim_token(state.scim_bearer_token.as_deref(), &headers)?;
+    verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    )?;
 
     // URL decode the external_id
     let external_id = percent_encoding::percent_decode_str(&external_id)

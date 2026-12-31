@@ -147,7 +147,10 @@ pub async fn list_users(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    if let Err(err) = verify_scim_token(state.scim_bearer_token.as_deref(), &headers) {
+    if let Err(err) = verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    ) {
         return scim_json_response(StatusCode::UNAUTHORIZED, err);
     }
 
@@ -180,7 +183,10 @@ pub async fn get_user(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Response {
-    if let Err(err) = verify_scim_token(state.scim_bearer_token.as_deref(), &headers) {
+    if let Err(err) = verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    ) {
         return scim_json_response(StatusCode::UNAUTHORIZED, err);
     }
 
@@ -210,7 +216,10 @@ pub async fn create_user(
     headers: HeaderMap,
     Json(user): Json<ScimV2User>,
 ) -> Response {
-    if let Err(err) = verify_scim_token(state.scim_bearer_token.as_deref(), &headers) {
+    if let Err(err) = verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    ) {
         return scim_json_response(StatusCode::UNAUTHORIZED, err);
     }
 
@@ -241,7 +250,10 @@ pub async fn update_user(
     Path(id): Path<Uuid>,
     Json(user): Json<ScimV2User>,
 ) -> Response {
-    if let Err(err) = verify_scim_token(state.scim_bearer_token.as_deref(), &headers) {
+    if let Err(err) = verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    ) {
         return scim_json_response(StatusCode::UNAUTHORIZED, err);
     }
 
@@ -275,7 +287,10 @@ pub async fn patch_user(
     Path(id): Path<Uuid>,
     Json(patch): Json<ScimPatchRequest>,
 ) -> Response {
-    if let Err(err) = verify_scim_token(state.scim_bearer_token.as_deref(), &headers) {
+    if let Err(err) = verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    ) {
         return scim_json_response(StatusCode::UNAUTHORIZED, err);
     }
 
@@ -308,7 +323,10 @@ pub async fn delete_user(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Response {
-    if let Err(err) = verify_scim_token(state.scim_bearer_token.as_deref(), &headers) {
+    if let Err(err) = verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    ) {
         return scim_json_response(StatusCode::UNAUTHORIZED, err);
     }
 
@@ -345,7 +363,10 @@ pub async fn list_groups(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    if let Err(err) = verify_scim_token(state.scim_bearer_token.as_deref(), &headers) {
+    if let Err(err) = verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    ) {
         return scim_json_response(StatusCode::UNAUTHORIZED, err);
     }
 
@@ -378,7 +399,10 @@ pub async fn get_group(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Response {
-    if let Err(err) = verify_scim_token(state.scim_bearer_token.as_deref(), &headers) {
+    if let Err(err) = verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    ) {
         return scim_json_response(StatusCode::UNAUTHORIZED, err);
     }
 
@@ -408,7 +432,10 @@ pub async fn create_group(
     headers: HeaderMap,
     Json(group): Json<ScimV2Group>,
 ) -> Response {
-    if let Err(err) = verify_scim_token(state.scim_bearer_token.as_deref(), &headers) {
+    if let Err(err) = verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    ) {
         return scim_json_response(StatusCode::UNAUTHORIZED, err);
     }
 
@@ -487,7 +514,10 @@ pub async fn update_group(
     Path(id): Path<Uuid>,
     Json(group): Json<ScimV2Group>,
 ) -> Response {
-    if let Err(err) = verify_scim_token(state.scim_bearer_token.as_deref(), &headers) {
+    if let Err(err) = verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    ) {
         return scim_json_response(StatusCode::UNAUTHORIZED, err);
     }
 
@@ -550,7 +580,10 @@ pub async fn patch_group(
     Path(id): Path<Uuid>,
     Json(patch): Json<ScimPatchRequest>,
 ) -> Response {
-    if let Err(err) = verify_scim_token(state.scim_bearer_token.as_deref(), &headers) {
+    if let Err(err) = verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    ) {
         return scim_json_response(StatusCode::UNAUTHORIZED, err);
     }
 
@@ -609,7 +642,10 @@ pub async fn delete_group(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Response {
-    if let Err(err) = verify_scim_token(state.scim_bearer_token.as_deref(), &headers) {
+    if let Err(err) = verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    ) {
         return scim_json_response(StatusCode::UNAUTHORIZED, err);
     }
 
@@ -642,7 +678,10 @@ pub async fn get_service_provider_config(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(err) = verify_scim_token(state.scim_bearer_token.as_deref(), &headers) {
+    if let Err(err) = verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    ) {
         return scim_json_response(StatusCode::UNAUTHORIZED, err);
     }
 
@@ -666,7 +705,10 @@ pub async fn get_service_provider_config(
 /// GET /scim/v2/ResourceTypes
 /// Get supported resource types.
 pub async fn get_resource_types(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(err) = verify_scim_token(state.scim_bearer_token.as_deref(), &headers) {
+    if let Err(err) = verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    ) {
         return scim_json_response(StatusCode::UNAUTHORIZED, err);
     }
 
@@ -693,7 +735,10 @@ pub async fn get_resource_types(State(state): State<AppState>, headers: HeaderMa
 /// GET /scim/v2/Schemas
 /// Get supported schemas.
 pub async fn get_schemas(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(err) = verify_scim_token(state.scim_bearer_token.as_deref(), &headers) {
+    if let Err(err) = verify_scim_token(
+        state.scim_bearer_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    ) {
         return scim_json_response(StatusCode::UNAUTHORIZED, err);
     }
 

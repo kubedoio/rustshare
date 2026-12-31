@@ -1293,20 +1293,20 @@ pub async fn init_app() -> Result<AppState> {
         metrics_api_token: config
             .metrics_api_token
             .as_ref()
-            .map(|secret| secret.to_string()),
+            .map(|secret| Arc::new(secret.clone())),
         scim_bearer_token: config
             .scim_bearer_token
             .as_ref()
-            .map(|secret| secret.to_string()),
+            .map(|secret| Arc::new(secret.clone())),
         chat_bridge_secret_key: config
             .rustshare_chat_bridge_secret_key
             .as_ref()
-            .map(|secret| secret.to_string()),
+            .map(|secret| Arc::new(secret.clone())),
         oidc_mobile_client_secret: config
             .oidc_mobile_client_secret
             .as_ref()
-            .map(|secret| secret.to_string()),
-        memory_worker_auth,
+            .map(|secret| Arc::new(secret.clone())),
+        memory_worker_auth: memory_worker_auth.map(Arc::new),
         collab_rooms: Arc::new(CollabRooms::new()),
         vault_sync_service: services.vault_sync_service,
         chat_integration_service: services.chat_integration_service,

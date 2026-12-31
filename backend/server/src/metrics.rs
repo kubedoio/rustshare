@@ -28,7 +28,10 @@ pub async fn metrics_handler(
     // If a metrics API token is configured, require it in the Authorization
     // header. This lets Prometheus scrapers authenticate while preventing
     // accidental public exposure of internal metrics.
-    if !metrics_request_authorized(state.metrics_api_token.as_deref(), &headers) {
+    if !metrics_request_authorized(
+        state.metrics_api_token.as_ref().map(|token| token.as_str()),
+        &headers,
+    ) {
         return Err(StatusCode::UNAUTHORIZED);
     }
 

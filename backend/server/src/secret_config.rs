@@ -162,12 +162,7 @@ pub(super) fn validate_machine_secrets_from<'a>(
         .map(|&name| (name, get(name)))
         .collect();
     let encryption_key = get("RUSTSHARE_SECRET_ENCRYPTION_KEY");
-    let chat_authority = get("RUSTSHARE_CHAT_AUTHORITY");
-    errors.extend(validate_machine_secret_values(
-        &tokens,
-        encryption_key,
-        chat_authority,
-    ));
+    errors.extend(validate_machine_secret_values(&tokens, encryption_key));
     errors
 }
 
@@ -207,15 +202,12 @@ pub(super) fn validate_object_store_credentials_from<'a>(
 fn validate_machine_secret_values(
     tokens: &[(&'static str, Option<&str>)],
     encryption_key: Option<&str>,
-    chat_authority: Option<&str>,
 ) -> Vec<String> {
     let mut inputs: Vec<(&'static str, SecretPolicy, &str)> = SERVER_TOKENS
         .iter()
         .filter_map(|&name| {
             let value = tokens.iter().find(|entry| entry.0 == name)?.1?.trim();
-            if value.is_empty()
-                || (name == "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY" && chat_authority != Some("buzz"))
-            {
+            if value.is_empty() {
                 return None;
             }
             Some((name, SecretPolicy::Token, value))

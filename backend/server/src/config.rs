@@ -1156,6 +1156,54 @@ mod tests {
     }
 
     #[test]
+    fn production_validates_file_backed_bridge_key_with_local_authority() {
+        use base64::Engine as _;
+
+        let bridge_key = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(bridge_key.path(), "weak-bridge-key").unwrap();
+        let encryption_key = base64::engine::general_purpose::STANDARD
+            .encode(std::array::from_fn::<_, 32, _>(|index| (index + 1) as u8));
+        let vars = [
+            (
+                "DATABASE_URL",
+                "postgres://postgres/rustshare?sslmode=require",
+            ),
+            ("JWT_SECRET", "test-jwt-secret-0123456789abcdef0123456789"),
+            (
+                "RUSTSHARE_CHAT_WEBHOOK_SECRET",
+                "webhook-Secret-0123456789-abcdefghijk",
+            ),
+            ("RUSTSHARE_SECRET_ENCRYPTION_KEY", encryption_key.as_str()),
+            ("RUSTSHARE_CHAT_AUTHORITY", "local"),
+            (
+                "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY_FILE",
+                bridge_key.path().to_str().unwrap(),
+            ),
+            ("RUSTFS_ENDPOINT", "https://rustfs.example.test"),
+            ("RUSTFS_REGION", "us-east-1"),
+            ("RUSTFS_BUCKET", "rustshare-files"),
+            ("RUSTSHARE_PUBLIC_URL", "https://app.example.test"),
+        ]
+        .map(|(key, value)| (key.to_owned(), value.to_owned()));
+        let result = AppConfig::from_iter_with_transport(
+            vars,
+            transport::TransportPolicy::new(true, false, false, None),
+        );
+        let errors = match result {
+            Ok(_) => panic!("weak bridge key must fail startup validation"),
+            Err(errors) => errors,
+        };
+        assert!(errors.iter().any(|error| {
+            error.starts_with(
+                "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY: must contain at least 32 characters",
+            )
+        }));
+        assert!(errors
+            .iter()
+            .all(|error| !error.contains("weak-bridge-key")));
+    }
+
+    #[test]
     fn production_rejects_weak_secret_loaded_from_file() {
         use base64::Engine as _;
 
