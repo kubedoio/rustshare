@@ -808,18 +808,15 @@ impl AppConfig {
             .copied()
             .chain(std::iter::once("RUSTSHARE_SECRET_ENCRYPTION_KEY"))
             .collect();
-        for key in vars.keys().filter_map(|key| key.to_str()) {
-            for name in &secret_names {
-                let file_name = format!("{name}_FILE");
-                for canonical in [*name, file_name.as_str()] {
-                    if key.eq_ignore_ascii_case(canonical) && key != canonical {
-                        errors.push(format!(
-                            "{canonical}: environment variable name must use uppercase spelling"
-                        ));
-                    }
-                }
-            }
-        }
+        let alias_names: Vec<_> = secret_names
+            .iter()
+            .copied()
+            .chain(std::iter::once("AWS_SESSION_TOKEN"))
+            .collect();
+        errors.extend(crate::secret_config::noncanonical_secret_name_errors(
+            vars.keys().cloned(),
+            &alias_names,
+        ));
         if !errors.is_empty() {
             return Err(errors);
         }
@@ -1158,6 +1155,22 @@ mod tests {
         };
         assert!(errors.contains("JWT_SECRET"), "{errors}");
         assert!(!errors.contains("test-jwt-secret"));
+    }
+
+    #[test]
+    fn rejects_noncanonical_aws_session_token_source_names() {
+        let errors = match AppConfig::from_iter_with_transport(
+            [(
+                "aws_session_token_file".to_owned(),
+                "/run/secrets/aws_session_token".to_owned(),
+            )],
+            transport::TransportPolicy::new(false, false, false, None),
+        ) {
+            Ok(_) => panic!("case-variant AWS session token sources must be rejected"),
+            Err(errors) => errors.join("\n"),
+        };
+        assert!(errors.contains("AWS_SESSION_TOKEN_FILE"), "{errors}");
+        assert!(!errors.contains("/run/secrets/aws_session_token"));
     }
 
     #[cfg(unix)]

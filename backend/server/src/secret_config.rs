@@ -1,5 +1,6 @@
 use rustshare_crypto::secret_policy::{violations, SecretPolicy, SecretViolation};
 use std::collections::HashMap;
+use std::ffi::OsString;
 
 pub const SERVER_TOKENS: &[&str] = &[
     "JWT_SECRET",
@@ -15,6 +16,26 @@ pub const SERVER_TOKENS: &[&str] = &[
     "RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET",
     "ELEMBRA_LLM_API_KEY",
 ];
+
+pub(crate) fn noncanonical_secret_name_errors(
+    keys: impl IntoIterator<Item = OsString>,
+    names: &[&str],
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    for key in keys.into_iter().filter_map(|key| key.into_string().ok()) {
+        for &name in names {
+            let file_name = format!("{name}_FILE");
+            for canonical in [name, file_name.as_str()] {
+                if key.eq_ignore_ascii_case(canonical) && key != canonical {
+                    errors.push(format!(
+                        "{canonical}: environment variable name must use uppercase spelling"
+                    ));
+                }
+            }
+        }
+    }
+    errors
+}
 
 /// Validate the external worker credential before its first database connection.
 pub fn validate_memory_worker_secret() -> Result<zeroize::Zeroizing<String>, String> {
@@ -84,13 +105,14 @@ fn validate_worker_secret(
 
 /// Validate configured machine credentials without including their contents in errors.
 pub fn validate_machine_secrets() -> Vec<String> {
-    let mut values = HashMap::new();
-    let mut errors = Vec::new();
-    for name in SERVER_TOKENS
+    let secret_names: Vec<_> = SERVER_TOKENS
         .iter()
         .copied()
         .chain(std::iter::once("RUSTSHARE_SECRET_ENCRYPTION_KEY"))
-    {
+        .collect();
+    let mut values = HashMap::new();
+    let mut errors = Vec::new();
+    for name in secret_names {
         match rustshare_crypto::read_secret(name) {
             Ok(Some(value)) => {
                 values.insert(name, value.to_string());
@@ -195,6 +217,23 @@ fn describe(reason: SecretViolation) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_case_variant_worker_secret_aliases() {
+        let names = ["RUSTSHARE_MEMORY_WORKER_SECRET"];
+        let errors = noncanonical_secret_name_errors(
+            [
+                OsString::from("RUSTSHARE_MEMORY_WORKER_SECRET"),
+                OsString::from("rustshare_memory_worker_secret_file"),
+            ],
+            &names,
+        );
+        assert_eq!(
+            errors,
+            ["RUSTSHARE_MEMORY_WORKER_SECRET_FILE: environment variable name must use uppercase spelling"]
+        );
+    }
+
     #[test]
     fn configured_validation_does_not_render_values() {
         let name = "SECRET_CONFIG_TEST_RANDOM_VALUE";

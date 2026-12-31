@@ -134,7 +134,12 @@ For Compose deployments, `docker-compose.secrets.yml` shows Docker Compose
 `secrets:` mounted read-only and the corresponding `_FILE` variables. Create
 the referenced files with the required credentials on the host, keep them
 outside source control, and grant read access only to the non-root service
-identity inside each container. The example
+identity inside each container. With Compose file-backed secrets, set the
+host file ownership/ACL and parent-directory traversal permissions so the
+container's numeric service identity can read the bind-mounted file; Compose
+ignores `uid`, `gid`, and `mode` for file sources. The backend and optional
+memory worker run as UID 65532 in the supplied images. Verify access from each
+container after mounting. The example
 uses the PostgreSQL image's `POSTGRES_PASSWORD_FILE` support. For the backend,
 the `_FILE` variable contains a path inside the container (for example
 `/run/secrets/jwt_secret`); it is not the host path used by the Compose

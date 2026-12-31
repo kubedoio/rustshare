@@ -11,6 +11,8 @@ pub enum SecretSourceError {
     BothSet { name: String },
     #[error("{name} contains a non-Unicode value")]
     InvalidEnvironmentValue { name: String },
+    #[error("{name}: environment variable name must use uppercase spelling")]
+    NonCanonicalName { name: String },
     #[error("cannot access secret {name} from file {path}")]
     FileAccess { name: String, path: PathBuf },
     #[error("secret {name} file {path} is not a regular file")]
@@ -22,6 +24,17 @@ pub enum SecretSourceError {
 /// Resolve `NAME` or `NAME_FILE`, returning the secret in zeroizing memory.
 pub fn read_secret(name: &str) -> Result<Option<Zeroizing<String>>, SecretSourceError> {
     let file_name = format!("{name}_FILE");
+    for (key, _) in env::vars_os() {
+        if let Some(key) = key.to_str() {
+            for canonical in [name, file_name.as_str()] {
+                if key.eq_ignore_ascii_case(canonical) && key != canonical {
+                    return Err(SecretSourceError::NonCanonicalName {
+                        name: canonical.to_owned(),
+                    });
+                }
+            }
+        }
+    }
     resolve_secret_sources(name, env::var_os(name), env::var_os(&file_name))
 }
 
@@ -222,6 +235,22 @@ mod tests {
                 .to_string(),
             "set either TEST or TEST_FILE, not both"
         );
+    }
+
+    #[test]
+    fn rejects_case_variant_file_variable_names() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let name = "RUSTSHARE_SECRET_SOURCE_TEST";
+        let alias = "rustshare_secret_source_test_file";
+        let previous = env::var_os(alias);
+        env::set_var(alias, "/ignored");
+        let error = read_secret(name).unwrap_err().to_string();
+        match previous {
+            Some(value) => env::set_var(alias, value),
+            None => env::remove_var(alias),
+        }
+        assert!(error.contains("RUSTSHARE_SECRET_SOURCE_TEST_FILE"));
+        assert!(!error.contains("/ignored"));
     }
 
     #[test]

@@ -42,6 +42,7 @@ RustShare supports any S3-compatible store (RustFS, AWS S3, etc.).
 |----------|-------------|---------|-----------|
 | `AWS_ACCESS_KEY_ID` | AWS SDK access key. Typically set to the same value as `RUSTFS_ROOT_USER`. | — | **Yes** |
 | `AWS_SECRET_ACCESS_KEY` | AWS SDK secret key. Typically set to the same value as `RUSTFS_ROOT_PASSWORD`. | — | **Yes** |
+| `AWS_SESSION_TOKEN` | Optional AWS temporary credential session token. | — | Optional |
 
 **Docker-internal variables:**
 
@@ -300,6 +301,8 @@ Agent template are in the [deployment guide](DEPLOYMENT.md#file-based-secrets).
 The pinned PostgreSQL image supports `POSTGRES_PASSWORD_FILE`. RustFS image
 credentials and the backend `DATABASE_URL` still use their existing
 environment configuration in the Compose example.
+`AWS_SESSION_TOKEN` also supports the corresponding `_FILE` form when using
+temporary AWS credentials.
 
 For `secretKeyRef`, supply the value under the normal variable name (such as
 `JWT_SECRET`). For a mounted secret, use the `_FILE` variable. Do not set both
