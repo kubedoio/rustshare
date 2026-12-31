@@ -126,7 +126,7 @@ Default accounts (when `PASSWORD_LOGIN_ENABLED=true`):
 
 > If you left the admin password blank, retrieve it from the secure bootstrap file inside the backend container with `scripts/read-bootstrap-password.sh "$(docker compose ps -q backend)"` (path configurable via `RUSTSHARE_BOOTSTRAP_PASSWORD_FILE`).
 >
-> **Record the admin password immediately.** The bootstrap file lives in container-local storage and does **not** survive container recreation (`docker compose down`, `--force-recreate`). `RUSTSHARE_ADMIN_PASSWORD` is read only when the database has no users, so changing it later does not reset an existing account. If the sole enabled administrator loses access, use the offline recovery procedure below.
+> **Record the admin password immediately.** The bootstrap file lives in container-local storage and does **not** survive container recreation (`docker compose down`, `--force-recreate`). `RUSTSHARE_ADMIN_PASSWORD` is validated on every startup, but its value is applied only when the database has no users; changing it later does not reset an existing account. If the sole enabled administrator loses access, use the offline recovery procedure below.
 
 ## File-based secrets
 

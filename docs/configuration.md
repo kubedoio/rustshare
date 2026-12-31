@@ -295,6 +295,12 @@ as environment values, and missing, unreadable, or non-regular files stop
 startup. The server reads once at startup, so changes require a service/pod
 restart.
 
+The optional bootstrap passwords `RUSTSHARE_ADMIN_PASSWORD` and
+`RUSTSHARE_DEMO_VIEWER_PASSWORD` use the same resolver and also accept their
+`_FILE` forms. The admin password is validated on every startup but only
+applied when the database has no users. Resolved file contents are not written
+to the process environment or inherited by child processes.
+
 The supported Docker Compose example is [docker-compose.secrets.yml](../docker-compose.secrets.yml);
 deployment steps, Kubernetes `secretKeyRef` and volume examples, and a Vault
 Agent template are in the [deployment guide](DEPLOYMENT.md#file-based-secrets).
