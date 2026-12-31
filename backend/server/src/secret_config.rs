@@ -314,6 +314,28 @@ mod tests {
                     .to_owned()
             ]
         );
+        assert_eq!(
+            validate(&HashMap::from([
+                ("AWS_ACCESS_KEY_ID", "access"),
+                ("AWS_SESSION_TOKEN", "session"),
+            ])),
+            vec![
+                "AWS_SECRET_ACCESS_KEY: required with AWS_ACCESS_KEY_ID".to_owned(),
+                "AWS_SESSION_TOKEN: requires AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"
+                    .to_owned(),
+            ]
+        );
+        assert_eq!(
+            validate(&HashMap::from([
+                ("AWS_SECRET_ACCESS_KEY", "secret"),
+                ("AWS_SESSION_TOKEN", "session"),
+            ])),
+            vec![
+                "AWS_ACCESS_KEY_ID: required with AWS_SECRET_ACCESS_KEY".to_owned(),
+                "AWS_SESSION_TOKEN: requires AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"
+                    .to_owned(),
+            ]
+        );
         assert!(validate(&HashMap::from([
             ("AWS_ACCESS_KEY_ID", "access"),
             ("AWS_SECRET_ACCESS_KEY", "secret"),

@@ -817,10 +817,14 @@ impl AppConfig {
             .copied()
             .chain(std::iter::once("RUSTSHARE_SECRET_ENCRYPTION_KEY"))
             .collect();
-        let alias_names = &secret_names;
+        let alias_names: Vec<_> = secret_names
+            .iter()
+            .copied()
+            .chain(std::iter::once("AWS_ACCESS_KEY_ID"))
+            .collect();
         errors.extend(crate::secret_config::noncanonical_secret_name_errors(
             vars.keys().cloned(),
-            alias_names,
+            &alias_names,
         ));
         if !errors.is_empty() {
             return Err(errors);
@@ -1226,6 +1230,21 @@ mod tests {
         };
         assert!(errors.contains("AWS_SESSION_TOKEN_FILE"), "{errors}");
         assert!(!errors.contains("/run/secrets/aws_session_token"));
+    }
+
+    #[test]
+    fn rejects_noncanonical_aws_access_key_id_name() {
+        let errors = crate::secret_config::noncanonical_secret_name_errors(
+            [OsString::from("aws_access_key_id")],
+            &["AWS_ACCESS_KEY_ID"],
+        );
+        assert_eq!(
+            errors,
+            vec![
+                "AWS_ACCESS_KEY_ID: environment variable name must use uppercase spelling"
+                    .to_owned()
+            ]
+        );
     }
 
     #[cfg(unix)]
