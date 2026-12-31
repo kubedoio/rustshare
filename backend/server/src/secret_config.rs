@@ -1,4 +1,5 @@
 use rustshare_crypto::secret_policy::{violations, SecretPolicy, SecretViolation};
+use std::collections::HashMap;
 
 pub const SERVER_TOKENS: &[&str] = &[
     "JWT_SECRET",
@@ -83,12 +84,33 @@ fn validate_worker_secret(
 
 /// Validate configured machine credentials without including their contents in errors.
 pub fn validate_machine_secrets() -> Vec<String> {
-    validate_machine_secrets_from(|name| {
-        rustshare_crypto::read_secret(name)
-            .ok()
-            .flatten()
-            .map(|value| value.to_string())
-    })
+    let mut values = HashMap::new();
+    let mut errors = Vec::new();
+    for name in SERVER_TOKENS
+        .iter()
+        .copied()
+        .chain(std::iter::once("RUSTSHARE_SECRET_ENCRYPTION_KEY"))
+    {
+        match rustshare_crypto::read_secret(name) {
+            Ok(Some(value)) => {
+                values.insert(name, value.to_string());
+            }
+            Ok(None) => {}
+            Err(error) => errors.push(error.to_string()),
+        }
+    }
+    for name in [
+        "RUSTSHARE_MEMORY_EXECUTION_MODE",
+        "RUSTSHARE_CHAT_AUTHORITY",
+    ] {
+        if let Ok(value) = std::env::var(name) {
+            values.insert(name, value);
+        }
+    }
+    errors.extend(validate_machine_secrets_from(|name| {
+        values.get(name).cloned()
+    }));
+    errors
 }
 
 pub(super) fn validate_machine_secrets_from(

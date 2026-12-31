@@ -84,6 +84,10 @@ impl TransportPolicy {
         }
     }
 
+    pub(super) fn requires_secret_validation(&self) -> bool {
+        self.mode != TransportMode::Debug
+    }
+
     fn is_internal(&self, host: &str) -> bool {
         is_loopback(host) || self.internal_hosts.iter().any(|name| name == host)
     }
@@ -253,6 +257,13 @@ mod tests {
 
     fn production_policy() -> TransportPolicy {
         TransportPolicy::new(true, false, false, None)
+    }
+
+    #[test]
+    fn release_quickstart_keeps_machine_secret_validation() {
+        assert!(TransportPolicy::new(true, true, false, None).requires_secret_validation());
+        assert!(production_policy().requires_secret_validation());
+        assert!(!TransportPolicy::new(false, true, false, None).requires_secret_validation());
     }
 
     #[test]

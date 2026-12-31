@@ -1,4 +1,6 @@
-use std::{env, fs::File, io::Read, path::PathBuf};
+#[cfg(not(unix))]
+use std::fs::File;
+use std::{env, io::Read, path::PathBuf};
 
 use thiserror::Error;
 use zeroize::Zeroizing;
@@ -13,6 +15,8 @@ pub enum SecretSourceError {
     FileAccess { name: String, path: PathBuf },
     #[error("secret {name} file {path} is not a regular file")]
     NotRegularFile { name: String, path: PathBuf },
+    #[error("secret {name} file {path} is empty")]
+    EmptyFile { name: String, path: PathBuf },
 }
 
 /// Resolve `NAME` or `NAME_FILE`, returning the secret in zeroizing memory.
@@ -27,7 +31,7 @@ pub fn resolve_secret_sources(
     value: Option<std::ffi::OsString>,
     file_path: Option<std::ffi::OsString>,
 ) -> Result<Option<Zeroizing<String>>, SecretSourceError> {
-    match (value.filter(|value| !value.is_empty()), file_path) {
+    match (value, file_path) {
         (Some(_), Some(_)) => Err(SecretSourceError::BothSet {
             name: name.to_owned(),
         }),
@@ -43,6 +47,19 @@ pub fn resolve_secret_sources(
 }
 
 fn read_secret_file(name: &str, path: PathBuf) -> Result<Zeroizing<String>, SecretSourceError> {
+    #[cfg(unix)]
+    let mut file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&path)
+    }
+    .map_err(|_| SecretSourceError::FileAccess {
+        name: name.to_owned(),
+        path: path.clone(),
+    })?;
+    #[cfg(not(unix))]
     let mut file = File::open(&path).map_err(|_| SecretSourceError::FileAccess {
         name: name.to_owned(),
         path: path.clone(),
@@ -72,7 +89,7 @@ fn read_secret_file(name: &str, path: PathBuf) -> Result<Zeroizing<String>, Secr
     file.read_to_string(&mut secret)
         .map_err(|_| SecretSourceError::FileAccess {
             name: name.to_owned(),
-            path,
+            path: path.clone(),
         })?;
     let trim_len = if secret.ends_with("\r\n") {
         2
@@ -83,6 +100,12 @@ fn read_secret_file(name: &str, path: PathBuf) -> Result<Zeroizing<String>, Secr
     };
     let length = secret.len() - trim_len;
     secret.truncate(length);
+    if secret.trim().is_empty() {
+        return Err(SecretSourceError::EmptyFile {
+            name: name.to_owned(),
+            path,
+        });
+    }
     Ok(secret)
 }
 
@@ -190,18 +213,14 @@ mod tests {
     }
 
     #[test]
-    fn empty_environment_placeholders_are_unset() {
-        assert!(resolve_secret_sources("TEST", Some("".into()), None)
-            .unwrap()
-            .is_none());
+    fn empty_environment_value_conflicts_with_file_source() {
         let file = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(file.path(), "from-file").unwrap();
         assert_eq!(
             resolve_secret_sources("TEST", Some("".into()), Some(file.path().into()))
-                .unwrap()
-                .as_deref()
-                .map(String::as_str),
-            Some("from-file")
+                .unwrap_err()
+                .to_string(),
+            "set either TEST or TEST_FILE, not both"
         );
     }
 
@@ -241,5 +260,28 @@ mod tests {
             read_secret_file("TEST", directory.path().join("missing")),
             Err(SecretSourceError::FileAccess { .. })
         ));
+    }
+
+    #[test]
+    fn rejects_empty_files_and_fifos_without_blocking() {
+        let directory = tempfile::tempdir().unwrap();
+        let empty = directory.path().join("empty");
+        std::fs::write(&empty, " \r\n").unwrap();
+        assert!(matches!(
+            read_secret_file("TEST", empty),
+            Err(SecretSourceError::EmptyFile { .. })
+        ));
+
+        #[cfg(unix)]
+        {
+            use std::{ffi::CString, os::unix::ffi::OsStrExt};
+            let fifo = directory.path().join("fifo");
+            let path = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+            assert!(matches!(
+                read_secret_file("TEST", fifo),
+                Err(SecretSourceError::NotRegularFile { .. })
+            ));
+        }
     }
 }

@@ -171,19 +171,23 @@ class SecretPolicyTests(unittest.TestCase):
     def test_direct_runtime_secret_reads_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for package in ("backend/server/src", "backend/crates/crypto/src"):
+            for package in ("backend/server/src", "backend/crates/storage/src"):
                 (root / package).mkdir(parents=True)
             (root / "backend/server/src/config.rs").write_text(
                 'let secret = std::env::var("JWT_SECRET");\n'
                 '#[cfg(test)]\nmod tests {\n let _ = std::env::var("METRICS_API_TOKEN");\n}\n',
                 encoding="utf-8",
             )
-            (root / "backend/crates/crypto/src/secret_source.rs").write_text(
-                'let secret = env::var("JWT_SECRET");\n', encoding="utf-8"
+            (root / "backend/crates/storage/src/object_store.rs").write_text(
+                'let secret = std::env::var_os(\n    "AWS_SECRET_ACCESS_KEY"\n);\n',
+                encoding="utf-8",
             )
             self.assertEqual(
                 policy.direct_secret_env_reads(root),
-                ["backend/server/src/config.rs:1: JWT_SECRET"],
+                [
+                    "backend/server/src/config.rs:1: JWT_SECRET",
+                    "backend/crates/storage/src/object_store.rs:1: AWS_SECRET_ACCESS_KEY",
+                ],
             )
 
     def test_real_rust_token_list_matches_when_available(self) -> None:

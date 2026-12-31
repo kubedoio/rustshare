@@ -152,11 +152,14 @@ impl ObjectStore {
             let access_key_id = std::env::var("AWS_ACCESS_KEY_ID").map_err(|_| {
                 anyhow::anyhow!("AWS_ACCESS_KEY_ID is required with AWS_SECRET_ACCESS_KEY")
             })?;
+            let session_token = rustshare_crypto::read_secret("AWS_SESSION_TOKEN")
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?
+                .map(|token| token.to_string());
             config_loader =
                 config_loader.credentials_provider(aws_sdk_s3::config::Credentials::new(
                     access_key_id,
                     secret_access_key,
-                    None,
+                    session_token,
                     None,
                     "rustshare-config",
                 ));

@@ -240,7 +240,7 @@ fn replacement_initiation_enabled(db: &AppState) -> bool {
         && db
             .chat_bridge_secret_key
             .as_deref()
-            .is_some_and(|key| nostr::Keys::parse(&key).is_ok())
+            .is_some_and(|key| nostr::Keys::parse(key).is_ok())
         && buzz_replacement_runtime_qualified()
 }
 

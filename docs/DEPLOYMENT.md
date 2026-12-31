@@ -132,18 +132,20 @@ Default accounts (when `PASSWORD_LOGIN_ENABLED=true`):
 
 For Compose deployments, `docker-compose.secrets.yml` shows Docker Compose
 `secrets:` mounted read-only and the corresponding `_FILE` variables. Create
-the referenced files with the required credentials on the host, restrict them
-to the deployment operator, and keep them outside source control. The example
+the referenced files with the required credentials on the host, keep them
+outside source control, and grant read access only to the non-root service
+identity inside each container. The example
 uses the PostgreSQL image's `POSTGRES_PASSWORD_FILE` support. For the backend,
 the `_FILE` variable contains a path inside the container (for example
 `/run/secrets/jwt_secret`); it is not the host path used by the Compose
 `secrets.<name>.file` setting. Compose resolves relative host paths from the
 project directory. Set a `*_SOURCE` variable to use a different host path.
 
-The overlay sets the corresponding environment values to empty strings and
-provides their `_FILE` paths, so plaintext values in `.env` or the shell are
-not passed into the backend. RustShare treats an empty placeholder as unset
-and rejects any other non-empty value set alongside its `_FILE` path.
+The overlay clears values from the base Compose files and provides their
+`_FILE` paths. Remove the corresponding normal secret variables from `.env`
+and unset them in the shell that runs Compose. Compose can pass either source
+through; if both reach the backend, startup fails. RustShare rejects an
+environment value alongside its `_FILE` path, including an empty value.
 `DATABASE_URL` still needs its normal
 connection-string configuration, and RustFS's own root credentials remain
 environment settings because the pinned RustFS image's `_FILE` support is not

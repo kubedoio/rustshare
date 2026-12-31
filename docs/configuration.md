@@ -282,9 +282,10 @@ RUST_LOG=error                   # Quiet: errors only
 
 ## Supplying secrets from files
 
-The server accepts a secret through either its normal environment variable or
-the corresponding `<VARIABLE>_FILE` path. Set exactly one non-empty form;
-empty environment placeholders are treated as unset. For example,
+The server accepts a secret through its normal environment variable or the
+corresponding `<VARIABLE>_FILE` path. Set exactly one source; an environment
+value and a file path cannot be set together, even when the value is empty.
+For example,
 `JWT_SECRET_FILE=/run/secrets/jwt_secret` makes the server read that mounted
 file during startup. The path is resolved inside the server container; a
 Compose host source path belongs in the secret definition, while Kubernetes
@@ -301,8 +302,9 @@ credentials and the backend `DATABASE_URL` still use their existing
 environment configuration in the Compose example.
 
 For `secretKeyRef`, supply the value under the normal variable name (such as
-`JWT_SECRET`). For a mounted secret, use the `_FILE` variable. Never set both;
-the server rejects ambiguous configuration. Keep mounted files readable by
+`JWT_SECRET`). For a mounted secret, use the `_FILE` variable. Do not set both
+the environment value and its file path; the server rejects ambiguous
+configuration. Keep mounted files readable by
 the service account and limit access to operators and the service.
 
 ## Generating Secrets

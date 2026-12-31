@@ -1,5 +1,9 @@
 use serde::Deserialize;
-use std::{collections::HashMap, ffi::OsString, time::Duration};
+use std::{
+    collections::HashMap,
+    ffi::{OsStr, OsString},
+    time::Duration,
+};
 
 pub mod transport;
 
@@ -775,29 +779,60 @@ impl AppConfig {
     }
 
     pub(crate) fn from_env_with_transport() -> Result<(Self, StartupTransport), Vec<String>> {
-        Self::from_iter_with_transport(std::env::vars(), transport::TransportPolicy::from_env())
+        Self::from_os_iter_with_transport(
+            std::env::vars_os(),
+            transport::TransportPolicy::from_env(),
+        )
     }
 
+    #[cfg(test)]
     fn from_iter_with_transport(
         vars: impl IntoIterator<Item = (String, String)>,
+        policy: transport::TransportPolicy,
+    ) -> Result<(Self, StartupTransport), Vec<String>> {
+        Self::from_os_iter_with_transport(
+            vars.into_iter()
+                .map(|(name, value)| (OsString::from(name), OsString::from(value))),
+            policy,
+        )
+    }
+
+    fn from_os_iter_with_transport(
+        vars: impl IntoIterator<Item = (OsString, OsString)>,
         mut policy: transport::TransportPolicy,
     ) -> Result<(Self, StartupTransport), Vec<String>> {
-        let mut vars: HashMap<String, String> = vars.into_iter().collect();
+        let mut vars: HashMap<OsString, OsString> = vars.into_iter().collect();
         let mut errors = Vec::new();
-        for name in crate::secret_config::SERVER_TOKENS
+        let secret_names: Vec<_> = crate::secret_config::SERVER_TOKENS
             .iter()
             .copied()
             .chain(std::iter::once("RUSTSHARE_SECRET_ENCRYPTION_KEY"))
-        {
+            .collect();
+        for key in vars.keys().filter_map(|key| key.to_str()) {
+            for name in &secret_names {
+                let file_name = format!("{name}_FILE");
+                for canonical in [*name, file_name.as_str()] {
+                    if key.eq_ignore_ascii_case(canonical) && key != canonical {
+                        errors.push(format!(
+                            "{canonical}: environment variable name must use uppercase spelling"
+                        ));
+                    }
+                }
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        for name in secret_names {
             let file_name = format!("{name}_FILE");
             let value = rustshare_crypto::resolve_secret_sources(
                 name,
-                vars.remove(name).map(OsString::from),
-                vars.remove(&file_name).map(OsString::from),
+                vars.remove(OsStr::new(name)),
+                vars.remove(OsStr::new(&file_name)),
             );
             match value {
                 Ok(Some(value)) => {
-                    vars.insert(name.to_owned(), value.to_string());
+                    vars.insert(OsString::from(name), OsString::from(value.as_str()));
                 }
                 Ok(None) => {}
                 Err(error) => errors.push(error.to_string()),
@@ -807,7 +842,21 @@ impl AppConfig {
             return Err(errors);
         }
 
-        let strict = transport::strict_startup_checks();
+        let vars: HashMap<String, String> = vars
+            .into_iter()
+            .map(|(name, value)| {
+                let name = name.into_string().map_err(|_| {
+                    "environment variable name contains non-Unicode data".to_string()
+                })?;
+                let value = value.into_string().map_err(|_| {
+                    format!("{name}: configuration value contains non-Unicode data")
+                })?;
+                Ok((name, value))
+            })
+            .collect::<Result<_, String>>()
+            .map_err(|error| vec![error])?;
+
+        let strict = policy.requires_secret_validation();
         let machine_errors = if strict {
             crate::secret_config::validate_machine_secrets_from(|name| vars.get(name).cloned())
         } else {
@@ -1014,7 +1063,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(jwt.path(), "test-jwt-secret-0123456789abcdef0123456789\n").unwrap();
-        std::fs::write(webhook.path(), "test-webhook-secret\r\n").unwrap();
+        std::fs::write(webhook.path(), "webhook-Secret-0123456789-abcdefghijk\r\n").unwrap();
         let vars = [
             (
                 "DATABASE_URL",
@@ -1044,7 +1093,10 @@ mod tests {
             config.jwt_secret,
             "test-jwt-secret-0123456789abcdef0123456789"
         );
-        assert_eq!(config.rustshare_chat_webhook_secret, "test-webhook-secret");
+        assert_eq!(
+            config.rustshare_chat_webhook_secret,
+            "webhook-Secret-0123456789-abcdefghijk"
+        );
     }
 
     #[test]
@@ -1054,10 +1106,10 @@ mod tests {
         let jwt = tempfile::NamedTempFile::new().unwrap();
         let webhook = tempfile::NamedTempFile::new().unwrap();
         let encryption = tempfile::NamedTempFile::new().unwrap();
-        std::fs::write(jwt.path(), "weak-file-secret").unwrap();
-        std::fs::write(webhook.path(), "fedcba9876543210fedcba9876543210").unwrap();
-        let mut key = [1u8; 32];
-        key[31] = 2;
+        let weak = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        std::fs::write(jwt.path(), weak).unwrap();
+        std::fs::write(webhook.path(), "webhook-Secret-0123456789-abcdefghijk").unwrap();
+        let key: [u8; 32] = std::array::from_fn(|index| index as u8);
         std::fs::write(
             encryption.path(),
             base64::engine::general_purpose::STANDARD.encode(key),
@@ -1088,17 +1140,59 @@ mod tests {
             Err(errors) => errors.join("\n"),
         };
         assert!(errors.contains("JWT_SECRET"), "{errors}");
-        assert!(!errors.contains("weak-file-secret"));
+        assert!(errors.contains("entropy screen"), "{errors}");
+        assert!(!errors.contains(weak));
+    }
+
+    #[test]
+    fn rejects_noncanonical_secret_environment_names() {
+        let errors = match AppConfig::from_iter_with_transport(
+            [(
+                "jwt_secret".to_owned(),
+                "test-jwt-secret-0123456789abcdef0123456789".to_owned(),
+            )],
+            transport::TransportPolicy::new(false, false, false, None),
+        ) {
+            Ok(_) => panic!("lowercase aliases must not bypass secret resolution"),
+            Err(errors) => errors.join("\n"),
+        };
+        assert!(errors.contains("JWT_SECRET"), "{errors}");
+        assert!(!errors.contains("test-jwt-secret"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_unicode_secret_values_fail_without_panicking_or_disclosing_value() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let errors = match AppConfig::from_os_iter_with_transport(
+            [(OsString::from("JWT_SECRET"), OsString::from_vec(vec![0xff]))],
+            transport::TransportPolicy::new(false, false, false, None),
+        ) {
+            Ok(_) => panic!("non-Unicode secret values must be rejected"),
+            Err(errors) => errors.join("\n"),
+        };
+        assert!(errors.contains("JWT_SECRET"), "{errors}");
+        assert!(errors.contains("non-Unicode"), "{errors}");
+        assert!(!errors.contains("�"));
     }
 
     #[test]
     fn startup_config_checks_all_backend_transport_endpoints() {
+        use base64::Engine as _;
+
+        let encryption_key_bytes: [u8; 32] = std::array::from_fn(|index| index as u8);
+        let encryption_key = base64::engine::general_purpose::STANDARD.encode(encryption_key_bytes);
         let config = |database, internal, public, app_origin, local_mode, opt_out| {
             AppConfig::from_iter_with_transport(
                 [
                     ("DATABASE_URL", database),
                     ("JWT_SECRET", "test-jwt-secret-0123456789abcdef0123456789"),
-                    ("RUSTSHARE_CHAT_WEBHOOK_SECRET", "test-webhook-secret"),
+                    (
+                        "RUSTSHARE_CHAT_WEBHOOK_SECRET",
+                        "test-webhook-secret-0123456789-abcdefghijk",
+                    ),
+                    ("RUSTSHARE_SECRET_ENCRYPTION_KEY", encryption_key.as_str()),
                     ("RUSTFS_ENDPOINT", internal),
                     ("RUSTFS_PUBLIC_ENDPOINT", public),
                     ("RUSTFS_REGION", "us-east-1"),
@@ -1141,15 +1235,15 @@ mod tests {
         .join("\n");
         assert!(errors.contains("RUSTFS_PUBLIC_ENDPOINT"));
 
-        assert!(config(
+        let result = config(
             "postgres://postgres/rustshare",
             "http://rustfs:9000",
             "http://localhost:9000",
             "http://localhost",
             true,
             false,
-        )
-        .is_ok());
+        );
+        assert!(result.is_ok(), "{:?}", result.err());
     }
 
     #[test]

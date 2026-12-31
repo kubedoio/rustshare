@@ -150,11 +150,14 @@ def direct_secret_env_reads(root: Path) -> list[str]:
     names = tuple(name for name, (kind, _) in SECRET_SPECS.items() if kind == "token") + (
         "RUSTSHARE_SECRET_ENCRYPTION_KEY",
     )
-    pattern = re.compile(
-        r"(?:std::)?env::var(?:_os)?\s*\(\s*\"(" + "|".join(map(re.escape, names)) + r")\""
-    )
     findings: list[str] = []
-    for source_root in (root / "backend/server/src", root / "backend/crates/crypto/src"):
+    pattern = re.compile(
+        r"(?:std\s*::\s*)?env\s*::\s*var(?:_os)?\s*\(\s*\"("
+        + "|".join(map(re.escape, names))
+        + r")\"",
+        re.S,
+    )
+    for source_root in (root / "backend/server/src", root / "backend/crates"):
         for path in source_root.rglob("*.rs"):
             if path.name == "secret_source.rs" or "tests" in path.parts:
                 continue
@@ -162,9 +165,10 @@ def direct_secret_env_reads(root: Path) -> list[str]:
             # Unit tests may inspect environment restoration; they do not form
             # a runtime secret-loading path.
             source = re.split(r"\n#\[cfg\(test\)\]\s*mod tests\s*\{", source, maxsplit=1)[0]
-            for line_number, line in enumerate(source.splitlines(), 1):
-                match = pattern.search(line)
-                if match:
+            for match in pattern.finditer(source):
+                line_number = source.count("\n", 0, match.start()) + 1
+                line = source.splitlines()[line_number - 1].lstrip()
+                if not line.startswith(("//", "/*", "*")):
                     findings.append(f"{path.relative_to(root)}:{line_number}: {match.group(1)}")
     return findings
 

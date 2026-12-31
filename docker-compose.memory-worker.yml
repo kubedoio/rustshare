@@ -12,7 +12,7 @@ services:
       RUSTSHARE_MEMORY_EXECUTION_MODE: external
       # Required by the backend at startup; docker-compose.secrets.yml can
       # supply the same credential through a mounted file instead.
-      RUSTSHARE_MEMORY_WORKER_SECRET: ${RUSTSHARE_MEMORY_WORKER_SECRET:-}
+      RUSTSHARE_MEMORY_WORKER_SECRET:
 
   memory-worker:
     profiles: [memory-worker]
