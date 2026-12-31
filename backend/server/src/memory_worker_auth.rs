@@ -46,7 +46,7 @@ pub enum MemoryWorkerAuthError {
 impl MemoryWorkerRequestAuth {
     /// Creates request authentication from a secret of at least 32 characters.
     pub fn new(secret: &str) -> Result<Self, MemoryWorkerAuthError> {
-        if secret.chars().count() < MIN_SECRET_CHARS {
+        if secret.trim().chars().count() < MIN_SECRET_CHARS {
             return Err(MemoryWorkerAuthError::WeakSecret);
         }
         Ok(Self {
@@ -221,6 +221,10 @@ mod tests {
     fn secret_must_contain_at_least_32_characters() {
         assert!(matches!(
             MemoryWorkerRequestAuth::new("x".repeat(31).as_str()),
+            Err(MemoryWorkerAuthError::WeakSecret)
+        ));
+        assert!(matches!(
+            MemoryWorkerRequestAuth::new(" ".repeat(MIN_SECRET_CHARS).as_str()),
             Err(MemoryWorkerAuthError::WeakSecret)
         ));
         assert!(MemoryWorkerRequestAuth::new(TEST_SECRET).is_ok());

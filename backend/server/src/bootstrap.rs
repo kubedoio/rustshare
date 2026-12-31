@@ -706,9 +706,12 @@ pub async fn init_app() -> Result<AppState> {
     let memory_worker_auth = config
         .memory_worker_secret
         .as_ref()
+        .filter(|secret| !secret.trim().is_empty())
         .map(|secret| crate::memory_worker_auth::MemoryWorkerRequestAuth::new(secret.as_str()))
         .transpose()
         .map_err(|error| anyhow::anyhow!("external Memory worker auth is invalid: {error}"))?;
+    let admin_password_secret = rustshare_crypto::read_secret("RUSTSHARE_ADMIN_PASSWORD")
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
 
     init_tracing(&config.log_format);
     transport.policy.warn_if_opted_out();
@@ -967,8 +970,8 @@ pub async fn init_app() -> Result<AppState> {
         let admin_username = std::env::var("RUSTSHARE_ADMIN_USERNAME")?;
         let admin_email = std::env::var("RUSTSHARE_ADMIN_EMAIL")?;
 
-        let admin_password = rustshare_crypto::read_secret("RUSTSHARE_ADMIN_PASSWORD")
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?
+        let admin_password = admin_password_secret
+            .as_ref()
             .map(|value| value.to_string());
         let (admin_password, is_user_provided_password) = resolve_admin_password(admin_password);
 

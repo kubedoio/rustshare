@@ -110,7 +110,6 @@ impl fmt::Debug for OidcWebRuntimeConfig {
 pub struct MobileOidcRuntimeConfig {
     pub issuer_url: String,
     pub client_id: String,
-    pub client_secret: Option<String>,
     pub allowed_redirect_uris: Vec<String>,
     pub scopes: Vec<String>,
 }
@@ -121,10 +120,6 @@ impl fmt::Debug for MobileOidcRuntimeConfig {
             .debug_struct("MobileOidcRuntimeConfig")
             .field("issuer_url", &self.issuer_url)
             .field("client_id", &self.client_id)
-            .field(
-                "client_secret",
-                &self.client_secret.as_ref().map(|_| "[REDACTED]"),
-            )
             .field("allowed_redirect_uris", &self.allowed_redirect_uris)
             .field("scopes", &self.scopes)
             .finish()
@@ -230,16 +225,12 @@ impl OidcRuntimeSettings {
         })
     }
 
-    pub fn mobile_config(
-        &self,
-        mobile_client_secret: Option<&str>,
-    ) -> Option<MobileOidcRuntimeConfig> {
+    pub fn mobile_config(&self) -> Option<MobileOidcRuntimeConfig> {
         let issuer_url = self
             .issuer_url
             .clone()
             .or_else(|| non_empty_env("OIDC_ISSUER_URL"))?;
         let client_id = non_empty_env("OIDC_MOBILE_CLIENT_ID")?;
-        let client_secret = trim_to_option(mobile_client_secret.map(str::to_owned));
         let allowed_redirect_uris = mobile_redirect_uris_from_env();
 
         if allowed_redirect_uris.is_empty() {
@@ -255,7 +246,6 @@ impl OidcRuntimeSettings {
         Some(MobileOidcRuntimeConfig {
             issuer_url,
             client_id,
-            client_secret,
             allowed_redirect_uris,
             scopes,
         })
@@ -577,18 +567,14 @@ mod tests {
         let mobile = MobileOidcRuntimeConfig {
             issuer_url: "https://issuer.example.com".to_string(),
             client_id: "mobile-client".to_string(),
-            client_secret: Some(sentinel.to_string()),
             allowed_redirect_uris: vec!["elembra://callback".to_string()],
             scopes: default_scopes(),
         };
-        for debug in [
-            format!("{settings:?}"),
-            format!("{web:?}"),
-            format!("{mobile:?}"),
-        ] {
+        for debug in [format!("{settings:?}"), format!("{web:?}")] {
             assert!(debug.contains("[REDACTED]"));
             assert!(!debug.contains(sentinel));
         }
+        assert!(!format!("{mobile:?}").contains(sentinel));
     }
 
     #[test]

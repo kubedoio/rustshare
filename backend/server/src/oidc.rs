@@ -98,12 +98,7 @@ pub async fn auth_config(
         .await
         .map_err(|_| internal_oidc_error(StatusCode::BAD_GATEWAY, "runtime_settings"))?;
     let web_oidc = oidc_settings.web_login_config();
-    let mobile_oidc = oidc_settings.mobile_config(
-        state
-            .oidc_mobile_client_secret
-            .as_ref()
-            .map(|secret| secret.as_str()),
-    );
+    let mobile_oidc = oidc_settings.mobile_config();
 
     Ok(Json(AuthConfigResponse {
         password_login_enabled: password_login_enabled(),
@@ -176,19 +171,12 @@ pub async fn mobile_oidc_authorize(
     let settings = load_oidc_runtime_settings(&state)
         .await
         .map_err(|_| internal_oidc_error(StatusCode::BAD_GATEWAY, "runtime_settings"))?;
-    let config = settings
-        .mobile_config(
-            state
-                .oidc_mobile_client_secret
-                .as_ref()
-                .map(|secret| secret.as_str()),
+    let config = settings.mobile_config().ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            "Mobile OIDC is not configured".to_string(),
         )
-        .ok_or_else(|| {
-            (
-                StatusCode::NOT_FOUND,
-                "Mobile OIDC is not configured".to_string(),
-            )
-        })?;
+    })?;
     validate_mobile_oidc_request(
         &config,
         &req.redirect_uri,
@@ -212,19 +200,12 @@ pub async fn mobile_oidc_exchange(
     let settings = load_oidc_runtime_settings(&state)
         .await
         .map_err(|_| internal_oidc_error(StatusCode::BAD_GATEWAY, "runtime_settings"))?;
-    let config = settings
-        .mobile_config(
-            state
-                .oidc_mobile_client_secret
-                .as_ref()
-                .map(|secret| secret.as_str()),
+    let config = settings.mobile_config().ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            "Mobile OIDC is not configured".to_string(),
         )
-        .ok_or_else(|| {
-            (
-                StatusCode::NOT_FOUND,
-                "Mobile OIDC is not configured".to_string(),
-            )
-        })?;
+    })?;
     validate_mobile_oidc_exchange_request(&config, &req)?;
 
     let provider_metadata = load_provider_metadata(&state, &config.issuer_url)
@@ -235,7 +216,10 @@ pub async fn mobile_oidc_exchange(
     let client = CoreClient::from_provider_metadata(
         provider_metadata,
         ClientId::new(config.client_id.clone()),
-        config.client_secret.clone().map(ClientSecret::new),
+        state
+            .oidc_mobile_client_secret
+            .as_ref()
+            .map(|secret| ClientSecret::new(secret.as_str().to_owned())),
     )
     .set_redirect_uri(RedirectUrl::new(req.redirect_uri.clone()).map_err(|_| {
         internal_oidc_error(StatusCode::BAD_REQUEST, "mobile_redirect_uri_validation")
