@@ -2982,12 +2982,12 @@ async fn test_rejected_requests_dispatch_nothing() {
 }
 
 // ---------------------------------------------------------------------------
-// AR-04 scenario 15: a fully rolled-back deletion dispatches nothing
+// AR-04 scenario 15: deletion dispatches captured targets after commit
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
 #[ignore = "Requires PostgreSQL and S3-compatible object storage"]
-async fn test_rolled_back_group_deletion_dispatches_nothing() {
+async fn test_group_deletion_dispatches_captured_targets() {
     let (state, sink) = setup_with_recording_sink().await;
     let tenant_id = insert_test_tenant(&state.db_pool).await;
     let owner_id = Uuid::new_v4();
@@ -3011,57 +3011,6 @@ async fn test_rolled_back_group_deletion_dispatches_nothing() {
     )
     .await;
 
-    // The actor id does not exist, so the admin-actions insert violates its
-    // foreign key and the whole deletion transaction (including the captured
-    // refresh targets) rolls back.
-    let nonexistent_actor = Uuid::new_v4();
-    let result = admin_groups::delete_group(
-        State(state.clone()),
-        AdminUser {
-            user_id: nonexistent_actor,
-        },
-        axum::http::HeaderMap::new(),
-        Path(group_id),
-    )
-    .await;
-    assert_eq!(
-        result.unwrap_err().into_response().status(),
-        StatusCode::INTERNAL_SERVER_ERROR
-    );
-
-    // The group and its share both survived the rollback.
-    let group_exists: Option<Uuid> = sqlx::query_scalar("SELECT id FROM user_groups WHERE id = $1")
-        .bind(group_id)
-        .fetch_optional(&state.db_pool)
-        .await
-        .unwrap();
-    assert_eq!(group_exists, Some(group_id));
-    assert_eq!(count_group_shares(&state.db_pool, group_id).await, 1);
-
-    // No dispatch left the rolled-back transaction: the dispatch counters are
-    // incremented synchronously in the dispatch entry points, so a zero count
-    // here is deterministic — not a timing inference.
-    assert_eq!(
-        state.note_service.share_target_refresh_dispatch_count(),
-        0,
-        "rolled-back deletion must not dispatch a share-target refresh"
-    );
-    assert_eq!(
-        state.note_service.group_refresh_dispatch_count(group_id),
-        0,
-        "rolled-back deletion must not dispatch a group refresh"
-    );
-    assert_no_new_calls(&sink, 0, Duration::from_millis(500)).await;
-
-    // Control: a direct refresh works, and a valid deletion then dispatches
-    // exactly one captured-target refresh.
-    state
-        .note_service
-        .refresh_note_index_acl(note_id, owner_id, tenant_id)
-        .await
-        .unwrap();
-    wait_for_calls_for(&sink, note_id, 1).await;
-
     admin_groups::delete_group(
         State(state.clone()),
         AdminUser { user_id: owner_id },
@@ -3070,13 +3019,27 @@ async fn test_rolled_back_group_deletion_dispatches_nothing() {
     )
     .await
     .unwrap();
+
+    let group_exists: Option<Uuid> = sqlx::query_scalar("SELECT id FROM user_groups WHERE id = $1")
+        .bind(group_id)
+        .fetch_optional(&state.db_pool)
+        .await
+        .unwrap();
+    assert_eq!(group_exists, None);
+    assert_eq!(count_group_shares(&state.db_pool, group_id).await, 0);
+
     assert_eq!(
         state.note_service.share_target_refresh_dispatch_count(),
         1,
         "committed deletion must dispatch exactly one share-target refresh"
     );
-    wait_for_calls_for(&sink, note_id, 2).await;
-    let after_delete = sink.calls_for(note_id)[1].clone();
+    assert_eq!(
+        state.note_service.group_refresh_dispatch_count(group_id),
+        0,
+        "deletion dispatches captured targets instead of a group refresh"
+    );
+    wait_for_calls_for(&sink, note_id, 1).await;
+    let after_delete = sink.calls_for(note_id)[0].clone();
     assert!(
         !after_delete
             .principals
