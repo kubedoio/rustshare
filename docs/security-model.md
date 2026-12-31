@@ -37,6 +37,7 @@ The registry below tracks the security statements in this model, the deployment 
 | AUTH-SESSION-REVOCATION | Session revocation behavior | being-hardened | — |
 | AUTH-CSRF-MUTATIONS | Cookie-authenticated mutation CSRF behavior | being-hardened | — |
 | AUTH-BEARER-TOKENS | Bearer token behavior | being-hardened | — |
+| AUTH-JWT-TOKEN-KINDS | JWT token-kind separation and validation | being-hardened | [backend/crates/auth/src/jwt/tests.rs::user_access_token_rejected_by_share_validator](../backend/crates/auth/src/jwt/tests.rs), [backend/server/tests/admin_user_read_auth.rs::wrong_jwt_kinds_are_rejected_by_both_http_endpoint_families](../backend/server/tests/admin_user_read_auth.rs) |
 | AUTH-OIDC-FLOW | OIDC flow support | being-hardened | — |
 | AUTH-OIDC-PROVIDER-VALIDATION | OIDC provider validation status | being-hardened | — |
 | AUTHZ-PERMISSION-MODEL | Permission model levels | being-hardened | — |
@@ -167,6 +168,12 @@ The registry below tracks the security statements in this model, the deployment 
 Session mechanisms, settings, and route behavior are tracked individually in the claims registry. Consult each status before treating a control as verified.
 
 ### Bearer Tokens (API / Mobile / Desktop)
+
+User access JWTs and public-share session JWTs use separate claim types, audiences, JOSE `typ` values, and HS256 keys derived from `JWT_SECRET` with HKDF-SHA256. `RUSTSHARE_JWT_ACTIVE_KID` selects the signing key ID; `RUSTSHARE_JWT_ACCEPTED_KIDS` keeps verification-only IDs available during rotation. Every typed decode pins HS256 and validates issuer, kind-specific audience, expiry, issue time, and lifetime. The server is the only JWT verifier in the current architecture, so HS256 is retained; EdDSA can be reconsidered if a non-server verifier is introduced.
+
+Pre-kind user JWTs are accepted only until a persisted cutoff. By default, the database records the time of the first successful server initialization after the migration and the configured user-token lifetime. Applying migrations before rollout does not start the compatibility window. Restarts and lifetime increases or override removal cannot extend the cutoff; lowering the configured lifetime may shorten it. `RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL` is an explicit RFC3339 override, and a shorter override is persisted. Legacy share-session JWTs are not accepted; share users can reopen the link and re-enter its password. Successful legacy acceptance increments `jwt_legacy_user_acceptances_total` without labels or token content.
+
+Changing a key ID with the same root secret supports a controlled key rollover: keep the old ID in the accepted list until its tokens expire. Changing `JWT_SECRET` invalidates tokens signed under the old root. Rolling back to a server version before typed token support invalidates tokens issued by the new version.
 
 Bearer-token behavior and client flows are tracked in the claims registry; unverified entries remain under hardening.
 

@@ -24,13 +24,15 @@ use crate::services::permission_resolver::Resource;
 use crate::services::permission_resolver::ResourcePermissionChecker;
 use crate::services::ShareError;
 
-/// Trait for JWT operations needed by ShareService.
-///
-/// This trait abstracts JWT token generation to allow for testing without direct auth dependency.
-#[allow(async_fn_in_trait)]
+pub const SHARE_SESSION_TTL: chrono::Duration = chrono::Duration::hours(1);
+
+/// Issue a session for a validated share without depending on the auth crate.
 pub trait JwtOps: Send + Sync {
-    /// Encode custom claims into a JWT token
-    fn encode_custom_claims<T: serde::Serialize>(&self, claims: &T) -> Result<String, String>;
+    fn issue_share_session(
+        &self,
+        share: &Share,
+        issued_at: DateTime<Utc>,
+    ) -> Result<String, String>;
 }
 
 /// Trait for event store operations needed by ShareService.
@@ -624,27 +626,12 @@ impl<E: EventStoreOps, M: MetadataStoreOps, J: JwtOps, N: ShareNotificationRepo>
             .await
             .map_err(|e| ShareError::Database(e.to_string()))?;
 
-        let claims = serde_json::json!({
-            "sub": format!("share:{}", share.id),
-            "session_id": uuid::Uuid::new_v4(),
-            "share_id": share.id,
-            "file_id": share.file_id,
-            "folder_id": share.folder_id,
-            "permissions": share.permissions,
-            "upload_only": share.upload_only,
-            "tenant_id": share.tenant_id,
-            "iat": Utc::now().timestamp(),
-            "exp": (Utc::now() + chrono::Duration::hours(1)).timestamp(),
-        });
-
-        // Encode JWT
+        let issued_at = Utc::now();
         let token = self
             .jwt_manager
-            .encode_custom_claims(&claims)
+            .issue_share_session(&share, issued_at)
             .map_err(ShareError::Jwt)?;
-
-        // Calculate expiration time
-        let expires_at = Utc::now() + chrono::Duration::hours(1);
+        let expires_at = issued_at + SHARE_SESSION_TTL;
 
         Ok(ShareSession {
             token,
@@ -2207,7 +2194,11 @@ mod tests {
     struct MockJwtManager;
 
     impl JwtOps for MockJwtManager {
-        fn encode_custom_claims<T: serde::Serialize>(&self, _claims: &T) -> Result<String, String> {
+        fn issue_share_session(
+            &self,
+            _share: &Share,
+            _issued_at: DateTime<Utc>,
+        ) -> Result<String, String> {
             Ok("test_jwt_token_12345".to_string())
         }
     }
@@ -2644,6 +2635,7 @@ mod tests {
 
         let share_token = share.share_token.clone().unwrap();
 
+        let before = Utc::now();
         // Validate share and create session
         let session = service
             .validate_and_create_session(&share_token, None, Some(tenant_id))
@@ -2655,6 +2647,9 @@ mod tests {
         assert_eq!(session.file_id, Some(file_id));
         assert_eq!(session.permissions, SharePermissions::View);
         assert!(!session.token.is_empty());
+
+        assert!(session.expires_at >= before + chrono::Duration::hours(1));
+        assert!(session.expires_at <= Utc::now() + chrono::Duration::hours(1));
 
         // Verify access count was incremented
         let updated_share = metadata_store

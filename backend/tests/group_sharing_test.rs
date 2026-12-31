@@ -35,7 +35,11 @@ async fn test_pool() -> PgPool {
 struct MockJwtManager;
 
 impl JwtOps for MockJwtManager {
-    fn encode_custom_claims<T: serde::Serialize>(&self, _claims: &T) -> Result<String, String> {
+    fn issue_share_session(
+        &self,
+        _share: &Share,
+        _issued_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<String, String> {
         Ok("test_jwt_token".to_string())
     }
 }

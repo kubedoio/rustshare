@@ -239,7 +239,10 @@ async fn check_auth_health(state: &AppState) -> ComponentHealth {
                 .jwt_manager
                 .generate(Uuid::nil(), "readiness@rustshare.local", Uuid::nil());
         match token {
-            Ok(t) => state.jwt_manager.validate(&t).is_ok(),
+            Ok(t) => state
+                .jwt_manager
+                .verify::<rustshare_auth::Claims>(&t)
+                .is_ok(),
             Err(_) => false,
         }
     };

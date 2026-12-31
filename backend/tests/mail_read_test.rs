@@ -56,12 +56,15 @@ async fn setup_test_env() -> AppState {
         .with_blob_lock_pool(pool.clone()),
     );
 
-    let jwt_manager = Arc::new(rustshare_auth::JwtManager::new(
-        "test_secret_key_at_least_32_chars_long_for_security".to_string(),
-        "rustshare",
-        "rustshare-api",
-        24,
-    ));
+    let jwt_manager = Arc::new(
+        rustshare_auth::JwtManager::new(
+            "test_secret_key_at_least_32_chars_long_for_security".to_string(),
+            "rustshare",
+            "rustshare-api",
+            24,
+        )
+        .expect("test JWT manager"),
+    );
 
     let permission_resolver =
         Arc::new(rustshare_core::services::PermissionResolver::new(Arc::new(

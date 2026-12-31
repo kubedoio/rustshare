@@ -1060,6 +1060,13 @@ mod tests {
 
     #[test]
     fn test_share_session_must_match_requested_share() {
+        let jwt_manager = rustshare_auth::JwtManager::new(
+            "test_share_session_secret_at_least_32_chars",
+            "rustshare",
+            "rustshare-api",
+            24,
+        )
+        .expect("test JWT manager");
         let owner_id = Uuid::new_v4();
         let tenant_id = Uuid::new_v4();
         let share = rustshare_core::domain::Share::new(
@@ -1077,7 +1084,7 @@ mod tests {
             share.folder_id,
             SharePermissions::View,
             tenant_id,
-            60,
+            jwt_manager.registered(rustshare_auth::TokenKind::ShareSession),
         );
 
         assert!(ensure_share_session_matches(&share, &claims).is_ok());
