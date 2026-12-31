@@ -5249,10 +5249,6 @@ mod link_tests {
             .bind(message_id)
             .execute(pool)
             .await;
-        let _ = sqlx::query("DELETE FROM events WHERE aggregate_id = $1")
-            .bind(message_id)
-            .execute(pool)
-            .await;
         let _ = sqlx::query("DELETE FROM mail_messages WHERE id = $1")
             .bind(message_id)
             .execute(pool)

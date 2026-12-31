@@ -69,11 +69,6 @@ async fn create_test_admin(pool: &sqlx::PgPool, suffix: &str) -> Uuid {
 
 async fn cleanup(pool: &sqlx::PgPool, user_ids: &[Uuid]) {
     for id in user_ids {
-        sqlx::query("DELETE FROM admin_actions WHERE actor_id = $1 OR target_id = $1")
-            .bind(id)
-            .execute(pool)
-            .await
-            .ok();
         sqlx::query("DELETE FROM users WHERE id = $1")
             .bind(id)
             .execute(pool)
@@ -273,12 +268,7 @@ async fn test_oidc_config_update_stores_encrypted_secret() {
         "admin_actions must have at least 1 config.oidc_updated row"
     );
 
-    // Cleanup
-    sqlx::query("DELETE FROM admin_actions WHERE actor_id = $1")
-        .bind(actor_id)
-        .execute(&pool)
-        .await
-        .ok();
+    // Audit rows intentionally survive test cleanup with historical IDs.
     reset_oidc_config(&pool).await.expect("reset oidc_config");
     cleanup(&pool, &[actor_id]).await;
 }
@@ -347,12 +337,6 @@ async fn test_oidc_config_update() {
         "Expected at least 1 config.oidc_updated admin_actions row"
     );
 
-    // Cleanup
-    sqlx::query("DELETE FROM admin_actions WHERE actor_id = $1")
-        .bind(actor_id)
-        .execute(&pool)
-        .await
-        .ok();
     reset_oidc_config(&pool).await.expect("reset oidc_config");
     cleanup(&pool, &[actor_id]).await;
 }
@@ -689,7 +673,6 @@ async fn oidc_config_update_rolls_back_when_audit_insert_fails() -> TestResult<(
         format!("DROP TRIGGER IF EXISTS {trigger_name} ON admin_actions"),
         format!("DROP FUNCTION IF EXISTS {function_name}()"),
         format!("DROP SEQUENCE IF EXISTS {sequence_name}"),
-        format!("DELETE FROM admin_actions WHERE actor_id = '{actor_id}'"),
         format!(
             "UPDATE oidc_config SET enabled = false, provider_name = NULL,
              client_id = NULL, client_secret_enc = NULL, issuer_url = NULL,

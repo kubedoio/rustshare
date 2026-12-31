@@ -180,6 +180,10 @@ name = "admin_audit_test"
 path = "../tests/admin_audit_test.rs"
 
 [[test]]
+name = "audit_append_only_test"
+path = "../tests/audit_append_only_test.rs"
+
+[[test]]
 name = "admin_audit_redaction_test"
 path = "../tests/admin_audit_redaction_test.rs"
 

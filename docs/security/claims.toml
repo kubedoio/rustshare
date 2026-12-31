@@ -494,6 +494,14 @@ evidence = []
 last_reviewed = "2026-12-27"
 
 [[claim]]
+id = "AUDIT-APPEND-ONLY-STORAGE"
+doc = "security-model.md#log-locations"
+claim = "Database-enforced append-only audit storage and self-auditing retention"
+status = "being-hardened"
+evidence = ['backend/tests/audit_append_only_test.rs::audit_rows_are_append_only_and_purge_is_self_audited']
+last_reviewed = "2026-12-30"
+
+[[claim]]
 id = "DEPLOY-TLS-TERMINATION"
 doc = "DEPLOYMENT.md#required-external-tls-termination"
 claim = "External TLS termination guidance"
@@ -554,7 +562,7 @@ id = "CONFIG-PROXY"
 doc = "configuration.md#server"
 claim = "Trusted proxy configuration"
 status = "verified"
-evidence = ['backend/server/src/middleware/client_ip.rs::untrusted_peer_ignores_forwarded_headers', 'backend/server/src/middleware/client_ip.rs::trusted_proxy_chain_is_skipped']
+evidence = ['backend/server/src/middleware/client_ip.rs::parse_accepts_comma_separated_bare_ips_and_cidrs', 'backend/server/src/middleware/client_ip.rs::parse_rejects_invalid_entries', 'backend/server/src/middleware/client_ip.rs::parse_rejects_ipv4_default_route', 'backend/server/src/middleware/client_ip.rs::parse_rejects_ipv6_default_route', 'backend/server/src/middleware/client_ip.rs::untrusted_peer_ignores_forwarded_headers', 'backend/server/src/middleware/client_ip.rs::trusted_proxy_chain_is_skipped']
 last_reviewed = "2026-12-27"
 
 [[claim]]

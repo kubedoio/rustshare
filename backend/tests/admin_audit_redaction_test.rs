@@ -571,6 +571,19 @@ async fn unified_admin_audit_enforces_admin_access_redacts_private_data_and_boun
         )?;
 
         let mut tx = pool.begin().await?;
+        let missing_actor = Uuid::new_v4();
+        let failure_fn = format!("audit_insert_failure_{suffix}");
+        let failure_trigger = format!("audit_insert_failure_trigger_{suffix}");
+        sqlx::query(&format!(
+            "CREATE FUNCTION public.{failure_fn}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action_type = 'group.created' AND NEW.actor_id = '{missing_actor}' THEN RAISE EXCEPTION 'injected audit insert failure'; END IF; RETURN NEW; END $$"
+        ))
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(&format!(
+            "CREATE TRIGGER {failure_trigger} BEFORE INSERT ON public.admin_actions FOR EACH ROW EXECUTE FUNCTION public.{failure_fn}()"
+        ))
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("INSERT INTO user_groups (id, name, created_by, tenant_id) VALUES ($1, $2, $3, $4)")
             .bind(rollback_group_id)
             .bind(format!("audit_rollback_{suffix}"))
@@ -578,7 +591,6 @@ async fn unified_admin_audit_enforces_admin_access_redacts_private_data_and_boun
             .bind(tenant_id)
             .execute(&mut *tx)
             .await?;
-        let missing_actor = Uuid::new_v4();
         let failed_audit = sqlx::query(
             "INSERT INTO admin_actions (tenant_id, actor_id, actor_principal_id, action_type)
              VALUES ($1, $2, $2, 'group.created')",
@@ -587,7 +599,7 @@ async fn unified_admin_audit_enforces_admin_access_redacts_private_data_and_boun
         .bind(missing_actor)
         .execute(&mut *tx)
         .await;
-        require_test(failed_audit.is_err(), "invalid actor must make mandatory audit insert fail")?;
+        require_test(failed_audit.is_err(), "injected audit failure must abort the mutation")?;
         tx.rollback().await?;
         let rolled_back_group: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_groups WHERE id = $1)")
             .bind(rollback_group_id)
@@ -794,36 +806,9 @@ async fn unified_admin_audit_enforces_admin_access_redacts_private_data_and_boun
 
     let mut cleanup_error = None;
     for (statement, id) in [
-        (
-            "DELETE FROM share_access_log WHERE id = $1",
-            share_access_id,
-        ),
         ("DELETE FROM shares WHERE id = $1", share_id),
         ("DELETE FROM files WHERE id = $1", file_id),
-        (
-            "DELETE FROM admin_actions WHERE id = $1",
-            template_action_id,
-        ),
-        ("DELETE FROM admin_actions WHERE id = $1", admin_action_id),
-        ("DELETE FROM admin_actions WHERE id = $1", scoped_action_id),
-        ("DELETE FROM admin_actions WHERE id = $1", foreign_action_id),
-        (
-            "DELETE FROM admin_actions WHERE id = $1",
-            nil_tenant_action_id,
-        ),
         ("DELETE FROM user_groups WHERE id = $1", rollback_group_id),
-        (
-            "DELETE FROM user_security_events WHERE id = $1",
-            security_event_id,
-        ),
-        (
-            "DELETE FROM user_security_events WHERE id = $1",
-            session_revoked_event_id,
-        ),
-        (
-            "DELETE FROM user_security_events WHERE id = $1",
-            other_user_security_event_id,
-        ),
         (
             "DELETE FROM user_sessions WHERE id = $1",
             disabled_admin_session_id,

@@ -119,27 +119,8 @@ async fn create_test_share_access_log(
 
 async fn cleanup(pool: &sqlx::PgPool, user_ids: &[Uuid]) {
     for id in user_ids {
-        sqlx::query("DELETE FROM share_access_log WHERE share_id IN (SELECT id FROM shares WHERE created_by = $1)")
-            .bind(id)
-            .execute(pool)
-            .await
-            .ok();
+        // Audit rows intentionally survive test cleanup with historical IDs.
         sqlx::query("DELETE FROM shares WHERE created_by = $1")
-            .bind(id)
-            .execute(pool)
-            .await
-            .ok();
-        sqlx::query("DELETE FROM events WHERE user_id = $1")
-            .bind(id)
-            .execute(pool)
-            .await
-            .ok();
-        sqlx::query("DELETE FROM user_security_events WHERE user_id = $1")
-            .bind(id)
-            .execute(pool)
-            .await
-            .ok();
-        sqlx::query("DELETE FROM admin_actions WHERE actor_id = $1 OR target_id = $1")
             .bind(id)
             .execute(pool)
             .await

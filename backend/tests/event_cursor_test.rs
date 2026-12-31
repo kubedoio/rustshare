@@ -24,11 +24,7 @@ async fn test_pool() -> PgPool {
 }
 
 async fn cleanup(pool: &PgPool, user_id: Uuid) {
-    sqlx::query("DELETE FROM events WHERE user_id = $1")
-        .bind(user_id)
-        .execute(pool)
-        .await
-        .ok();
+    // Event-store rows are append-only and retain their historical user ID.
     sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(user_id)
         .execute(pool)

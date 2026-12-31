@@ -458,6 +458,60 @@ them with `scripts/pre-flight.sh` or manually with `openssl rand -base64 32`.
 | `RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_ID` | — | Microsoft/Outlook OAuth client ID. Both Microsoft credentials must be set for the connect button to work; empty/absent disables the provider (connect returns 503, not a startup error). |
 | `RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET` | — | Microsoft/Outlook OAuth client secret |
 
+### PostgreSQL audit roles
+
+The audit append-only migration creates the `rustshare_audit_maintainer`
+`NOLOGIN` role and the `audit_maintenance` schema. The role owns the purge
+function and receives only the table rights that function needs. The migration
+must run as a PostgreSQL superuser because it creates a restricted owner role
+and transfers schema and function ownership. PostgreSQL roles are cluster-wide,
+so this role can own the maintenance functions in multiple databases on the
+same cluster. Migration reuses it only when its role comment, restricted
+attributes, and lack of memberships match the expected migration provenance;
+an unrelated or altered role with the same name is rejected.
+The default Compose setup remains
+compatible because its `DATABASE_URL` role is the PostgreSQL superuser.
+
+When migrations run as a separate operator, grant the non-owner runtime role
+only the audit reads, appends, sequence access, and purge execution it needs
+(replace `rustshare_app` with its role name):
+
+```sql
+REVOKE UPDATE, DELETE, TRUNCATE ON public.admin_actions, public.user_security_events, public.share_access_log, public.events FROM rustshare_app;
+GRANT USAGE ON SCHEMA public, audit_maintenance TO rustshare_app;
+GRANT SELECT, INSERT ON public.admin_actions, public.user_security_events, public.share_access_log, public.events TO rustshare_app;
+GRANT USAGE, SELECT ON SEQUENCE public.events_id_seq TO rustshare_app;
+GRANT EXECUTE ON FUNCTION audit_maintenance.purge_audit_before(regclass, timestamptz, text) TO rustshare_app;
+```
+
+Do not grant the maintenance role to the runtime account. Database owners and
+superusers retain implicit DDL authority and can alter or remove triggers. For
+that reason, deployments where the application role owns the audit tables do
+not protect against that role changing the schema; move runtime access to a
+non-owner role and keep schema ownership with an operator role as part of the
+role separation work tracked by #801. The production server checks that all
+eight guard triggers exist and are enabled at startup. Audit retention has a
+hard 30-day minimum; smaller `RETENTION_AUDIT_LOG_DAYS` values cause the purge
+to fail safely and be logged.
+
+Post-migration PostgreSQL backups include ownership references to the
+cluster-wide maintenance role, but `pg_dump` does not include global role
+creation. `scripts/restore-stack.sh` detects the audit schema in the backup
+and verifies or provisions the restricted no-login role before it drops or
+recreates the target database. Every post-migration restore therefore needs a
+PostgreSQL superuser connection, even when the role already exists: a database
+owner cannot restore the dump's cluster-role ownership references. The
+preflight aborts before database replacement if the supplied `POSTGRES_USER`
+is not a superuser. Restore also validates every compressed backup archive
+before it stops application traffic, stages RustFS archives in a temporary
+directory to verify extraction, and requires PostgreSQL's dump-complete marker,
+so corrupt or truncated payloads cannot be mistaken for a pre-migration
+backup. The host needs temporary free space for the uncompressed RustFS
+archives during this check. Treat restore bundles as trusted operator input;
+staging expands their full contents under `TMPDIR`. Python 3 is required on the
+restore host for safe archive path, entry-type, and end-marker validation.
+Pre-migration backups have no audit schema and restore without the role step.
+
 ### Frontend / build-time
 
 These are passed as `ARG` values in `docker/backend.Dockerfile`:

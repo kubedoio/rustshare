@@ -40,6 +40,40 @@
 
 ---
 
+### Preserve Audit Evidence and Retention
+
+RustShare keeps `admin_actions`, `user_security_events`, `share_access_log`,
+and `events` append-only for application sessions. User and share deletion
+does not rewrite or remove those historical records. Production startup fails
+when an expected append-only trigger is missing or disabled.
+
+Retention runs through the database-owned
+`audit_maintenance.purge_audit_before` function. It rejects cutoffs newer than
+30 days and records the table, cutoff, row count, caller, and reason in
+`admin_actions` before purging in the same transaction. Preserve this record
+and the surrounding database logs as incident evidence. Database owners and
+superusers can change schema objects; the current Compose application role is
+also the table owner, so this protection is against ordinary application SQL,
+not a malicious database owner. The non-owner application role rollout is
+tracked by #801.
+
+To inspect enabled guard-trigger coverage after an incident:
+
+```sql
+SELECT n.nspname, c.relname, t.tgname, t.tgenabled
+FROM pg_trigger t
+JOIN pg_class c ON c.oid = t.tgrelid
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public'
+  AND c.relname IN ('admin_actions', 'user_security_events', 'share_access_log', 'events')
+  AND t.tgname LIKE '%_guard'
+ORDER BY c.relname, t.tgname;
+```
+
+The expected result is eight enabled (`O`) triggers, two per table. Do not
+disable triggers or delete audit rows during incident response. This release
+does not provide hash-chain verification or external anchoring.
+
 ## 3. Secret Rotation
 
 ### 3.1 Rotate `JWT_SECRET`

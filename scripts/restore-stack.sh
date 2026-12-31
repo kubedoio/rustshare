@@ -32,6 +32,8 @@ Environment overrides:
 - RUSTFS_SERVICE (default: rustfs)
 - BACKEND_SERVICE (default: backend)
 - EDGE_SERVICE (default: nginx)
+
+Python 3 is required for safe RustFS archive preflight.
 EOF
 }
 
@@ -164,6 +166,97 @@ require_file "${BACKUP_DIR}/rustfs-data.tar.gz"
 if [[ "${WITH_CHAT}" == true ]]; then
 	require_file "${BACKUP_DIR}/buzz-postgres.sql.gz"
 	require_file "${BACKUP_DIR}/buzz-rustfs-data.tar.gz"
+fi
+
+archives=("${BACKUP_DIR}/postgres.sql.gz" "${BACKUP_DIR}/rustfs-data.tar.gz")
+if [[ "${WITH_CHAT}" == true ]]; then
+	archives+=("${BACKUP_DIR}/buzz-postgres.sql.gz" "${BACKUP_DIR}/buzz-rustfs-data.tar.gz")
+fi
+for archive in "${archives[@]}"; do
+	if ! gzip -t "${archive}"; then
+		echo "Backup archive is corrupt or truncated: ${archive}" >&2
+		exit 1
+	fi
+done
+tar_archives=("${BACKUP_DIR}/rustfs-data.tar.gz")
+if [[ "${WITH_CHAT}" == true ]]; then
+	tar_archives+=("${BACKUP_DIR}/buzz-rustfs-data.tar.gz")
+fi
+staging_root="$(mktemp -d "${TMPDIR:-/tmp}/rustshare-restore.XXXXXX")"
+staging_dir="${staging_root}/contents"
+mkdir "${staging_dir}"
+trap 'rm -rf -- "${staging_root}"' EXIT
+trap 'exit 1' HUP INT TERM
+if ! command -v python3 >/dev/null 2>&1; then
+	echo "Python 3 is required to validate RustFS backup archives." >&2
+	exit 1
+fi
+for archive in "${tar_archives[@]}"; do
+	if ! python3 - "${archive}" <<'PYTHON'
+import pathlib
+import sys
+import tarfile
+
+try:
+    with tarfile.open(sys.argv[1], "r:gz") as bundle:
+        for member in bundle:
+            path = pathlib.PurePosixPath(member.name)
+            if path.is_absolute() or ".." in path.parts:
+                raise ValueError(f"unsafe archive path: {member.name!r}")
+            if not (member.isdir() or member.isfile()):
+                raise ValueError(f"unsupported archive entry: {member.name!r}")
+        bundle.fileobj.seek(bundle.offset)
+        trailer = bundle.fileobj.read()
+        if len(trailer) < 1024 or any(trailer):
+            raise ValueError("missing or invalid tar end-of-archive blocks")
+except (OSError, tarfile.TarError, ValueError) as error:
+    print(f"Backup tar archive contains an unsafe entry: {error}", file=sys.stderr)
+    raise SystemExit(1)
+PYTHON
+	then
+		echo "Backup tar archive is unsafe: ${archive}" >&2
+		exit 1
+	fi
+	if ! tar -xzf "${archive}" --no-same-owner --no-same-permissions -C "${staging_dir}"; then
+		echo "Backup tar archive is invalid or truncated: ${archive}" >&2
+		exit 1
+	fi
+	find "${staging_dir}" -mindepth 1 -delete
+	chmod 700 "${staging_dir}"
+done
+
+if ! postgres_dump_state="$(gzip -dc "${BACKUP_DIR}/postgres.sql.gz" | awk '
+    BEGIN { has_audit_schema = 0 }
+    /^COPY .* FROM stdin;$/ { if (found) invalid = 1; in_copy = 1; next }
+    in_copy { if ($0 == "\\.") in_copy = 0; next }
+    $0 == "CREATE SCHEMA audit_maintenance;" { has_audit_schema = 1 }
+    $0 == "-- PostgreSQL database dump complete" { if (found) invalid = 1; found = 1; next }
+    found && $0 != "" && $0 != "--" && $0 !~ /^\\unrestrict [[:alnum:]_+\/=.-]+$/ { invalid = 1 }
+	END { if (!(found && !invalid && !in_copy)) exit 1; print has_audit_schema ? "audit" : "legacy" }
+')"; then
+	echo "PostgreSQL backup is incomplete: ${BACKUP_DIR}/postgres.sql.gz" >&2
+	exit 1
+fi
+if [[ "${WITH_CHAT}" == true ]]; then
+	if ! gzip -dc "${BACKUP_DIR}/buzz-postgres.sql.gz" | awk '
+        /^COPY .* FROM stdin;$/ { if (found) invalid = 1; in_copy = 1; next }
+        in_copy { if ($0 == "\\.") in_copy = 0; next }
+        $0 == "-- PostgreSQL database dump complete" { if (found) invalid = 1; found = 1; next }
+        found && $0 != "" && $0 != "--" && $0 !~ /^\\unrestrict [[:alnum:]_+\/=.-]+$/ { invalid = 1 }
+        END { exit !(found && !invalid && !in_copy) }
+    '; then
+		echo "PostgreSQL backup is incomplete: ${BACKUP_DIR}/buzz-postgres.sql.gz" >&2
+		exit 1
+	fi
+fi
+
+if [[ "${postgres_dump_state}" == audit ]]; then
+	echo "Verifying audit maintenance role before stopping application traffic..."
+	compose up -d "${POSTGRES_SERVICE}"
+	wait_for_healthy "${POSTGRES_SERVICE}"
+	compose exec -T "${POSTGRES_SERVICE}" \
+		psql -U "${POSTGRES_USER}" -d postgres -v ON_ERROR_STOP=1 \
+		<"${PROJECT_ROOT}/scripts/provision-audit-maintainer-role.sql"
 fi
 
 echo "Stopping application traffic..."

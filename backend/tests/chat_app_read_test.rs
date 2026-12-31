@@ -119,7 +119,7 @@ fn assert_disposable_database(database_url: &str) {
 
 /// Remove every row the tests create for `tenant_id` (plus the
 /// principal-keyed security events `revoke_principal` writes).
-async fn cleanup(pool: &PgPool, tenant_id: TenantId, principal_id: PrincipalId) {
+async fn cleanup(pool: &PgPool, tenant_id: TenantId, _principal_id: PrincipalId) {
     for table in [
         "memory_catalog",
         "chat_observed_events",
@@ -135,11 +135,7 @@ async fn cleanup(pool: &PgPool, tenant_id: TenantId, principal_id: PrincipalId) 
             .await
             .unwrap();
     }
-    sqlx::query("DELETE FROM user_security_events WHERE user_id = $1")
-        .bind(principal_id.0)
-        .execute(pool)
-        .await
-        .unwrap();
+    // Security events remain as historical audit records after fixture cleanup.
     // Files uploaded by the attachment tests: `files.owner_id` cascades from
     // `users`, but `file_versions.created_by` is a plain FK — drop versions
     // first so the user deletion below cannot violate it.

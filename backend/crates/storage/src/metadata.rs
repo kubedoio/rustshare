@@ -5534,15 +5534,17 @@ impl MetadataStore {
         Ok(deleted_file_ids)
     }
 
-    /// Delete audit logs (admin_actions) older than the given number of days.
+    /// Purge admin actions older than the configured retention window through
+    /// the database's self-auditing maintenance function.
     pub async fn clean_audit_logs_older_than(&self, days: i64) -> Result<u64> {
-        let result = sqlx::query!(
-            "DELETE FROM admin_actions WHERE performed_at < NOW() - INTERVAL '1 day' * $1",
-            days as f64
+        let cleaned: i64 = sqlx::query_scalar(
+            "SELECT audit_maintenance.purge_audit_before('public.admin_actions'::regclass, NOW() - INTERVAL '1 day' * $1, $2)",
         )
-        .execute(&self.pool)
+        .bind(days as f64)
+        .bind(format!("automated retention policy: {days} days"))
+        .fetch_one(&self.pool)
         .await?;
-        Ok(result.rows_affected())
+        Ok(cleaned as u64)
     }
 
     /// Delete expired browser sessions older than the given number of days.

@@ -48,6 +48,21 @@ BEGIN
     IF has_table_privilege('public._sqlx_migrations', 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') THEN
         RAISE EXCEPTION 'Runtime role can mutate migration history';
     END IF;
+    IF EXISTS (
+        SELECT 1
+        FROM unnest(ARRAY['admin_actions', 'user_security_events', 'share_access_log', 'events']) AS audit_table(name)
+        WHERE has_table_privilege(format('public.%I', audit_table.name), 'UPDATE,DELETE,TRUNCATE')
+    ) THEN
+        RAISE EXCEPTION 'Runtime role can directly mutate append-only audit tables';
+    END IF;
+    IF NOT has_schema_privilege(current_user, 'audit_maintenance', 'USAGE')
+       OR NOT has_function_privilege(
+            current_user,
+            'audit_maintenance.purge_audit_before(regclass,timestamptz,text)',
+            'EXECUTE'
+       ) THEN
+        RAISE EXCEPTION 'Runtime role cannot access the self-audited audit retention path';
+    END IF;
 END
 $$;
 SELECT 'passed' AS runtime_role_posture, current_user AS runtime_role,
