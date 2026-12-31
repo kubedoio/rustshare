@@ -143,6 +143,9 @@ impl ObjectStore {
         secret_access_key: Option<String>,
         session_token: Option<String>,
     ) -> Result<Self> {
+        if session_token.is_some() && secret_access_key.is_none() {
+            anyhow::bail!("AWS_SESSION_TOKEN requires AWS_SECRET_ACCESS_KEY");
+        }
         let tls = std::env::var_os(RUSTFS_CA_BUNDLE)
             .filter(|path| !path.is_empty())
             .as_deref()
@@ -866,6 +869,28 @@ mod tests {
             let error = object_store_tls_context(path.as_os_str()).unwrap_err();
             assert!(error.to_string().contains("RUSTFS_CA_BUNDLE"));
         }
+    }
+
+    #[tokio::test]
+    async fn session_token_requires_explicit_secret_access_key() {
+        let result = ObjectStore::new_with_endpoints_and_secret(
+            "http://localhost:9000".to_owned(),
+            "http://localhost:9000".to_owned(),
+            "us-east-1".to_owned(),
+            "rustshare".to_owned(),
+            ObjectStoreOptions {
+                auto_create_bucket: false,
+            },
+            None,
+            Some("synthetic-session-token".to_owned()),
+        )
+        .await;
+        let error = match result {
+            Ok(_) => panic!("session token without an access key must fail"),
+            Err(error) => error,
+        };
+        assert!(error.to_string().contains("AWS_SESSION_TOKEN"));
+        assert!(!error.to_string().contains("synthetic-session-token"));
     }
 
     #[test]

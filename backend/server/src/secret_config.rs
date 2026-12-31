@@ -43,10 +43,10 @@ pub fn validate_memory_worker_secret() -> Result<zeroize::Zeroizing<String>, Str
     let value = rustshare_crypto::read_secret("RUSTSHARE_MEMORY_WORKER_SECRET")
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "RUSTSHARE_MEMORY_WORKER_SECRET: missing".to_string())?;
-    let mut inputs: Vec<(&'static str, SecretPolicy, String)> = vec![(
+    let mut inputs: Vec<(&'static str, SecretPolicy, zeroize::Zeroizing<String>)> = vec![(
         "RUSTSHARE_MEMORY_WORKER_SECRET",
         SecretPolicy::Token,
-        value.trim().to_owned(),
+        zeroize::Zeroizing::new(value.trim().to_owned()),
     )];
     for &name in SERVER_TOKENS {
         if name == "RUSTSHARE_MEMORY_WORKER_SECRET" {
@@ -56,7 +56,11 @@ pub fn validate_memory_worker_secret() -> Result<zeroize::Zeroizing<String>, Str
             .map_err(|error| error.to_string())?
             .filter(|value| !value.trim().is_empty())
         {
-            inputs.push((name, SecretPolicy::Token, configured.trim().to_owned()));
+            inputs.push((
+                name,
+                SecretPolicy::Token,
+                zeroize::Zeroizing::new(configured.trim().to_owned()),
+            ));
         }
     }
     if let Some(key) = rustshare_crypto::read_secret("RUSTSHARE_SECRET_ENCRYPTION_KEY")
@@ -66,7 +70,7 @@ pub fn validate_memory_worker_secret() -> Result<zeroize::Zeroizing<String>, Str
         inputs.push((
             "RUSTSHARE_SECRET_ENCRYPTION_KEY",
             SecretPolicy::Key,
-            key.trim().to_owned(),
+            zeroize::Zeroizing::new(key.trim().to_owned()),
         ));
     }
     let refs: Vec<_> = inputs
