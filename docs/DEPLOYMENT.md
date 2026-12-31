@@ -146,6 +146,13 @@ the `_FILE` variable contains a path inside the container (for example
 `secrets.<name>.file` setting. Compose resolves relative host paths from the
 project directory. Set a `*_SOURCE` variable to use a different host path.
 
+When using temporary AWS credentials, add
+`docker-compose.aws-session-token.secrets.yml` alongside
+`docker-compose.secrets.yml`; it mounts `AWS_SESSION_TOKEN` from
+`AWS_SESSION_TOKEN_SOURCE` (default `./secrets/aws_session_token`). Remove
+`AWS_SESSION_TOKEN` from `.env` and unset it in the shell before starting
+Compose.
+
 The overlay clears values from the base Compose files and provides their
 `_FILE` paths. Remove the corresponding normal secret variables from `.env`
 and unset them in the shell that runs Compose. Compose can pass either source

@@ -10,6 +10,7 @@ pub const SERVER_TOKENS: &[&str] = &[
     "RUSTSHARE_MEMORY_WORKER_SECRET",
     "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY",
     "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
     "OIDC_CLIENT_SECRET",
     "OIDC_MOBILE_CLIENT_SECRET",
     "RUSTSHARE_CALENDAR_GOOGLE_CLIENT_SECRET",
@@ -115,7 +116,7 @@ pub fn validate_machine_secrets() -> Vec<String> {
     for name in secret_names {
         match rustshare_crypto::read_secret(name) {
             Ok(Some(value)) => {
-                values.insert(name, value.to_string());
+                values.insert(name, value);
             }
             Ok(None) => {}
             Err(error) => errors.push(error.to_string()),
@@ -126,17 +127,17 @@ pub fn validate_machine_secrets() -> Vec<String> {
         "RUSTSHARE_CHAT_AUTHORITY",
     ] {
         if let Ok(value) = std::env::var(name) {
-            values.insert(name, value);
+            values.insert(name, zeroize::Zeroizing::new(value));
         }
     }
     errors.extend(validate_machine_secrets_from(|name| {
-        values.get(name).cloned()
+        values.get(name).map(|value| value.as_str())
     }));
     errors
 }
 
-pub(super) fn validate_machine_secrets_from(
-    mut get: impl FnMut(&str) -> Option<String>,
+pub(super) fn validate_machine_secrets_from<'a>(
+    mut get: impl FnMut(&str) -> Option<&'a str>,
 ) -> Vec<String> {
     let mut errors = Vec::new();
     let mut required_secrets = vec![
@@ -144,14 +145,11 @@ pub(super) fn validate_machine_secrets_from(
         "RUSTSHARE_SECRET_ENCRYPTION_KEY",
         "RUSTSHARE_CHAT_WEBHOOK_SECRET",
     ];
-    if get("RUSTSHARE_MEMORY_EXECUTION_MODE").as_deref() == Some("external") {
+    if get("RUSTSHARE_MEMORY_EXECUTION_MODE") == Some("external") {
         required_secrets.push("RUSTSHARE_MEMORY_WORKER_SECRET");
     }
     for required in required_secrets {
-        if get(required)
-            .map(|value| value.trim().is_empty())
-            .unwrap_or(true)
-        {
+        if get(required).is_none_or(|value| value.trim().is_empty()) {
             errors.push(format!("{required}: missing"));
         }
     }
@@ -163,26 +161,21 @@ pub(super) fn validate_machine_secrets_from(
     let chat_authority = get("RUSTSHARE_CHAT_AUTHORITY");
     errors.extend(validate_machine_secret_values(
         &tokens,
-        encryption_key.as_deref(),
-        chat_authority.as_deref(),
+        encryption_key,
+        chat_authority,
     ));
     errors
 }
 
 fn validate_machine_secret_values(
-    tokens: &[(&'static str, Option<String>)],
+    tokens: &[(&'static str, Option<&str>)],
     encryption_key: Option<&str>,
     chat_authority: Option<&str>,
 ) -> Vec<String> {
     let mut inputs: Vec<(&'static str, SecretPolicy, &str)> = SERVER_TOKENS
         .iter()
         .filter_map(|&name| {
-            let value = tokens
-                .iter()
-                .find(|entry| entry.0 == name)?
-                .1
-                .as_deref()?
-                .trim();
+            let value = tokens.iter().find(|entry| entry.0 == name)?.1?.trim();
             if value.is_empty()
                 || (name == "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY" && chat_authority != Some("buzz"))
             {
@@ -280,7 +273,7 @@ mod tests {
                 "fedcba9876543210fedcba9876543210".to_owned(),
             ),
         ]);
-        let errors = validate_machine_secrets_from(|name| values.get(name).cloned());
+        let errors = validate_machine_secrets_from(|name| values.get(name).map(String::as_str));
         assert!(
             errors.contains(&"JWT_SECRET: duplicates another configured machine secret".to_owned())
         );

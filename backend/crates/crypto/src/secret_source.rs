@@ -90,9 +90,9 @@ fn read_secret_file(name: &str, path: PathBuf) -> Result<Zeroizing<String>, Secr
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if metadata.mode() & 0o044 != 0 {
+        if has_unsafe_secret_permissions(metadata.mode()) {
             eprintln!(
-                "warning: secret file {} is group- or world-readable",
+                "warning: secret file {} is accessible to its group or other users",
                 path.display()
             );
         }
@@ -120,6 +120,11 @@ fn read_secret_file(name: &str, path: PathBuf) -> Result<Zeroizing<String>, Secr
         });
     }
     Ok(secret)
+}
+
+#[cfg(unix)]
+fn has_unsafe_secret_permissions(mode: u32) -> bool {
+    mode & 0o066 != 0
 }
 
 #[cfg(test)]
@@ -251,6 +256,14 @@ mod tests {
         }
         assert!(error.contains("RUSTSHARE_SECRET_SOURCE_TEST_FILE"));
         assert!(!error.contains("/ignored"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn warns_for_group_or_world_writable_secret_permissions() {
+        assert!(!has_unsafe_secret_permissions(0o600));
+        assert!(has_unsafe_secret_permissions(0o620));
+        assert!(has_unsafe_secret_permissions(0o606));
     }
 
     #[test]

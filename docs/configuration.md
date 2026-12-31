@@ -302,7 +302,8 @@ The pinned PostgreSQL image supports `POSTGRES_PASSWORD_FILE`. RustFS image
 credentials and the backend `DATABASE_URL` still use their existing
 environment configuration in the Compose example.
 `AWS_SESSION_TOKEN` also supports the corresponding `_FILE` form when using
-temporary AWS credentials.
+temporary AWS credentials. For Compose, include
+`docker-compose.aws-session-token.secrets.yml` with the main secrets overlay.
 
 For `secretKeyRef`, supply the value under the normal variable name (such as
 `JWT_SECRET`). For a mounted secret, use the `_FILE` variable. Do not set both

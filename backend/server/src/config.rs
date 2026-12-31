@@ -4,6 +4,7 @@ use std::{
     ffi::{OsStr, OsString},
     time::Duration,
 };
+use zeroize::Zeroizing;
 
 pub mod transport;
 
@@ -16,11 +17,14 @@ pub struct AppConfig {
         rename = "rustshare_run_migrations"
     )]
     pub run_migrations: bool,
-    pub jwt_secret: String,
+    #[serde(default)]
+    pub jwt_secret: Zeroizing<String>,
     #[serde(default, rename = "aws_secret_access_key")]
-    pub aws_secret_access_key: Option<String>,
+    pub aws_secret_access_key: Option<Zeroizing<String>>,
+    #[serde(default, rename = "aws_session_token")]
+    pub aws_session_token: Option<Zeroizing<String>>,
     #[serde(default, rename = "rustshare_secret_encryption_key")]
-    pub secret_encryption_key: Option<String>,
+    pub secret_encryption_key: Option<Zeroizing<String>>,
     #[serde(default = "default_jwt_issuer")]
     pub jwt_issuer: String,
     #[serde(default = "default_jwt_audience")]
@@ -61,23 +65,24 @@ pub struct AppConfig {
     pub db_pool_idle_timeout_secs: u64,
     #[serde(default = "default_pool_lifetime")]
     pub db_pool_max_lifetime_secs: u64,
-    pub rustshare_chat_webhook_secret: String,
+    #[serde(default)]
+    pub rustshare_chat_webhook_secret: Zeroizing<String>,
     #[serde(default, rename = "rustshare_memory_worker_secret")]
-    pub memory_worker_secret: Option<String>,
+    pub memory_worker_secret: Option<Zeroizing<String>>,
     #[serde(default, rename = "rustshare_scim_bearer_token")]
-    pub scim_bearer_token: Option<String>,
+    pub scim_bearer_token: Option<Zeroizing<String>>,
     #[serde(default, rename = "metrics_api_token")]
-    pub metrics_api_token: Option<String>,
+    pub metrics_api_token: Option<Zeroizing<String>>,
     #[serde(default, rename = "elembra_llm_api_key")]
-    pub llm_api_key: Option<String>,
+    pub llm_api_key: Option<Zeroizing<String>>,
     #[serde(default, rename = "oidc_client_secret")]
-    pub oidc_client_secret: Option<String>,
+    pub oidc_client_secret: Option<Zeroizing<String>>,
     #[serde(default, rename = "oidc_mobile_client_secret")]
-    pub oidc_mobile_client_secret: Option<String>,
+    pub oidc_mobile_client_secret: Option<Zeroizing<String>>,
     #[serde(default = "default_chat_authority")]
     pub rustshare_chat_authority: String,
     #[serde(default)]
-    pub rustshare_chat_bridge_secret_key: Option<String>,
+    pub rustshare_chat_bridge_secret_key: Option<Zeroizing<String>>,
     #[serde(default = "default_chat_provisioning")]
     pub rustshare_chat_provisioning: String,
     #[serde(default)]
@@ -134,13 +139,13 @@ pub struct AppConfig {
     #[serde(default, rename = "rustshare_calendar_google_client_id")]
     pub calendar_google_client_id: Option<String>,
     #[serde(default, rename = "rustshare_calendar_google_client_secret")]
-    pub calendar_google_client_secret: Option<String>,
+    pub calendar_google_client_secret: Option<Zeroizing<String>>,
     /// Microsoft/Outlook OAuth client credentials. Absent = provider
     /// unconfigured (connect returns 503, not a startup error).
     #[serde(default, rename = "rustshare_calendar_microsoft_client_id")]
     pub calendar_microsoft_client_id: Option<String>,
     #[serde(default, rename = "rustshare_calendar_microsoft_client_secret")]
-    pub calendar_microsoft_client_secret: Option<String>,
+    pub calendar_microsoft_client_secret: Option<Zeroizing<String>>,
     #[serde(
         default = "default_calendar_sync_worker_enabled",
         rename = "rustshare_calendar_sync_worker_enabled"
@@ -688,7 +693,11 @@ fn validate_chat_authority(config: &AppConfig, errors: &mut Vec<String>) {
     match config.rustshare_chat_authority.as_str() {
         "local" => {}
         "buzz" => {
-            let Some(key) = config.rustshare_chat_bridge_secret_key.as_deref() else {
+            let Some(key) = config
+                .rustshare_chat_bridge_secret_key
+                .as_ref()
+                .map(|secret| secret.as_str())
+            else {
                 errors.push(
                     "RUSTSHARE_CHAT_AUTHORITY is 'buzz' but RUSTSHARE_CHAT_BRIDGE_SECRET_KEY is not set; failing closed (a silent fallback to local would be a wrong-authorization bug)".to_string(),
                 );
@@ -808,18 +817,15 @@ impl AppConfig {
             .copied()
             .chain(std::iter::once("RUSTSHARE_SECRET_ENCRYPTION_KEY"))
             .collect();
-        let alias_names: Vec<_> = secret_names
-            .iter()
-            .copied()
-            .chain(std::iter::once("AWS_SESSION_TOKEN"))
-            .collect();
+        let alias_names = &secret_names;
         errors.extend(crate::secret_config::noncanonical_secret_name_errors(
             vars.keys().cloned(),
-            &alias_names,
+            alias_names,
         ));
         if !errors.is_empty() {
             return Err(errors);
         }
+        let mut resolved_secrets = HashMap::new();
         for name in secret_names {
             let file_name = format!("{name}_FILE");
             let value = rustshare_crypto::resolve_secret_sources(
@@ -829,7 +835,7 @@ impl AppConfig {
             );
             match value {
                 Ok(Some(value)) => {
-                    vars.insert(OsString::from(name), OsString::from(value.as_str()));
+                    resolved_secrets.insert(name.to_owned(), value);
                 }
                 Ok(None) => {}
                 Err(error) => errors.push(error.to_string()),
@@ -855,12 +861,41 @@ impl AppConfig {
 
         let strict = policy.requires_secret_validation();
         let machine_errors = if strict {
-            crate::secret_config::validate_machine_secrets_from(|name| vars.get(name).cloned())
+            crate::secret_config::validate_machine_secrets_from(|name| {
+                resolved_secrets
+                    .get(name)
+                    .map(|value| value.as_str())
+                    .or_else(|| vars.get(name).map(String::as_str))
+            })
         } else {
             Vec::new()
         };
         match envy::from_iter::<_, Self>(vars) {
             Ok(mut config) => {
+                config.jwt_secret = resolved_secrets
+                    .remove("JWT_SECRET")
+                    .unwrap_or_else(|| Zeroizing::new(String::new()));
+                config.rustshare_chat_webhook_secret = resolved_secrets
+                    .remove("RUSTSHARE_CHAT_WEBHOOK_SECRET")
+                    .unwrap_or_else(|| Zeroizing::new(String::new()));
+                config.aws_secret_access_key = resolved_secrets.remove("AWS_SECRET_ACCESS_KEY");
+                config.aws_session_token = resolved_secrets.remove("AWS_SESSION_TOKEN");
+                config.secret_encryption_key =
+                    resolved_secrets.remove("RUSTSHARE_SECRET_ENCRYPTION_KEY");
+                config.memory_worker_secret =
+                    resolved_secrets.remove("RUSTSHARE_MEMORY_WORKER_SECRET");
+                config.scim_bearer_token = resolved_secrets.remove("RUSTSHARE_SCIM_BEARER_TOKEN");
+                config.metrics_api_token = resolved_secrets.remove("METRICS_API_TOKEN");
+                config.llm_api_key = resolved_secrets.remove("ELEMBRA_LLM_API_KEY");
+                config.oidc_client_secret = resolved_secrets.remove("OIDC_CLIENT_SECRET");
+                config.oidc_mobile_client_secret =
+                    resolved_secrets.remove("OIDC_MOBILE_CLIENT_SECRET");
+                config.rustshare_chat_bridge_secret_key =
+                    resolved_secrets.remove("RUSTSHARE_CHAT_BRIDGE_SECRET_KEY");
+                config.calendar_google_client_secret =
+                    resolved_secrets.remove("RUSTSHARE_CALENDAR_GOOGLE_CLIENT_SECRET");
+                config.calendar_microsoft_client_secret =
+                    resolved_secrets.remove("RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET");
                 // An empty or whitespace-only `RUSTSHARE_PUBLIC_URL` behaves as
                 // unset. The compose passthrough injects an empty string when
                 // the operator's root `.env` omits the variable, and validating
@@ -877,14 +912,23 @@ impl AppConfig {
                 // instead of looking configured with empty OAuth credentials.
                 for credential in [
                     &mut config.calendar_google_client_id,
-                    &mut config.calendar_google_client_secret,
                     &mut config.calendar_microsoft_client_id,
-                    &mut config.calendar_microsoft_client_secret,
                 ] {
                     if let Some(value) = credential.take() {
                         let trimmed = value.trim();
                         if !trimmed.is_empty() {
                             *credential = Some(trimmed.to_owned());
+                        }
+                    }
+                }
+                for credential in [
+                    &mut config.calendar_google_client_secret,
+                    &mut config.calendar_microsoft_client_secret,
+                ] {
+                    if let Some(value) = credential.take() {
+                        let trimmed = value.trim();
+                        if !trimmed.is_empty() {
+                            *credential = Some(Zeroizing::new(trimmed.to_owned()));
                         }
                     }
                 }
@@ -898,9 +942,9 @@ impl AppConfig {
                         "JWT_SECRET must be at least 32 characters. Generate one with: openssl rand -base64 32".to_string(),
                     );
                 }
-                if config.jwt_secret == "dev-secret-change-in-production"
-                    || config.jwt_secret == "dev-secret-key-change-in-production-12345"
-                    || config.jwt_secret == "ci-pilot-secret"
+                if config.jwt_secret.as_str() == "dev-secret-change-in-production"
+                    || config.jwt_secret.as_str() == "dev-secret-key-change-in-production-12345"
+                    || config.jwt_secret.as_str() == "ci-pilot-secret"
                 {
                     errors.push(
                         "JWT_SECRET is using a known weak default value. Generate a strong secret with: openssl rand -base64 32".to_string(),
@@ -1087,11 +1131,11 @@ mod tests {
         )
         .expect("file secrets must parse through the same config validation");
         assert_eq!(
-            config.jwt_secret,
+            config.jwt_secret.as_str(),
             "test-jwt-secret-0123456789abcdef0123456789"
         );
         assert_eq!(
-            config.rustshare_chat_webhook_secret,
+            config.rustshare_chat_webhook_secret.as_str(),
             "webhook-Secret-0123456789-abcdefghijk"
         );
     }
@@ -1556,7 +1600,10 @@ mod tests {
         assert_eq!(config.rustshare_chat_authority, "buzz");
         let expected = "a".repeat(64);
         assert_eq!(
-            config.rustshare_chat_bridge_secret_key.as_deref(),
+            config
+                .rustshare_chat_bridge_secret_key
+                .as_ref()
+                .map(|secret| secret.as_str()),
             Some(expected.as_str())
         );
     }
@@ -2024,7 +2071,10 @@ mod tests {
             Some("google-id")
         );
         assert_eq!(
-            config.calendar_google_client_secret.as_deref(),
+            config
+                .calendar_google_client_secret
+                .as_ref()
+                .map(|secret| secret.as_str()),
             Some("google-secret")
         );
         assert_eq!(
@@ -2032,7 +2082,10 @@ mod tests {
             Some("ms-id")
         );
         assert_eq!(
-            config.calendar_microsoft_client_secret.as_deref(),
+            config
+                .calendar_microsoft_client_secret
+                .as_ref()
+                .map(|secret| secret.as_str()),
             Some("ms-secret")
         );
         for name in [
@@ -2084,7 +2137,10 @@ mod tests {
             Some("google-id")
         );
         assert_eq!(
-            config.calendar_google_client_secret.as_deref(),
+            config
+                .calendar_google_client_secret
+                .as_ref()
+                .map(|secret| secret.as_str()),
             Some("google-secret")
         );
         assert_eq!(
@@ -2092,7 +2148,10 @@ mod tests {
             Some("ms-id")
         );
         assert_eq!(
-            config.calendar_microsoft_client_secret.as_deref(),
+            config
+                .calendar_microsoft_client_secret
+                .as_ref()
+                .map(|secret| secret.as_str()),
             Some("ms-secret")
         );
         for name in [

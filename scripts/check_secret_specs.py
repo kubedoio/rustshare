@@ -34,6 +34,7 @@ SECRET_SPECS = {
     "ELEMBRA_LLM_API_KEY": ("token", False),
     "RUSTSHARE_SCIM_BEARER_TOKEN": ("token", False),
     "AWS_SECRET_ACCESS_KEY": ("token", False),
+    "AWS_SESSION_TOKEN": ("external_token", False),
     "METRICS_API_TOKEN": ("token", False),
     "RUSTSHARE_MEMORY_WORKER_SECRET": ("token", False),
     "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY": ("token", False),
@@ -148,6 +149,7 @@ def rust_string_list(path: Path, constant: str) -> tuple[str, ...]:
 def direct_secret_env_reads(root: Path) -> list[str]:
     """Find runtime reads that bypass the shared _FILE-aware helper."""
     names = tuple(name for name, (kind, _) in SECRET_SPECS.items() if kind == "token") + (
+        "AWS_SESSION_TOKEN",
         "RUSTSHARE_SECRET_ENCRYPTION_KEY",
     )
     findings: list[str] = []
@@ -203,7 +205,9 @@ def main(argv: list[str] | None = None) -> int:
                 message = "Machine-secret placeholder list differs from Rust SecretPolicy"
             else:
                 rust_values = rust_string_list(args.rust_file, "SERVER_TOKENS")
-                expected = tuple(name for name, (kind, _) in SECRET_SPECS.items() if kind == "token")
+                expected = tuple(
+                    name for name, (kind, _) in SECRET_SPECS.items() if kind == "token"
+                ) + ("AWS_SESSION_TOKEN",)
                 message = "Preflight machine-secret inventory differs from Rust SERVER_TOKENS"
         except (OSError, ValueError) as error:
             print(f"Cannot verify Rust placeholder list: {error}", file=sys.stderr)

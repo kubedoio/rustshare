@@ -123,6 +123,7 @@ services:
       RUSTSHARE_BLOB_LOCK_POOL_ACQUIRE_TIMEOUT_SECONDS: ${RUSTSHARE_BLOB_LOCK_POOL_ACQUIRE_TIMEOUT_SECONDS:-30}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Set AWS_ACCESS_KEY_ID (see scripts/pre-flight.sh)}
       AWS_SECRET_ACCESS_KEY:
+      AWS_SESSION_TOKEN:
       # Optional bearer token protecting the /metrics endpoint. When set,
       # the backend requires it on every /metrics request (see
       # backend/server/src/metrics.rs). Consumed by

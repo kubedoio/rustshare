@@ -149,10 +149,15 @@ class SecretPolicyTests(unittest.TestCase):
             for fields in [line.strip().strip('"').split("|")]
             if fields[1] in {"secret", "optional_secret"}
         }
-        self.assertEqual(machine_names, set(policy.SECRET_SPECS))
+        self.assertEqual(
+            machine_names,
+            set(policy.SECRET_SPECS) - {"AWS_SESSION_TOKEN"},
+        )
 
     def test_rust_server_token_inventory_drift_is_detected(self) -> None:
-        expected = tuple(name for name, (kind, _) in policy.SECRET_SPECS.items() if kind == "token")
+        expected = tuple(
+            name for name, (kind, _) in policy.SECRET_SPECS.items() if kind == "token"
+        ) + ("AWS_SESSION_TOKEN",)
         with tempfile.TemporaryDirectory() as directory:
             rust = Path(directory) / "secret_config.rs"
             rust.write_text(
@@ -194,7 +199,15 @@ class SecretPolicyTests(unittest.TestCase):
         rust = ROOT / "backend/server/src/secret_config.rs"
         if not rust.exists():
             self.skipTest("Rust startup inventory lands in the sibling policy worktree")
-        self.assertEqual(set(policy.rust_string_list(rust, "SERVER_TOKENS")), {name for name, (kind, _) in policy.SECRET_SPECS.items() if kind == "token"})
+        self.assertEqual(
+            set(policy.rust_string_list(rust, "SERVER_TOKENS")),
+            {
+                name
+                for name, (kind, _) in policy.SECRET_SPECS.items()
+                if kind == "token"
+            }
+            | {"AWS_SESSION_TOKEN"},
+        )
 
     def test_real_rust_placeholder_list_matches_when_available(self) -> None:
         rust = ROOT / "backend/crates/crypto/src/secret_policy.rs"

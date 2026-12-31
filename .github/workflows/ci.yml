@@ -146,6 +146,16 @@ jobs:
             .services.postgres.environment.POSTGRES_PASSWORD == null and
             .services.postgres.environment.POSTGRES_PASSWORD_FILE == "/run/secrets/postgres_password"' \
             /tmp/secrets-compose.json
+          env -u AWS_SESSION_TOKEN \
+            DATABASE_URL=postgres://synthetic:synthetic@postgres/rustshare \
+            AWS_ACCESS_KEY_ID=synthetic-key RUSTFS_ROOT_USER=synthetic-user \
+            RUSTFS_ROOT_PASSWORD=synthetic-password \
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+              -f docker-compose.secrets.yml -f docker-compose.aws-session-token.secrets.yml \
+              config --format json > /tmp/aws-session-token-compose.json
+          jq -e '.services.backend.environment.AWS_SESSION_TOKEN == null and
+            .services.backend.environment.AWS_SESSION_TOKEN_FILE == "/run/secrets/aws_session_token"' \
+            /tmp/aws-session-token-compose.json
           env -u RUSTSHARE_MEMORY_WORKER_SECRET \
             MEMORY_DATABASE_URL=postgres://memory:synthetic@postgres/rustshare \
             docker compose -f docker-compose.yml -f docker-compose.memory-worker.yml \

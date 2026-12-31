@@ -259,7 +259,14 @@ async fn init_stores(
                 rustfs_region,
                 rustfs_bucket,
                 object_store_options,
-                config.aws_secret_access_key.clone(),
+                config
+                    .aws_secret_access_key
+                    .as_ref()
+                    .map(|secret| secret.to_string()),
+                config
+                    .aws_session_token
+                    .as_ref()
+                    .map(|token| token.to_string()),
             )
             .await
             .map(|store| store.with_blob_lock_pool(blob_lock_pool))
@@ -273,7 +280,7 @@ async fn init_stores(
 
 async fn init_jwt_manager(config: &AppConfig) -> Result<Arc<JwtManager>> {
     Ok(Arc::new(JwtManager::new(
-        config.jwt_secret.clone(),
+        config.jwt_secret.to_string(),
         config.jwt_issuer.clone(),
         config.jwt_audience.clone(),
         config.jwt_expiry_hours,
@@ -417,14 +424,20 @@ async fn init_services(
     calendar_service.configure_google(
         crate::services::google_calendar::GoogleCalendarClient::from_config(
             config.calendar_google_client_id.clone(),
-            config.calendar_google_client_secret.clone(),
+            config
+                .calendar_google_client_secret
+                .as_ref()
+                .map(|secret| secret.to_string()),
             &config.public_url,
         ),
     );
     calendar_service.configure_outlook(
         crate::services::outlook_calendar::OutlookCalendarClient::from_config(
             config.calendar_microsoft_client_id.clone(),
-            config.calendar_microsoft_client_secret.clone(),
+            config
+                .calendar_microsoft_client_secret
+                .as_ref()
+                .map(|secret| secret.to_string()),
             &config.public_url,
         ),
     );
@@ -634,7 +647,7 @@ async fn init_services(
         upload_doc_store_path
     );
 
-    let chat_webhook_secret = config.rustshare_chat_webhook_secret.clone();
+    let chat_webhook_secret = config.rustshare_chat_webhook_secret.to_string();
     let chat_integration_service = Arc::new(ChatIntegrationService::new_with_max_age(
         Arc::clone(&metadata_store),
         Arc::clone(&event_store),
@@ -692,8 +705,8 @@ pub async fn init_app() -> Result<AppState> {
     };
     let memory_worker_auth = config
         .memory_worker_secret
-        .as_deref()
-        .map(crate::memory_worker_auth::MemoryWorkerRequestAuth::new)
+        .as_ref()
+        .map(|secret| crate::memory_worker_auth::MemoryWorkerRequestAuth::new(secret.as_str()))
         .transpose()
         .map_err(|error| anyhow::anyhow!("external Memory worker auth is invalid: {error}"))?;
 
@@ -722,7 +735,11 @@ pub async fn init_app() -> Result<AppState> {
         permission_resolver,
     ) = init_repositories(db_pool.clone()).await?;
 
-    let encryption_key = config.secret_encryption_key.as_deref().unwrap_or_default();
+    let encryption_key = config
+        .secret_encryption_key
+        .as_ref()
+        .map(|key| key.as_str())
+        .unwrap_or_default();
     if encryption_key == "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" {
         return Err(anyhow::anyhow!(
             "RUSTSHARE_SECRET_ENCRYPTION_KEY is using a known weak default value. Generate a strong key with: openssl rand -base64 32"
@@ -1015,7 +1032,10 @@ pub async fn init_app() -> Result<AppState> {
     if seed_oidc_config_from_env(
         &db_pool,
         &services.secret_key,
-        config.oidc_client_secret.as_deref(),
+        config
+            .oidc_client_secret
+            .as_ref()
+            .map(|secret| secret.as_str()),
     )
     .await?
     {
@@ -1172,7 +1192,10 @@ pub async fn init_app() -> Result<AppState> {
     let outbox_consumers: Vec<Arc<dyn rustshare_integration_events::OutboxConsumer>> =
         crate::buzz_bridge::BuzzAdmissionBridge::from_env_with_pool(
             db_pool.clone(),
-            config.rustshare_chat_bridge_secret_key.as_deref(),
+            config
+                .rustshare_chat_bridge_secret_key
+                .as_ref()
+                .map(|secret| secret.as_str()),
         )
         .map(|consumer| Arc::new(consumer) as Arc<dyn rustshare_integration_events::OutboxConsumer>)
         .into_iter()
@@ -1222,7 +1245,7 @@ pub async fn init_app() -> Result<AppState> {
     );
     let llm_provider = if config.ai_enabled {
         crate::services::ask_workspace::OpenAiCompatibleProvider::from_api_key(
-            config.llm_api_key.as_deref(),
+            config.llm_api_key.as_ref().map(|key| key.as_str()),
         )
         .map_err(|error| anyhow::anyhow!("LLM provider configuration failed: {error}"))?
     } else {
@@ -1267,10 +1290,22 @@ pub async fn init_app() -> Result<AppState> {
         brainstorming_service: services.brainstorming_service,
         user_repository: services.user_repository,
         public_base_url,
-        metrics_api_token: config.metrics_api_token.clone(),
-        scim_bearer_token: config.scim_bearer_token.clone(),
-        chat_bridge_secret_key: config.rustshare_chat_bridge_secret_key.clone(),
-        oidc_mobile_client_secret: config.oidc_mobile_client_secret.clone(),
+        metrics_api_token: config
+            .metrics_api_token
+            .as_ref()
+            .map(|secret| secret.to_string()),
+        scim_bearer_token: config
+            .scim_bearer_token
+            .as_ref()
+            .map(|secret| secret.to_string()),
+        chat_bridge_secret_key: config
+            .rustshare_chat_bridge_secret_key
+            .as_ref()
+            .map(|secret| secret.to_string()),
+        oidc_mobile_client_secret: config
+            .oidc_mobile_client_secret
+            .as_ref()
+            .map(|secret| secret.to_string()),
         memory_worker_auth,
         collab_rooms: Arc::new(CollabRooms::new()),
         vault_sync_service: services.vault_sync_service,
