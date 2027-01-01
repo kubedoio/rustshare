@@ -789,9 +789,10 @@ pub async fn init_app() -> Result<AppState> {
         Ok(c) => c,
         Err(errors) => {
             eprintln!("\n❌ Configuration errors — server cannot start:\n");
-            for error in &errors {
-                eprintln!("  ✗ {}", error);
-            }
+            eprintln!(
+                "  ✗ {} validation error(s); details are suppressed to protect configured secrets.",
+                errors.len()
+            );
             eprintln!();
             return Err(anyhow::anyhow!("Configuration invalid"));
         }
