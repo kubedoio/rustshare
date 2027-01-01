@@ -56,12 +56,11 @@ pub struct BuzzAdmissionBridge {
 }
 
 impl BuzzAdmissionBridge {
-    /// Read the service key from the explicit bridge-only environment setting.
     /// Missing configuration disables the consumer; it never falls back to a
     /// human binding key or an Elembra/OIDC credential.
-    fn from_env() -> Option<Self> {
-        let secret = std::env::var("RUSTSHARE_CHAT_BRIDGE_SECRET_KEY").ok()?;
-        match Keys::parse(&secret) {
+    fn from_secret(secret: Option<&str>) -> Option<Self> {
+        let secret = secret?;
+        match Keys::parse(secret) {
             Ok(keys) => Some(Self {
                 keys,
                 pool: None,
@@ -74,8 +73,8 @@ impl BuzzAdmissionBridge {
         }
     }
 
-    pub fn from_env_with_pool(pool: PgPool) -> Option<Self> {
-        let mut bridge = Self::from_env()?;
+    pub fn from_env_with_pool(pool: PgPool, secret: Option<&str>) -> Option<Self> {
+        let mut bridge = Self::from_secret(secret)?;
         bridge.gateway =
             BuzzGatewayClient::new(bridge.keys.clone(), reqwest::Client::builder()).ok();
         bridge.pool = Some(pool);

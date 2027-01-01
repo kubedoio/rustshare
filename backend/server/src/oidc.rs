@@ -216,7 +216,13 @@ pub async fn mobile_oidc_exchange(
     let client = CoreClient::from_provider_metadata(
         provider_metadata,
         ClientId::new(config.client_id.clone()),
-        config.client_secret.clone().map(ClientSecret::new),
+        mobile_client_secret(
+            state
+                .oidc_mobile_client_secret
+                .as_ref()
+                .map(|secret| secret.as_str()),
+        )
+        .map(ClientSecret::new),
     )
     .set_redirect_uri(RedirectUrl::new(req.redirect_uri.clone()).map_err(|_| {
         internal_oidc_error(StatusCode::BAD_REQUEST, "mobile_redirect_uri_validation")
@@ -708,6 +714,13 @@ fn display_name_from_email(email: &str) -> String {
         .replace(['.', '_', '-'], " ")
 }
 
+fn mobile_client_secret(secret: Option<&str>) -> Option<String> {
+    secret
+        .map(str::trim)
+        .filter(|secret| !secret.is_empty())
+        .map(str::to_owned)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -751,6 +764,17 @@ mod tests {
                 "rustshare://auth/callback".to_string(),
                 "https://app.example/callback".to_string()
             ]
+        );
+    }
+
+    #[test]
+    fn mobile_client_secret_drops_blank_values_and_trims_configured_values() {
+        assert_eq!(mobile_client_secret(None), None);
+        assert_eq!(mobile_client_secret(Some("")), None);
+        assert_eq!(mobile_client_secret(Some(" \t ")), None);
+        assert_eq!(
+            mobile_client_secret(Some(" mobile-secret ")),
+            Some("mobile-secret".into())
         );
     }
 }

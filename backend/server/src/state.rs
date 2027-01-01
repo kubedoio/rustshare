@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::{broadcast, Mutex};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::buzz_gateway::BuzzGatewayClient;
 use crate::buzz_observation::BuzzObservationService;
@@ -224,6 +225,11 @@ pub struct AppState {
     pub brainstorming_service: Arc<services::brainstorming_service::BrainstormingService>,
     pub user_repository: Arc<rustshare_infrastructure::repositories::UserRepository>,
     pub public_base_url: String,
+    pub metrics_api_token: Option<Arc<Zeroizing<String>>>,
+    pub scim_bearer_token: Option<Arc<Zeroizing<String>>>,
+    pub chat_bridge_secret_key: Option<Arc<Zeroizing<String>>>,
+    pub oidc_mobile_client_secret: Option<Arc<Zeroizing<String>>>,
+    pub memory_worker_auth: Option<Arc<crate::memory_worker_auth::MemoryWorkerRequestAuth>>,
     pub collab_rooms: Arc<CollabRooms>,
     pub vault_sync_service:
         Arc<rustshare_core::services::VaultSyncService<MetadataStore, ObjectStore>>,

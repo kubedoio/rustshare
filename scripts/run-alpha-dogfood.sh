@@ -99,8 +99,9 @@ jq_get() { # expr file
 declare -A SESSION USER_EMAIL
 sess() { # name -> jar path (login once, reuse; verifies and retries on failure)
 	local name="$1"
-	if [[ -z "${SESSION[$name]:-}" ]]; then
-		SESSION[$name]="$TMP/sess.$name"
+	local jar="${SESSION[$name]:-$TMP/sess.$name}"
+	SESSION[$name]="$jar"
+	if ! grep -q "rustshare_session" "$jar" 2>/dev/null; then
 		local email password
 		case "$name" in
 			admin) email="$ADMIN_EMAIL"; password="$ADMIN_PASSWORD" ;;
@@ -114,10 +115,10 @@ sess() { # name -> jar path (login once, reuse; verifies and retries on failure)
 		while :; do
 			attempt=$((attempt + 1))
 			local login_code
-			login_code=$(curl -s -o "$TMP/login.$name.json" -w '%{http_code}' -c "${SESSION[$name]}" \
+			login_code=$(curl -s -o "$TMP/login.$name.json" -w '%{http_code}' -c "$jar" \
 				-X POST "${ELEMBRA_API}/auth/login" -H 'content-type: application/json' \
 				-d "{\"email\":\"${email}\",\"password\":\"${password}\"}")
-			if grep -q "rustshare_session" "${SESSION[$name]}" 2>/dev/null; then
+			if grep -q "rustshare_session" "$jar" 2>/dev/null; then
 				break
 			fi
 			# 401/403 are permanent; further attempts cannot succeed.
@@ -132,7 +133,7 @@ sess() { # name -> jar path (login once, reuse; verifies and retries on failure)
 			sleep 6
 		done
 	fi
-	echo "${SESSION[$name]}"
+	echo "$jar"
 }
 
 http_call_csrf() { # method path data-file cookie-file
@@ -599,17 +600,30 @@ check "P17 fresh login works" "$([[ "$code" == "200" && "$fresh_cookie" == "true
 # fail-closed (P11/P15 semantics) — no re-provisioning needed.
 echo "== restart persistence =="
 # nginx resolves its `proxy_pass http://backend:8080` upstream ONCE at startup
-# and pins the resolved IP, so a backend container restart (new IP) must be
-# accompanied by an nginx restart or every nginx-routed health/API call 502s.
-compose restart backend buzz-relay nginx
-# Wait for the backend first (P01's readiness probe through nginx), then the
-# relay — its health sits on the shared backend namespace's loopback
+# and pins the resolved IP. Restart backend first and wait for its container
+# healthcheck before restarting nginx, so nginx resolves the replacement IP.
+compose restart backend
+backend_container="$(compose ps -q backend)"
+backend_healthy=""
+for i in $(seq 1 90); do
+	backend_state="$(docker inspect --format '{{.State.Health.Status}}' "$backend_container" 2>/dev/null || true)"
+	if [[ "$backend_state" == "healthy" ]]; then
+		backend_healthy="yes"
+		break
+	fi
+	sleep 2
+done
+[[ "$backend_healthy" == "yes" ]] || { echo "backend did not become healthy after restart" >&2; exit 1; }
+compose restart nginx buzz-relay
+# Wait for backend readiness through the refreshed proxy, then the relay — its
+# health sits on the shared backend namespace's loopback
 # (docker-compose.dogfood.yml), same envelope as P16's recovery wait.
 for i in $(seq 1 90); do
 	code=$(curl -s -o /dev/null -w '%{http_code}' "${ELEMBRA_ORIGIN}/health/ready")
 	[[ "$code" == "200" ]] && break
 	sleep 2
 done
+[[ "$code" == "200" ]] || { echo "backend did not become ready after restart (HTTP $code)" >&2; exit 1; }
 # The relay's cold start runs a git object-store conformance probe (A3 gate)
 # whose flaky transport can stall without a timeout (documented; the live
 # conformance harness allows a 300s health window for the same reason). The

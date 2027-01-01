@@ -2,7 +2,7 @@
 
 > **Status:** Pre-release; target-environment launch gates are not complete
 > **Scope:** Backend, frontend, and deployment runtime  
-> **Last updated:** 2026-12-27
+> **Last updated:** 2026-12-30
 
 ---
 
@@ -37,6 +37,7 @@ The registry below tracks the security statements in this model, the deployment 
 | AUTH-SESSION-REVOCATION | Session revocation behavior | being-hardened | — |
 | AUTH-CSRF-MUTATIONS | Cookie-authenticated mutation CSRF behavior | being-hardened | — |
 | AUTH-BEARER-TOKENS | Bearer token behavior | being-hardened | — |
+| AUTH-JWT-TOKEN-KINDS | JWT token-kind separation and validation | being-hardened | [backend/crates/auth/src/jwt/tests.rs::user_access_token_rejected_by_share_validator](../backend/crates/auth/src/jwt/tests.rs), [backend/server/tests/admin_user_read_auth.rs::wrong_jwt_kinds_are_rejected_by_both_http_endpoint_families](../backend/server/tests/admin_user_read_auth.rs) |
 | AUTH-OIDC-FLOW | OIDC flow support | being-hardened | — |
 | AUTH-OIDC-PROVIDER-VALIDATION | OIDC provider validation status | being-hardened | — |
 | AUTHZ-PERMISSION-MODEL | Permission model levels | being-hardened | — |
@@ -73,6 +74,7 @@ The registry below tracks the security statements in this model, the deployment 
 | RATE-CLIENT-IP-TRUST | Client IP trust boundary | verified | [backend/server/src/middleware/client_ip.rs::untrusted_peer_ignores_forwarded_headers](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::no_connect_info_never_trusts_forwarded_headers](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::trusted_proxy_chain_is_skipped](../backend/server/src/middleware/client_ip.rs) |
 | RATE-OPERATOR-PROXY-CIDR | Trusted proxy configuration | operator-responsibility | — |
 | AUDIT-TAXONOMY | Audit event coverage | being-hardened | — |
+| AUDIT-APPEND-ONLY-STORAGE | Database-enforced append-only audit storage and self-auditing retention | being-hardened | [backend/tests/audit_append_only_test.rs::audit_rows_are_append_only_and_purge_is_self_audited](../backend/tests/audit_append_only_test.rs) |
 | DEPLOY-TLS-TERMINATION | External TLS termination guidance | operator-responsibility | — |
 | DEPLOY-SECRET-GENERATION | Production secret configuration | operator-responsibility | — |
 | DEPLOY-SECRET-ROTATION | Production secret rotation guidance | operator-responsibility | — |
@@ -80,7 +82,7 @@ The registry below tracks the security statements in this model, the deployment 
 | DEPLOY-COOKIE-SECURE | Production session cookie setting | being-hardened | — |
 | DEPLOY-HEADERS | Response header configuration | being-hardened | — |
 | CONFIG-AUTH | Authentication and encryption secret settings | operator-responsibility | — |
-| CONFIG-PROXY | Trusted proxy configuration | verified | [backend/server/src/middleware/client_ip.rs::untrusted_peer_ignores_forwarded_headers](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::trusted_proxy_chain_is_skipped](../backend/server/src/middleware/client_ip.rs) |
+| CONFIG-PROXY | Trusted proxy configuration | verified | [backend/server/src/middleware/client_ip.rs::parse_accepts_comma_separated_bare_ips_and_cidrs](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::parse_rejects_invalid_entries](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::parse_rejects_ipv4_default_route](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::parse_rejects_ipv6_default_route](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::untrusted_peer_ignores_forwarded_headers](../backend/server/src/middleware/client_ip.rs), [backend/server/src/middleware/client_ip.rs::trusted_proxy_chain_is_skipped](../backend/server/src/middleware/client_ip.rs) |
 | CONFIG-RATE | Rate limiting configuration | being-hardened | — |
 | CONFIG-WARNINGS | Security-sensitive configuration warnings | operator-responsibility | — |
 | POLICY-SUPPORTED | Supported-version policy | being-hardened | — |
@@ -167,6 +169,12 @@ The registry below tracks the security statements in this model, the deployment 
 Session mechanisms, settings, and route behavior are tracked individually in the claims registry. Consult each status before treating a control as verified.
 
 ### Bearer Tokens (API / Mobile / Desktop)
+
+User access JWTs and public-share session JWTs use separate claim types, audiences, JOSE `typ` values, and HS256 keys derived from `JWT_SECRET` with HKDF-SHA256. `RUSTSHARE_JWT_ACTIVE_KID` selects the signing key ID; `RUSTSHARE_JWT_ACCEPTED_KIDS` keeps verification-only IDs available during rotation. Every typed decode pins HS256 and validates issuer, kind-specific audience, expiry, issue time, and lifetime. The server is the only JWT verifier in the current architecture, so HS256 is retained; EdDSA can be reconsidered if a non-server verifier is introduced.
+
+Pre-kind user JWTs are accepted only until a persisted cutoff. By default, the database records the time of the first successful server initialization after the migration and the configured user-token lifetime. Applying migrations before rollout does not start the compatibility window. Restarts and lifetime increases or override removal cannot extend the cutoff; lowering the configured lifetime may shorten it. `RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL` is an explicit RFC3339 override, and a shorter override is persisted. Legacy share-session JWTs are not accepted; share users can reopen the link and re-enter its password. Successful legacy acceptance increments `jwt_legacy_user_acceptances_total` without labels or token content.
+
+Changing a key ID with the same root secret supports a controlled key rollover: keep the old ID in the accepted list until its tokens expire. Changing `JWT_SECRET` invalidates tokens signed under the old root. Rolling back to a server version before typed token support invalidates tokens issued by the new version.
 
 Bearer-token behavior and client flows are tracked in the claims registry; unverified entries remain under hardening.
 
@@ -433,7 +441,9 @@ Stored in `admin_actions`.
 
 > **Note:** Centralized log aggregation (e.g., Loki, ELK, CloudWatch) is not included in the default deployment. Operators should configure this according to their monitoring stack.
 
-> Audit event durability and retention depend on the operation and the operator-managed database lifecycle; this area remains under hardening.
+The database guards `admin_actions`, `user_security_events`, `share_access_log`, and `events` against application-session updates, deletes, and truncation. Retention uses the `audit_maintenance.purge_audit_before` security-definer function, which enforces a 30-day minimum and writes an `audit.retention_purge` admin action in the same transaction before deleting older rows. Production startup fails if any append-only guard trigger is missing or disabled. Audit records keep their historical actor, user, and share identifiers when those referenced records are deleted.
+
+This protection covers ordinary application SQL sessions. A database owner or superuser can alter the schema and remove triggers; deployments should move the application to a non-owner runtime role as part of the role separation work tracked by #801. This release does not provide external anchoring or hash-chain verification.
 
 ---
 

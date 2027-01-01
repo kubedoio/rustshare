@@ -605,8 +605,6 @@ async fn application_enablement_rolls_back_when_audit_insert_fails() -> TestResu
         format!("DROP TRIGGER IF EXISTS {trigger_name} ON admin_actions"),
         format!("DROP FUNCTION IF EXISTS {function_name}()"),
         format!("DROP SEQUENCE IF EXISTS {sequence_name}"),
-        format!("DELETE FROM admin_actions WHERE actor_id = '{actor_id}'"),
-        format!("DELETE FROM events WHERE user_id = '{actor_id}'"),
         format!(
             "DELETE FROM application_enablements WHERE tenant_id IN ('{tenant_id}', '{other_tenant_id}')"
         ),

@@ -167,11 +167,11 @@ async fn approve_device_pair_request(
         .and_then(|value| value.split_once(' '))
         .filter(|(scheme, token)| scheme.eq_ignore_ascii_case("Bearer") && !token.is_empty())
         .map(|(_, token)| -> Result<DeviceApprovalBearer, AppError> {
-            match jwt_manager.validate(token) {
+            match jwt_manager.verify::<rustshare_auth::Claims>(token) {
                 Ok(claims) => Ok(match Uuid::parse_str(&claims.sub) {
                     Ok(user_id) => DeviceApprovalBearer::Jwt {
                         user_id,
-                        issued_at: claims.iat,
+                        issued_at: claims.registered.iat,
                         credential_version: claims.credential_version,
                     },
                     Err(_) => DeviceApprovalBearer::InvalidJwt,
@@ -734,7 +734,8 @@ mod tests {
             "rustshare",
             "rustshare-api",
             24,
-        );
+        )
+        .expect("test JWT manager");
         let token = manager
             .generate(user_id, "device-pair@test.local", Uuid::nil())
             .expect("test JWT");
@@ -863,18 +864,6 @@ mod tests {
     #[tokio::test]
     #[ignore] // Requires database
     async fn current_session_takes_precedence_over_jwt_with_non_uuid_subject() {
-        #[derive(serde::Serialize)]
-        struct Claims {
-            sub: &'static str,
-            email: &'static str,
-            tenant_id: Uuid,
-            exp: i64,
-            iat: i64,
-            credential_version: i64,
-            iss: &'static str,
-            aud: &'static str,
-        }
-
         let pool = test_db_pool().await;
         let user_id = Uuid::new_v4();
         let suffix = user_id.as_simple().to_string();
@@ -901,17 +890,13 @@ mod tests {
         }
 
         let (jwt_manager, mut headers) = test_approval_auth(user_id);
-        let now = chrono::Utc::now().timestamp();
         let invalid_subject_jwt = jwt_manager
-            .encode_custom_claims(&Claims {
-                sub: "not-a-uuid",
-                email: "device-pair@test.local",
+            .issue(&rustshare_auth::Claims {
+                sub: "not-a-uuid".to_string(),
+                email: "device-pair@test.local".to_string(),
                 tenant_id: Uuid::nil(),
-                exp: now + 600,
-                iat: now,
+                registered: jwt_manager.registered(rustshare_auth::TokenKind::UserAccess),
                 credential_version: 0,
-                iss: "rustshare",
-                aud: "rustshare-api",
             })
             .expect("signed JWT with non-UUID subject");
         headers.insert(

@@ -92,6 +92,30 @@ fn object_store_tls_context(path: &std::ffi::OsStr) -> Result<TlsContext> {
         .context("could not configure RUSTFS_CA_BUNDLE")
 }
 
+fn validate_explicit_aws_credentials(
+    access_key_id: Option<&str>,
+    secret_access_key: Option<&str>,
+    session_token: Option<&str>,
+) -> Result<()> {
+    anyhow::ensure!(
+        !session_token.is_some_and(|value| value.trim().is_empty()),
+        "AWS_SESSION_TOKEN must not be blank"
+    );
+    anyhow::ensure!(
+        !secret_access_key.is_some_and(|value| value.trim().is_empty()),
+        "AWS_SECRET_ACCESS_KEY must not be blank"
+    );
+    anyhow::ensure!(
+        session_token.is_none() || secret_access_key.is_some(),
+        "AWS_SESSION_TOKEN requires AWS_SECRET_ACCESS_KEY"
+    );
+    anyhow::ensure!(
+        secret_access_key.is_none() || access_key_id.is_some_and(|value| !value.trim().is_empty()),
+        "AWS_ACCESS_KEY_ID is required with AWS_SECRET_ACCESS_KEY"
+    );
+    Ok(())
+}
+
 impl ObjectStore {
     /// Create new object store
     pub async fn new(endpoint: String, region: String, bucket: String) -> Result<Self> {
@@ -120,15 +144,57 @@ impl ObjectStore {
         bucket: String,
         options: ObjectStoreOptions,
     ) -> Result<Self> {
+        Self::new_with_endpoints_and_secret(
+            endpoint,
+            public_endpoint,
+            region,
+            bucket,
+            options,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// Create an object store with an explicitly loaded S3 secret when the
+    /// credential was supplied through a mounted secret file.
+    pub async fn new_with_endpoints_and_secret(
+        endpoint: String,
+        public_endpoint: String,
+        region: String,
+        bucket: String,
+        options: ObjectStoreOptions,
+        secret_access_key: Option<String>,
+        session_token: Option<String>,
+    ) -> Result<Self> {
+        let access_key_id = if secret_access_key.is_some() || session_token.is_some() {
+            std::env::var("AWS_ACCESS_KEY_ID").ok()
+        } else {
+            None
+        };
+        validate_explicit_aws_credentials(
+            access_key_id.as_deref(),
+            secret_access_key.as_deref(),
+            session_token.as_deref(),
+        )?;
         let tls = std::env::var_os(RUSTFS_CA_BUNDLE)
             .filter(|path| !path.is_empty())
             .as_deref()
             .map(object_store_tls_context)
             .transpose()?;
-        let config = aws_config::defaults(BehaviorVersion::latest())
-            .region(aws_config::Region::new(region))
-            .load()
-            .await;
+        let mut config_loader =
+            aws_config::defaults(BehaviorVersion::latest()).region(aws_config::Region::new(region));
+        if let (Some(access_key_id), Some(secret_access_key)) = (access_key_id, secret_access_key) {
+            config_loader =
+                config_loader.credentials_provider(aws_sdk_s3::config::Credentials::new(
+                    access_key_id,
+                    secret_access_key,
+                    session_token,
+                    None,
+                    "rustshare-config",
+                ));
+        }
+        let config = config_loader.load().await;
         let mut s3_config = aws_sdk_s3::config::Builder::from(&config).force_path_style(true);
         if let Some(tls) = tls {
             s3_config = s3_config.http_client(
@@ -831,6 +897,43 @@ mod tests {
             let error = object_store_tls_context(path.as_os_str()).unwrap_err();
             assert!(error.to_string().contains("RUSTFS_CA_BUNDLE"));
         }
+    }
+
+    #[test]
+    fn explicit_aws_credentials_require_nonblank_pair() {
+        assert!(validate_explicit_aws_credentials(None, None, None).is_ok());
+        assert!(validate_explicit_aws_credentials(None, None, Some("token")).is_err());
+        assert!(validate_explicit_aws_credentials(Some("access"), Some("  \t"), None).is_err());
+        assert!(validate_explicit_aws_credentials(Some("  "), Some("secret"), None).is_err());
+        assert!(
+            validate_explicit_aws_credentials(Some("access"), Some("secret"), Some("\n")).is_err()
+        );
+        assert!(
+            validate_explicit_aws_credentials(Some("access"), Some("secret"), Some("token"))
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn session_token_requires_explicit_secret_access_key() {
+        let result = ObjectStore::new_with_endpoints_and_secret(
+            "http://localhost:9000".to_owned(),
+            "http://localhost:9000".to_owned(),
+            "us-east-1".to_owned(),
+            "rustshare".to_owned(),
+            ObjectStoreOptions {
+                auto_create_bucket: false,
+            },
+            None,
+            Some("synthetic-session-token".to_owned()),
+        )
+        .await;
+        let error = match result {
+            Ok(_) => panic!("session token without an access key must fail"),
+            Err(error) => error,
+        };
+        assert!(error.to_string().contains("AWS_SESSION_TOKEN"));
+        assert!(!error.to_string().contains("synthetic-session-token"));
     }
 
     #[test]

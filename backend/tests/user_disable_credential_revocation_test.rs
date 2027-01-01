@@ -413,7 +413,7 @@ async fn disabling_user_revokes_credentials_and_stale_cookie_cannot_authenticate
         "set RUSTSHARE_TEST_DISPOSABLE_OBJECT_STORE=1 only for disposable local RustFS"
     );
 
-    let state = setup_test_env().await;
+    let mut state = setup_test_env().await;
     let pool = state.db_pool.clone();
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
@@ -423,6 +423,9 @@ async fn disabling_user_revokes_credentials_and_stale_cookie_cannot_authenticate
     let scim_token = std::env::var("RUSTSHARE_SCIM_BEARER_TOKEN")
         .expect("set RUSTSHARE_SCIM_BEARER_TOKEN to a disposable test token");
     assert!(!scim_token.is_empty(), "SCIM test token must not be empty");
+    state.scim_bearer_token = Some(std::sync::Arc::new(zeroize::Zeroizing::new(
+        scim_token.clone(),
+    )));
     // The SCIM integration is bound to exactly one organization (ADR-0040 D5):
     // pin the scope to this test's tenant so the same-organization SCIM
     // disable/delete flows under test remain reachable. The guard restores
@@ -1373,16 +1376,6 @@ async fn admin_disable_produces_identical_credential_revocation() {
     );
 
     // Cleanup (mirror the suites' disposable-data hygiene).
-    sqlx::query("DELETE FROM admin_actions WHERE target_id = $1 OR actor_id = $1")
-        .bind(target_id)
-        .execute(&pool)
-        .await
-        .ok();
-    sqlx::query("DELETE FROM admin_actions WHERE actor_id = $1")
-        .bind(admin_id)
-        .execute(&pool)
-        .await
-        .ok();
     sqlx::query("DELETE FROM device_tokens WHERE user_id = $1")
         .bind(target_id)
         .execute(&pool)

@@ -920,15 +920,13 @@ async fn membership_protocol_transition_and_writers_are_versioned() -> Result<()
         anyhow::ensure!(store.update_mapping_relay(TenantId(tenant),WorkspaceId(workspace),"wss://relay.example.test".into(),Some("1".repeat(64)),"v1alpha2").await?,"drained legacy event should allow explicit opt-in");
         let delayed_legacy: IntegrationEvent = serde_json::from_value(v1_event.2.clone())?;
         let service_keys = nostr::Keys::generate();
-        let previous_bridge_secret = std::env::var_os("RUSTSHARE_CHAT_BRIDGE_SECRET_KEY");
-        std::env::set_var("RUSTSHARE_CHAT_BRIDGE_SECRET_KEY", service_keys.secret_key().to_secret_hex());
-        let bridge = rustshare_server::buzz_bridge::BuzzAdmissionBridge::from_env_with_pool(pool.clone()).unwrap();
+        let service_key = service_keys.secret_key().to_secret_hex();
+        let bridge = rustshare_server::buzz_bridge::BuzzAdmissionBridge::from_env_with_pool(
+            pool.clone(),
+            Some(&service_key),
+        )
+        .unwrap();
         let delayed_result = bridge.process(&delayed_legacy).await;
-        if let Some(previous) = previous_bridge_secret {
-            std::env::set_var("RUSTSHARE_CHAT_BRIDGE_SECRET_KEY", previous);
-        } else {
-            std::env::remove_var("RUSTSHARE_CHAT_BRIDGE_SECRET_KEY");
-        }
         anyhow::ensure!(matches!(delayed_result, ConsumerOutcome::Permanent { .. }),"delayed unversioned event must be rejected after v1alpha2 opt-in");
         let delayed_revoke: IntegrationEvent = serde_json::from_value(legacy_revoke_event.2.clone())?;
         let delayed_revoke_result = bridge.process(&delayed_revoke).await;

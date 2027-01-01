@@ -1,9 +1,14 @@
 use serde::Deserialize;
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    ffi::{OsStr, OsString},
+    time::Duration,
+};
+use zeroize::Zeroizing;
 
 pub mod transport;
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct AppConfig {
     pub database_url: String,
     /// Disable after provisioning migrations with separate operator credentials.
@@ -12,13 +17,29 @@ pub struct AppConfig {
         rename = "rustshare_run_migrations"
     )]
     pub run_migrations: bool,
-    pub jwt_secret: String,
+    #[serde(default)]
+    pub jwt_secret: Zeroizing<String>,
+    #[serde(default, rename = "aws_secret_access_key")]
+    pub aws_secret_access_key: Option<Zeroizing<String>>,
+    #[serde(default, rename = "aws_session_token")]
+    pub aws_session_token: Option<Zeroizing<String>>,
+    #[serde(default, rename = "rustshare_secret_encryption_key")]
+    pub secret_encryption_key: Option<Zeroizing<String>>,
     #[serde(default = "default_jwt_issuer")]
     pub jwt_issuer: String,
     #[serde(default = "default_jwt_audience")]
     pub jwt_audience: String,
     #[serde(default = "default_jwt_expiry_hours")]
     pub jwt_expiry_hours: i64,
+    #[serde(
+        default = "default_jwt_active_kid",
+        rename = "rustshare_jwt_active_kid"
+    )]
+    pub jwt_active_kid: String,
+    #[serde(default, rename = "rustshare_jwt_accepted_kids")]
+    pub jwt_accepted_kids: Option<String>,
+    #[serde(default, rename = "rustshare_jwt_accept_legacy_until")]
+    pub jwt_accept_legacy_until: Option<String>,
     pub rustfs_endpoint: String,
     pub rustfs_public_endpoint: Option<String>,
     pub rustfs_region: String,
@@ -53,11 +74,24 @@ pub struct AppConfig {
     pub db_pool_idle_timeout_secs: u64,
     #[serde(default = "default_pool_lifetime")]
     pub db_pool_max_lifetime_secs: u64,
-    pub rustshare_chat_webhook_secret: String,
+    #[serde(default)]
+    pub rustshare_chat_webhook_secret: Zeroizing<String>,
+    #[serde(default, rename = "rustshare_memory_worker_secret")]
+    pub memory_worker_secret: Option<Zeroizing<String>>,
+    #[serde(default, rename = "rustshare_scim_bearer_token")]
+    pub scim_bearer_token: Option<Zeroizing<String>>,
+    #[serde(default, rename = "metrics_api_token")]
+    pub metrics_api_token: Option<Zeroizing<String>>,
+    #[serde(default, rename = "elembra_llm_api_key")]
+    pub llm_api_key: Option<Zeroizing<String>>,
+    #[serde(default, rename = "oidc_client_secret")]
+    pub oidc_client_secret: Option<Zeroizing<String>>,
+    #[serde(default, rename = "oidc_mobile_client_secret")]
+    pub oidc_mobile_client_secret: Option<Zeroizing<String>>,
     #[serde(default = "default_chat_authority")]
     pub rustshare_chat_authority: String,
     #[serde(default)]
-    pub rustshare_chat_bridge_secret_key: Option<String>,
+    pub rustshare_chat_bridge_secret_key: Option<Zeroizing<String>>,
     #[serde(default = "default_chat_provisioning")]
     pub rustshare_chat_provisioning: String,
     #[serde(default)]
@@ -114,13 +148,13 @@ pub struct AppConfig {
     #[serde(default, rename = "rustshare_calendar_google_client_id")]
     pub calendar_google_client_id: Option<String>,
     #[serde(default, rename = "rustshare_calendar_google_client_secret")]
-    pub calendar_google_client_secret: Option<String>,
+    pub calendar_google_client_secret: Option<Zeroizing<String>>,
     /// Microsoft/Outlook OAuth client credentials. Absent = provider
     /// unconfigured (connect returns 503, not a startup error).
     #[serde(default, rename = "rustshare_calendar_microsoft_client_id")]
     pub calendar_microsoft_client_id: Option<String>,
     #[serde(default, rename = "rustshare_calendar_microsoft_client_secret")]
-    pub calendar_microsoft_client_secret: Option<String>,
+    pub calendar_microsoft_client_secret: Option<Zeroizing<String>>,
     #[serde(
         default = "default_calendar_sync_worker_enabled",
         rename = "rustshare_calendar_sync_worker_enabled"
@@ -185,6 +219,16 @@ pub struct AppConfig {
         rename = "rustshare_calendar_sync_future_days"
     )]
     pub calendar_sync_future_days: i64,
+}
+
+impl std::fmt::Debug for AppConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AppConfig")
+            .field("configuration", &"[omitted]")
+            .field("secrets", &"[REDACTED]")
+            .finish()
+    }
 }
 
 /// Read webhook URL transport policy at the server boundary. Core only receives
@@ -254,6 +298,10 @@ fn default_jwt_audience() -> String {
 
 fn default_jwt_expiry_hours() -> i64 {
     24
+}
+
+fn default_jwt_active_kid() -> String {
+    "k1".to_string()
 }
 
 fn default_public_url() -> String {
@@ -658,7 +706,11 @@ fn validate_chat_authority(config: &AppConfig, errors: &mut Vec<String>) {
     match config.rustshare_chat_authority.as_str() {
         "local" => {}
         "buzz" => {
-            let Some(key) = config.rustshare_chat_bridge_secret_key.as_deref() else {
+            let Some(key) = config
+                .rustshare_chat_bridge_secret_key
+                .as_ref()
+                .map(|secret| secret.as_str())
+            else {
                 errors.push(
                     "RUSTSHARE_CHAT_AUTHORITY is 'buzz' but RUSTSHARE_CHAT_BRIDGE_SECRET_KEY is not set; failing closed (a silent fallback to local would be a wrong-authorization bug)".to_string(),
                 );
@@ -749,15 +801,129 @@ impl AppConfig {
     }
 
     pub(crate) fn from_env_with_transport() -> Result<(Self, StartupTransport), Vec<String>> {
-        Self::from_iter_with_transport(std::env::vars(), transport::TransportPolicy::from_env())
+        Self::from_os_iter_with_transport(
+            std::env::vars_os(),
+            transport::TransportPolicy::from_env(),
+        )
     }
 
+    #[cfg(test)]
     fn from_iter_with_transport(
         vars: impl IntoIterator<Item = (String, String)>,
+        policy: transport::TransportPolicy,
+    ) -> Result<(Self, StartupTransport), Vec<String>> {
+        Self::from_os_iter_with_transport(
+            vars.into_iter()
+                .map(|(name, value)| (OsString::from(name), OsString::from(value))),
+            policy,
+        )
+    }
+
+    fn from_os_iter_with_transport(
+        vars: impl IntoIterator<Item = (OsString, OsString)>,
         mut policy: transport::TransportPolicy,
     ) -> Result<(Self, StartupTransport), Vec<String>> {
+        let mut vars: HashMap<OsString, OsString> = vars.into_iter().collect();
+        let mut errors = Vec::new();
+        let secret_names: Vec<_> = crate::secret_config::SERVER_TOKENS
+            .iter()
+            .copied()
+            .chain(std::iter::once("RUSTSHARE_SECRET_ENCRYPTION_KEY"))
+            .collect();
+        let alias_names: Vec<_> = secret_names
+            .iter()
+            .copied()
+            .chain(std::iter::once("AWS_ACCESS_KEY_ID"))
+            .collect();
+        errors.extend(crate::secret_config::noncanonical_secret_name_errors(
+            vars.keys().cloned(),
+            &alias_names,
+        ));
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        let mut resolved_secrets = HashMap::new();
+        for name in secret_names {
+            let file_name = format!("{name}_FILE");
+            let value = rustshare_crypto::resolve_secret_sources(
+                name,
+                vars.remove(OsStr::new(name)),
+                vars.remove(OsStr::new(&file_name)),
+            );
+            match value {
+                Ok(Some(value)) => {
+                    resolved_secrets.insert(name.to_owned(), value);
+                }
+                Ok(None) => {}
+                Err(error) => errors.push(error.to_string()),
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+
+        let vars: HashMap<String, String> = vars
+            .into_iter()
+            .map(|(name, value)| {
+                let name = name.into_string().map_err(|_| {
+                    "environment variable name contains non-Unicode data".to_string()
+                })?;
+                let value = value.into_string().map_err(|_| {
+                    format!("{name}: configuration value contains non-Unicode data")
+                })?;
+                Ok((name, value))
+            })
+            .collect::<Result<_, String>>()
+            .map_err(|error| vec![error])?;
+
+        let credential_errors =
+            crate::secret_config::validate_object_store_credentials_from(|name| {
+                resolved_secrets
+                    .get(name)
+                    .map(|value| value.as_str())
+                    .or_else(|| vars.get(name).map(String::as_str))
+            });
+        if !credential_errors.is_empty() {
+            return Err(credential_errors);
+        }
+
+        let strict = policy.requires_secret_validation();
+        let machine_errors = if strict {
+            crate::secret_config::validate_machine_secrets_from(|name| {
+                resolved_secrets
+                    .get(name)
+                    .map(|value| value.as_str())
+                    .or_else(|| vars.get(name).map(String::as_str))
+            })
+        } else {
+            Vec::new()
+        };
         match envy::from_iter::<_, Self>(vars) {
             Ok(mut config) => {
+                config.jwt_secret = resolved_secrets
+                    .remove("JWT_SECRET")
+                    .unwrap_or_else(|| Zeroizing::new(String::new()));
+                config.rustshare_chat_webhook_secret = resolved_secrets
+                    .remove("RUSTSHARE_CHAT_WEBHOOK_SECRET")
+                    .unwrap_or_else(|| Zeroizing::new(String::new()));
+                config.aws_secret_access_key = resolved_secrets.remove("AWS_SECRET_ACCESS_KEY");
+                config.aws_session_token = resolved_secrets.remove("AWS_SESSION_TOKEN");
+                config.secret_encryption_key =
+                    resolved_secrets.remove("RUSTSHARE_SECRET_ENCRYPTION_KEY");
+                config.memory_worker_secret =
+                    resolved_secrets.remove("RUSTSHARE_MEMORY_WORKER_SECRET");
+                config.scim_bearer_token = resolved_secrets.remove("RUSTSHARE_SCIM_BEARER_TOKEN");
+                config.metrics_api_token = resolved_secrets.remove("METRICS_API_TOKEN");
+                config.llm_api_key = resolved_secrets.remove("ELEMBRA_LLM_API_KEY");
+                config.oidc_client_secret = resolved_secrets.remove("OIDC_CLIENT_SECRET");
+                config.oidc_mobile_client_secret =
+                    resolved_secrets.remove("OIDC_MOBILE_CLIENT_SECRET");
+                config.rustshare_chat_bridge_secret_key =
+                    resolved_secrets.remove("RUSTSHARE_CHAT_BRIDGE_SECRET_KEY");
+                config.calendar_google_client_secret =
+                    resolved_secrets.remove("RUSTSHARE_CALENDAR_GOOGLE_CLIENT_SECRET");
+                config.calendar_microsoft_client_secret =
+                    resolved_secrets.remove("RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET");
                 // An empty or whitespace-only `RUSTSHARE_PUBLIC_URL` behaves as
                 // unset. The compose passthrough injects an empty string when
                 // the operator's root `.env` omits the variable, and validating
@@ -774,9 +940,7 @@ impl AppConfig {
                 // instead of looking configured with empty OAuth credentials.
                 for credential in [
                     &mut config.calendar_google_client_id,
-                    &mut config.calendar_google_client_secret,
                     &mut config.calendar_microsoft_client_id,
-                    &mut config.calendar_microsoft_client_secret,
                 ] {
                     if let Some(value) = credential.take() {
                         let trimmed = value.trim();
@@ -785,27 +949,56 @@ impl AppConfig {
                         }
                     }
                 }
+                for credential in [
+                    &mut config.calendar_google_client_secret,
+                    &mut config.calendar_microsoft_client_secret,
+                ] {
+                    if let Some(value) = credential.take() {
+                        let trimmed = value.trim();
+                        if !trimmed.is_empty() {
+                            *credential = Some(Zeroizing::new(trimmed.to_owned()));
+                        }
+                    }
+                }
                 // Normalize once here so every consumer (startup logging, both
                 // provider clients, and the provider-status endpoint) derives
                 // redirect URIs without a doubled slash.
                 config.public_url = normalize_public_url(&config.public_url);
-                let mut errors = Vec::new();
-                let strict = transport::strict_startup_checks();
-                if strict {
-                    errors.extend(crate::secret_config::validate_machine_secrets());
-                }
+                let mut errors = machine_errors;
                 if config.jwt_secret.len() < 32 {
                     errors.push(
                         "JWT_SECRET must be at least 32 characters. Generate one with: openssl rand -base64 32".to_string(),
                     );
                 }
-                if config.jwt_secret == "dev-secret-change-in-production"
-                    || config.jwt_secret == "dev-secret-key-change-in-production-12345"
-                    || config.jwt_secret == "ci-pilot-secret"
+                if config.jwt_secret.as_str() == "dev-secret-change-in-production"
+                    || config.jwt_secret.as_str() == "dev-secret-key-change-in-production-12345"
+                    || config.jwt_secret.as_str() == "ci-pilot-secret"
                 {
                     errors.push(
                         "JWT_SECRET is using a known weak default value. Generate a strong secret with: openssl rand -base64 32".to_string(),
                     );
+                }
+                if config.jwt_active_kid.trim().is_empty() {
+                    config.jwt_active_kid = default_jwt_active_kid();
+                }
+                for optional in [
+                    &mut config.jwt_accepted_kids,
+                    &mut config.jwt_accept_legacy_until,
+                ] {
+                    if optional
+                        .as_deref()
+                        .is_some_and(|value| value.trim().is_empty())
+                    {
+                        *optional = None;
+                    }
+                }
+                if let Some(cutoff) = config.jwt_accept_legacy_until.as_deref() {
+                    if chrono::DateTime::parse_from_rfc3339(cutoff).is_err() {
+                        errors.push(
+                            "RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL must be an RFC3339 timestamp"
+                                .to_string(),
+                        );
+                    }
                 }
                 if config.rustfs_region.is_empty() {
                     errors.push("RUSTFS_REGION is required".to_string());
@@ -933,13 +1126,243 @@ mod tests {
     use super::*;
 
     #[test]
+    fn app_config_debug_redacts_all_values() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let previous = std::env::var_os("RUSTSHARE_CHAT_WEBHOOK_SECRET");
+        set_valid_base_env();
+        let sentinel = "config-debug-secret-sentinel";
+        std::env::set_var("RUSTSHARE_CHAT_WEBHOOK_SECRET", sentinel);
+        let config = AppConfig::from_env();
+        match previous {
+            Some(value) => std::env::set_var("RUSTSHARE_CHAT_WEBHOOK_SECRET", value),
+            None => std::env::remove_var("RUSTSHARE_CHAT_WEBHOOK_SECRET"),
+        }
+        let debug = format!("{:?}", config.expect("base config must pass"));
+        assert!(debug.contains("[REDACTED]"));
+        assert!(!debug.contains(sentinel));
+    }
+
+    #[test]
+    fn app_config_reads_file_based_machine_secrets_without_setting_env() {
+        let jwt = tempfile::NamedTempFile::new().unwrap();
+        let webhook = tempfile::NamedTempFile::new().unwrap();
+        let encryption = tempfile::NamedTempFile::new().unwrap();
+        use base64::Engine as _;
+        std::fs::write(
+            encryption.path(),
+            base64::engine::general_purpose::STANDARD.encode((0u8..32).collect::<Vec<_>>()),
+        )
+        .unwrap();
+        std::fs::write(jwt.path(), "test-jwt-secret-0123456789abcdef0123456789\n").unwrap();
+        std::fs::write(webhook.path(), "webhook-Secret-0123456789-abcdefghijk\r\n").unwrap();
+        let vars = [
+            (
+                "DATABASE_URL",
+                "postgres://postgres/rustshare?sslmode=require",
+            ),
+            ("JWT_SECRET_FILE", jwt.path().to_str().unwrap()),
+            (
+                "RUSTSHARE_CHAT_WEBHOOK_SECRET_FILE",
+                webhook.path().to_str().unwrap(),
+            ),
+            (
+                "RUSTSHARE_SECRET_ENCRYPTION_KEY_FILE",
+                encryption.path().to_str().unwrap(),
+            ),
+            ("RUSTFS_ENDPOINT", "https://rustfs.example.test"),
+            ("RUSTFS_REGION", "us-east-1"),
+            ("RUSTFS_BUCKET", "rustshare-files"),
+            ("RUSTSHARE_PUBLIC_URL", "https://app.example.test"),
+        ]
+        .map(|(key, value)| (key.to_owned(), value.to_owned()));
+        let (config, _) = AppConfig::from_iter_with_transport(
+            vars,
+            transport::TransportPolicy::new(true, false, false, None),
+        )
+        .expect("file secrets must parse through the same config validation");
+        assert_eq!(
+            config.jwt_secret.as_str(),
+            "test-jwt-secret-0123456789abcdef0123456789"
+        );
+        assert_eq!(
+            config.rustshare_chat_webhook_secret.as_str(),
+            "webhook-Secret-0123456789-abcdefghijk"
+        );
+    }
+
+    #[test]
+    fn production_validates_file_backed_bridge_key_with_local_authority() {
+        use base64::Engine as _;
+
+        let bridge_key = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(bridge_key.path(), "weak-bridge-key").unwrap();
+        let encryption_key = base64::engine::general_purpose::STANDARD
+            .encode(std::array::from_fn::<_, 32, _>(|index| (index + 1) as u8));
+        let vars = [
+            (
+                "DATABASE_URL",
+                "postgres://postgres/rustshare?sslmode=require",
+            ),
+            ("JWT_SECRET", "test-jwt-secret-0123456789abcdef0123456789"),
+            (
+                "RUSTSHARE_CHAT_WEBHOOK_SECRET",
+                "webhook-Secret-0123456789-abcdefghijk",
+            ),
+            ("RUSTSHARE_SECRET_ENCRYPTION_KEY", encryption_key.as_str()),
+            ("RUSTSHARE_CHAT_AUTHORITY", "local"),
+            (
+                "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY_FILE",
+                bridge_key.path().to_str().unwrap(),
+            ),
+            ("RUSTFS_ENDPOINT", "https://rustfs.example.test"),
+            ("RUSTFS_REGION", "us-east-1"),
+            ("RUSTFS_BUCKET", "rustshare-files"),
+            ("RUSTSHARE_PUBLIC_URL", "https://app.example.test"),
+        ]
+        .map(|(key, value)| (key.to_owned(), value.to_owned()));
+        let result = AppConfig::from_iter_with_transport(
+            vars,
+            transport::TransportPolicy::new(true, false, false, None),
+        );
+        let errors = match result {
+            Ok(_) => panic!("weak bridge key must fail startup validation"),
+            Err(errors) => errors,
+        };
+        assert!(errors.iter().any(|error| {
+            error.starts_with(
+                "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY: must contain at least 32 characters",
+            )
+        }));
+        assert!(errors
+            .iter()
+            .all(|error| !error.contains("weak-bridge-key")));
+    }
+
+    #[test]
+    fn production_rejects_weak_secret_loaded_from_file() {
+        use base64::Engine as _;
+
+        let jwt = tempfile::NamedTempFile::new().unwrap();
+        let webhook = tempfile::NamedTempFile::new().unwrap();
+        let encryption = tempfile::NamedTempFile::new().unwrap();
+        let weak = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        std::fs::write(jwt.path(), weak).unwrap();
+        std::fs::write(webhook.path(), "webhook-Secret-0123456789-abcdefghijk").unwrap();
+        let key: [u8; 32] = std::array::from_fn(|index| index as u8);
+        std::fs::write(
+            encryption.path(),
+            base64::engine::general_purpose::STANDARD.encode(key),
+        )
+        .unwrap();
+        let vars = [
+            ("DATABASE_URL", "postgres://postgres/rustshare"),
+            ("JWT_SECRET_FILE", jwt.path().to_str().unwrap()),
+            (
+                "RUSTSHARE_CHAT_WEBHOOK_SECRET_FILE",
+                webhook.path().to_str().unwrap(),
+            ),
+            (
+                "RUSTSHARE_SECRET_ENCRYPTION_KEY_FILE",
+                encryption.path().to_str().unwrap(),
+            ),
+            ("RUSTFS_ENDPOINT", "https://rustfs.example.test"),
+            ("RUSTFS_REGION", "us-east-1"),
+            ("RUSTFS_BUCKET", "rustshare-files"),
+            ("RUSTSHARE_PUBLIC_URL", "https://app.example.test"),
+        ]
+        .map(|(key, value)| (key.to_owned(), value.to_owned()));
+        let errors = match AppConfig::from_iter_with_transport(
+            vars,
+            transport::TransportPolicy::new(true, false, false, None),
+        ) {
+            Ok(_) => panic!("weak file-sourced JWT secret must be rejected in production"),
+            Err(errors) => errors.join("\n"),
+        };
+        assert!(errors.contains("JWT_SECRET"), "{errors}");
+        assert!(errors.contains("entropy screen"), "{errors}");
+        assert!(!errors.contains(weak));
+    }
+
+    #[test]
+    fn rejects_noncanonical_secret_environment_names() {
+        let errors = match AppConfig::from_iter_with_transport(
+            [(
+                "jwt_secret".to_owned(),
+                "test-jwt-secret-0123456789abcdef0123456789".to_owned(),
+            )],
+            transport::TransportPolicy::new(false, false, false, None),
+        ) {
+            Ok(_) => panic!("lowercase aliases must not bypass secret resolution"),
+            Err(errors) => errors.join("\n"),
+        };
+        assert!(errors.contains("JWT_SECRET"), "{errors}");
+        assert!(!errors.contains("test-jwt-secret"));
+    }
+
+    #[test]
+    fn rejects_noncanonical_aws_session_token_source_names() {
+        let errors = match AppConfig::from_iter_with_transport(
+            [(
+                "aws_session_token_file".to_owned(),
+                "/run/secrets/aws_session_token".to_owned(),
+            )],
+            transport::TransportPolicy::new(false, false, false, None),
+        ) {
+            Ok(_) => panic!("case-variant AWS session token sources must be rejected"),
+            Err(errors) => errors.join("\n"),
+        };
+        assert!(errors.contains("AWS_SESSION_TOKEN_FILE"), "{errors}");
+        assert!(!errors.contains("/run/secrets/aws_session_token"));
+    }
+
+    #[test]
+    fn rejects_noncanonical_aws_access_key_id_name() {
+        let errors = crate::secret_config::noncanonical_secret_name_errors(
+            [OsString::from("aws_access_key_id")],
+            &["AWS_ACCESS_KEY_ID"],
+        );
+        assert_eq!(
+            errors,
+            vec![
+                "AWS_ACCESS_KEY_ID: environment variable name must use uppercase spelling"
+                    .to_owned()
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_unicode_secret_values_fail_without_panicking_or_disclosing_value() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let errors = match AppConfig::from_os_iter_with_transport(
+            [(OsString::from("JWT_SECRET"), OsString::from_vec(vec![0xff]))],
+            transport::TransportPolicy::new(false, false, false, None),
+        ) {
+            Ok(_) => panic!("non-Unicode secret values must be rejected"),
+            Err(errors) => errors.join("\n"),
+        };
+        assert!(errors.contains("JWT_SECRET"), "{errors}");
+        assert!(errors.contains("non-Unicode"), "{errors}");
+        assert!(!errors.contains("�"));
+    }
+
+    #[test]
     fn startup_config_checks_all_backend_transport_endpoints() {
+        use base64::Engine as _;
+
+        let encryption_key_bytes: [u8; 32] = std::array::from_fn(|index| index as u8);
+        let encryption_key = base64::engine::general_purpose::STANDARD.encode(encryption_key_bytes);
         let config = |database, internal, public, app_origin, local_mode, opt_out| {
             AppConfig::from_iter_with_transport(
                 [
                     ("DATABASE_URL", database),
                     ("JWT_SECRET", "test-jwt-secret-0123456789abcdef0123456789"),
-                    ("RUSTSHARE_CHAT_WEBHOOK_SECRET", "test-webhook-secret"),
+                    (
+                        "RUSTSHARE_CHAT_WEBHOOK_SECRET",
+                        "test-webhook-secret-0123456789-abcdefghijk",
+                    ),
+                    ("RUSTSHARE_SECRET_ENCRYPTION_KEY", encryption_key.as_str()),
                     ("RUSTFS_ENDPOINT", internal),
                     ("RUSTFS_PUBLIC_ENDPOINT", public),
                     ("RUSTFS_REGION", "us-east-1"),
@@ -982,15 +1405,15 @@ mod tests {
         .join("\n");
         assert!(errors.contains("RUSTFS_PUBLIC_ENDPOINT"));
 
-        assert!(config(
+        let result = config(
             "postgres://postgres/rustshare",
             "http://rustfs:9000",
             "http://localhost:9000",
             "http://localhost",
             true,
             false,
-        )
-        .is_ok());
+        );
+        assert!(result.is_ok(), "{:?}", result.err());
     }
 
     #[test]
@@ -1211,6 +1634,42 @@ mod tests {
     }
 
     #[test]
+    fn from_env_reads_jwt_key_ring_and_requires_rfc3339_legacy_cutoff() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        set_valid_base_env();
+        std::env::set_var("RUSTSHARE_JWT_ACTIVE_KID", "blue-2");
+        std::env::set_var("RUSTSHARE_JWT_ACCEPTED_KIDS", "green-1,old_0");
+        std::env::set_var("RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL", "2027-01-02T03:04:05Z");
+        let config = AppConfig::from_env().expect("valid JWT settings");
+        assert_eq!(config.jwt_active_kid, "blue-2");
+        assert_eq!(config.jwt_accepted_kids.as_deref(), Some("green-1,old_0"));
+        assert_eq!(
+            config.jwt_accept_legacy_until.as_deref(),
+            Some("2027-01-02T03:04:05Z")
+        );
+
+        std::env::set_var("RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL", "tomorrow");
+        let errors = AppConfig::from_env().expect_err("invalid cutoff must fail startup");
+        assert!(errors
+            .iter()
+            .any(|error| error.contains("RFC3339 timestamp")));
+        std::env::set_var("RUSTSHARE_JWT_ACTIVE_KID", " ");
+        std::env::set_var("RUSTSHARE_JWT_ACCEPTED_KIDS", "");
+        std::env::set_var("RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL", "");
+        let config = AppConfig::from_env().expect("blank Compose optionals are unset");
+        assert_eq!(config.jwt_active_kid, "k1");
+        assert_eq!(config.jwt_accepted_kids, None);
+        assert_eq!(config.jwt_accept_legacy_until, None);
+        for name in [
+            "RUSTSHARE_JWT_ACTIVE_KID",
+            "RUSTSHARE_JWT_ACCEPTED_KIDS",
+            "RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL",
+        ] {
+            std::env::remove_var(name);
+        }
+    }
+
+    #[test]
     fn automatic_migrations_are_defaulted_but_operator_mode_is_explicit() {
         let _guard = ENV_LOCK.lock().unwrap();
         set_valid_base_env();
@@ -1290,7 +1749,10 @@ mod tests {
         assert_eq!(config.rustshare_chat_authority, "buzz");
         let expected = "a".repeat(64);
         assert_eq!(
-            config.rustshare_chat_bridge_secret_key.as_deref(),
+            config
+                .rustshare_chat_bridge_secret_key
+                .as_ref()
+                .map(|secret| secret.as_str()),
             Some(expected.as_str())
         );
     }
@@ -1758,7 +2220,10 @@ mod tests {
             Some("google-id")
         );
         assert_eq!(
-            config.calendar_google_client_secret.as_deref(),
+            config
+                .calendar_google_client_secret
+                .as_ref()
+                .map(|secret| secret.as_str()),
             Some("google-secret")
         );
         assert_eq!(
@@ -1766,7 +2231,10 @@ mod tests {
             Some("ms-id")
         );
         assert_eq!(
-            config.calendar_microsoft_client_secret.as_deref(),
+            config
+                .calendar_microsoft_client_secret
+                .as_ref()
+                .map(|secret| secret.as_str()),
             Some("ms-secret")
         );
         for name in [
@@ -1818,7 +2286,10 @@ mod tests {
             Some("google-id")
         );
         assert_eq!(
-            config.calendar_google_client_secret.as_deref(),
+            config
+                .calendar_google_client_secret
+                .as_ref()
+                .map(|secret| secret.as_str()),
             Some("google-secret")
         );
         assert_eq!(
@@ -1826,7 +2297,10 @@ mod tests {
             Some("ms-id")
         );
         assert_eq!(
-            config.calendar_microsoft_client_secret.as_deref(),
+            config
+                .calendar_microsoft_client_secret
+                .as_ref()
+                .map(|secret| secret.as_str()),
             Some("ms-secret")
         );
         for name in [

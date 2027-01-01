@@ -1002,14 +1002,6 @@ async fn user_lifecycle_audit_mutations_are_atomic_and_preserve_content() {
     )
     .await;
     record_cleanup_result(
-        sqlx::query("DELETE FROM admin_actions WHERE actor_id = $1 OR target_id = $2")
-            .bind(admin_id)
-            .bind(target_id)
-            .execute(&pool)
-            .await,
-        &mut cleanup_error,
-    );
-    record_cleanup_result(
         sqlx::query("DELETE FROM files WHERE id = $1")
             .bind(file_id)
             .execute(&pool)
@@ -1512,14 +1504,6 @@ async fn group_membership_changes_and_audits_commit_or_roll_back_together() -> T
         cleanup_statement(&pool, &statement, &mut cleanup_error).await;
     }
     record_cleanup_result(
-        sqlx::query("DELETE FROM admin_actions WHERE target_id = $1 OR actor_id = $2")
-            .bind(group_id)
-            .bind(actor_id)
-            .execute(&pool)
-            .await,
-        &mut cleanup_error,
-    );
-    record_cleanup_result(
         sqlx::query("DELETE FROM user_groups WHERE id = $1")
             .bind(group_id)
             .execute(&pool)
@@ -1835,14 +1819,6 @@ async fn group_lifecycle_changes_and_audits_commit_or_roll_back_together() -> Te
     }
     let cleanup_group_id = group_id.unwrap_or_default();
     record_cleanup_result(
-        sqlx::query("DELETE FROM admin_actions WHERE actor_id = $1 OR target_id = $2")
-            .bind(actor_id)
-            .bind(cleanup_group_id)
-            .execute(&pool)
-            .await,
-        &mut cleanup_error,
-    );
-    record_cleanup_result(
         sqlx::query("DELETE FROM user_groups WHERE created_by = $1 OR id = $2")
             .bind(actor_id)
             .bind(cleanup_group_id)
@@ -2154,13 +2130,6 @@ async fn admin_user_create_and_delete_audits_are_transactional() -> TestResult<(
         cleanup_statement(&pool, &statement, &mut cleanup_error).await;
     }
     record_cleanup_result(
-        sqlx::query("DELETE FROM admin_actions WHERE actor_id = $1")
-            .bind(actor_id)
-            .execute(&pool)
-            .await,
-        &mut cleanup_error,
-    );
-    record_cleanup_result(
         sqlx::query("DELETE FROM users WHERE id = $1 OR username = $2")
             .bind(actor_id)
             .bind(&username)
@@ -2464,13 +2433,6 @@ async fn admin_webhook_mutations_rollback_when_audit_insert_fails() -> TestResul
     ] {
         cleanup_statement(&pool, &statement, &mut cleanup_error).await;
     }
-    record_cleanup_result(
-        sqlx::query("DELETE FROM admin_actions WHERE actor_id = $1")
-            .bind(actor_id)
-            .execute(&pool)
-            .await,
-        &mut cleanup_error,
-    );
     record_cleanup_result(
         sqlx::query("DELETE FROM webhook_configs WHERE created_by = $1")
             .bind(actor_id)
@@ -2795,14 +2757,6 @@ async fn admin_workflow_mutations_rollback_when_audit_insert_fails() -> TestResu
     ] {
         cleanup_statement(&pool, &statement, &mut cleanup_error).await;
     }
-    record_cleanup_result(
-        sqlx::query("DELETE FROM admin_actions WHERE actor_id = $1 OR target_id = $2")
-            .bind(actor_id)
-            .bind(workflow_id)
-            .execute(&pool)
-            .await,
-        &mut cleanup_error,
-    );
     record_cleanup_result(
         sqlx::query("DELETE FROM workflows WHERE id = $1")
             .bind(workflow_id)

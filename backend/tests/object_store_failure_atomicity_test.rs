@@ -454,7 +454,7 @@ async fn cleanup_fixture(ctx: &TestContext, user_ids: &[Uuid], blob_keys: &[Stri
 async fn cleanup_fixture_rows(
     pool: &PgPool,
     tenant_id: Uuid,
-    user_ids: &[Uuid],
+    _user_ids: &[Uuid],
     blob_keys: &[String],
     object_store: &ObjectStore,
 ) {
@@ -463,13 +463,6 @@ async fn cleanup_fixture_rows(
         .execute(pool)
         .await
         .ok();
-    for user_id in user_ids {
-        sqlx::query("DELETE FROM events WHERE user_id = $1")
-            .bind(user_id)
-            .execute(pool)
-            .await
-            .ok();
-    }
     cleanup_tenant(pool, tenant_id).await;
     for key in blob_keys {
         sqlx::query("DELETE FROM object_gc_queue WHERE object_key = $1")

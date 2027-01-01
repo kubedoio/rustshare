@@ -34,6 +34,7 @@ SECRET_SPECS = {
     "ELEMBRA_LLM_API_KEY": ("token", False),
     "RUSTSHARE_SCIM_BEARER_TOKEN": ("token", False),
     "AWS_SECRET_ACCESS_KEY": ("token", False),
+    "AWS_SESSION_TOKEN": ("external_token", False),
     "METRICS_API_TOKEN": ("token", False),
     "RUSTSHARE_MEMORY_WORKER_SECRET": ("token", False),
     "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY": ("token", False),
@@ -108,8 +109,6 @@ def check_env(path: Path, allow_missing: bool) -> list[str]:
     if values.get("RUSTSHARE_MEMORY_EXECUTION_MODE", "").strip().casefold() == "external":
         required_names.add("RUSTSHARE_MEMORY_WORKER_SECRET")
     for name, (kind, _) in SECRET_SPECS.items():
-        if name == "RUSTSHARE_CHAT_BRIDGE_SECRET_KEY" and not chat_bridge_enabled:
-            continue
         value = values.get(name, "").strip()
         if not value:
             if name in required_names and not allow_missing:
@@ -145,6 +144,35 @@ def rust_string_list(path: Path, constant: str) -> tuple[str, ...]:
     return tuple(re.findall(r'"([^"\\]*)"', match.group(1)))
 
 
+def direct_secret_env_reads(root: Path) -> list[str]:
+    """Find runtime reads that bypass the shared _FILE-aware helper."""
+    names = tuple(name for name, (kind, _) in SECRET_SPECS.items() if kind == "token") + (
+        "AWS_SESSION_TOKEN",
+        "RUSTSHARE_SECRET_ENCRYPTION_KEY",
+    )
+    findings: list[str] = []
+    pattern = re.compile(
+        r"(?:std\s*::\s*)?env\s*::\s*var(?:_os)?\s*\(\s*\"("
+        + "|".join(map(re.escape, names))
+        + r")\"",
+        re.S,
+    )
+    for source_root in (root / "backend/server/src", root / "backend/crates"):
+        for path in source_root.rglob("*.rs"):
+            if path.name == "secret_source.rs" or "tests" in path.parts:
+                continue
+            source = path.read_text(encoding="utf-8")
+            # Unit tests may inspect environment restoration; they do not form
+            # a runtime secret-loading path.
+            source = re.split(r"\n#\[cfg\(test\)\]\s*mod tests\s*\{", source, maxsplit=1)[0]
+            for match in pattern.finditer(source):
+                line_number = source.count("\n", 0, match.start()) + 1
+                line = source.splitlines()[line_number - 1].lstrip()
+                if not line.startswith(("//", "/*", "*")):
+                    findings.append(f"{path.relative_to(root)}:{line_number}: {match.group(1)}")
+    return findings
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -155,7 +183,17 @@ def main(argv: list[str] | None = None) -> int:
     drift.add_argument("rust_file", type=Path)
     tokens = subparsers.add_parser("check-rust-server-tokens", help="verify the Rust token inventory mirror")
     tokens.add_argument("rust_file", type=Path)
+    reads = subparsers.add_parser("check-direct-secret-env-reads", help="reject runtime secret reads outside the shared helper")
+    reads.add_argument("root", type=Path, nargs="?", default=Path(__file__).resolve().parents[1])
     args = parser.parse_args(argv)
+
+    if args.command == "check-direct-secret-env-reads":
+        findings = direct_secret_env_reads(args.root)
+        if findings:
+            print("Direct secret environment reads must use rustshare_crypto::read_secret:", file=sys.stderr)
+            print("\n".join(findings), file=sys.stderr)
+            return 1
+        return 0
 
     if args.command in {"check-rust-placeholders", "check-rust-server-tokens"}:
         try:
@@ -165,7 +203,9 @@ def main(argv: list[str] | None = None) -> int:
                 message = "Machine-secret placeholder list differs from Rust SecretPolicy"
             else:
                 rust_values = rust_string_list(args.rust_file, "SERVER_TOKENS")
-                expected = tuple(name for name, (kind, _) in SECRET_SPECS.items() if kind == "token")
+                expected = tuple(
+                    name for name, (kind, _) in SECRET_SPECS.items() if kind == "token"
+                ) + ("AWS_SESSION_TOKEN",)
                 message = "Preflight machine-secret inventory differs from Rust SERVER_TOKENS"
         except (OSError, ValueError) as error:
             print(f"Cannot verify Rust placeholder list: {error}", file=sys.stderr)

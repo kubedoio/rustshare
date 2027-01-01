@@ -126,7 +126,130 @@ Default accounts (when `PASSWORD_LOGIN_ENABLED=true`):
 
 > If you left the admin password blank, retrieve it from the secure bootstrap file inside the backend container with `scripts/read-bootstrap-password.sh "$(docker compose ps -q backend)"` (path configurable via `RUSTSHARE_BOOTSTRAP_PASSWORD_FILE`).
 >
-> **Record the admin password immediately.** The bootstrap file lives in container-local storage and does **not** survive container recreation (`docker compose down`, `--force-recreate`). `RUSTSHARE_ADMIN_PASSWORD` is read only when the database has no users, so changing it later does not reset an existing account. If the sole enabled administrator loses access, use the offline recovery procedure below.
+> **Record the admin password immediately.** The bootstrap file lives in container-local storage and does **not** survive container recreation (`docker compose down`, `--force-recreate`). `RUSTSHARE_ADMIN_PASSWORD` is validated on every startup, but its value is applied only when the database has no users; changing it later does not reset an existing account. If the sole enabled administrator loses access, use the offline recovery procedure below.
+
+## File-based secrets
+
+For Compose deployments, `docker-compose.secrets.yml` shows Docker Compose
+`secrets:` mounted read-only and the corresponding `_FILE` variables. Create
+the referenced files with the required credentials on the host, keep them
+outside source control, and grant read access only to the non-root service
+identity inside each container. This mounted-file approach is recommended for
+production because secret values stay out of Compose environment files and only
+their container paths enter the backend environment. Set the host file
+ownership/ACL and parent-directory traversal permissions so the container's
+numeric service identity can read the bind-mounted file; Compose ignores `uid`,
+`gid`, and `mode` for file sources. The backend and optional memory worker run
+as UID 65532 in the supplied images. Verify access from each container after
+mounting. The example uses the PostgreSQL image's `POSTGRES_PASSWORD_FILE`
+support. For the backend,
+the `_FILE` variable contains a path inside the container (for example
+`/run/secrets/jwt_secret`); it is not the host path used by the Compose
+`secrets.<name>.file` setting. Compose resolves relative host paths from the
+project directory. Set a `*_SOURCE` variable to use a different host path.
+
+When using temporary AWS credentials, add
+`docker-compose.aws-session-token.secrets.yml` alongside
+`docker-compose.secrets.yml`; it mounts `AWS_SESSION_TOKEN` from
+`AWS_SESSION_TOKEN_SOURCE` (default `./secrets/aws_session_token`). Remove
+`AWS_SESSION_TOKEN` from `.env` and unset it in the shell before starting
+Compose.
+
+The overlay clears values from the base Compose files and provides their
+`_FILE` paths. Remove the corresponding normal secret variables from `.env`
+and unset them in the shell that runs Compose. Compose can pass either source
+through; if both reach the backend, startup fails. RustShare rejects an
+environment value alongside its `_FILE` path, including an empty value.
+`DATABASE_URL` still needs its normal
+connection-string configuration, and RustFS's own root credentials remain
+environment settings because the pinned RustFS image's `_FILE` support is not
+established here. Review those values and the other optional credentials in
+your deployment-specific Compose configuration.
+
+The server reads configured secret files once during startup. Changing a host
+file does not rotate a running process; recreate/restart the service to load a
+new value. A configured secret file must exist and be a regular file. Secret
+contents must meet the same validation rules as values supplied in the
+environment. Do not put secret contents in this overlay or in command-line
+arguments.
+
+For the independent Memory worker profile, include
+`docker-compose.memory-worker.secrets.yml` after `docker-compose.memory-worker.yml`.
+That overlay mounts the same HMAC secret into the backend and worker so both
+ends authenticate with one value:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.memory-worker.yml \
+  -f docker-compose.secrets.yml -f docker-compose.memory-worker.secrets.yml \
+  --profile memory-worker up -d
+```
+
+### Kubernetes
+
+Create a Kubernetes Secret using your organization's secret-management
+workflow, then expose each value as an environment variable or mounted file.
+For a mounted file, set the corresponding `_FILE` variable to the path inside
+the container:
+
+```yaml
+spec:
+  securityContext:
+    fsGroup: 65532
+  containers:
+    - name: rustshare
+      env:
+        - name: JWT_SECRET_FILE
+          value: /run/rustshare-secrets/jwt-secret
+      volumeMounts:
+        - name: rustshare-secrets
+          mountPath: /run/rustshare-secrets
+          readOnly: true
+  volumes:
+    - name: rustshare-secrets
+      secret:
+        secretName: rustshare-runtime
+        defaultMode: 0440
+```
+
+Alternatively, pass a secret directly with `secretKeyRef` as `JWT_SECRET`;
+do not set both `JWT_SECRET` and `JWT_SECRET_FILE`. Mount the other supported
+secret keys at paths named in their corresponding `_FILE` variables. The pod
+must be recreated to ensure RustShare reads the new file contents at startup.
+
+For example, the direct environment form is:
+
+```yaml
+env:
+  - name: JWT_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: rustshare-runtime
+        key: jwt-secret
+```
+
+### Vault Agent template
+
+Vault Agent can render a secret to a file in a shared volume. Keep the
+template free of literal credentials and restrict the rendered file and
+volume permissions. For example, with a KV v2 secret containing a
+`jwt_secret` field:
+
+```hcl
+template {
+  destination = "/run/rustshare-secrets/jwt-secret"
+  perms       = "0400"
+  contents    = <<EOT
+{{- with secret "kv/data/rustshare" -}}
+{{ .Data.data.jwt_secret }}
+{{- end -}}
+EOT
+}
+```
+
+Mount the shared volume read-only in RustShare and set
+`JWT_SECRET_FILE=/run/rustshare-secrets/jwt-secret`. Vault Agent updates to a
+rendered file do not trigger runtime reload; restart the RustShare service
+after rotation.
 
 ### Recover the sole enabled administrator
 
@@ -431,6 +554,9 @@ them with `scripts/pre-flight.sh` or manually with `openssl rand -base64 32`.
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `JWT_SECRET` | *(empty — must be set)* | Signing key for session tokens |
+| `RUSTSHARE_JWT_ACTIVE_KID` | `k1` | Key identifier used for new user and share JWTs. Change it to rotate derived per-kind signing keys while keeping the same `JWT_SECRET`. |
+| `RUSTSHARE_JWT_ACCEPTED_KIDS` | *(empty)* | Comma-separated verification-only key IDs. Include the previous active ID during a `RUSTSHARE_JWT_ACTIVE_KID` rotation; the active ID is always accepted. |
+| `RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL` | Database-persisted first successful server initialization plus the configured user-token lifetime | Optional RFC3339 UTC cutoff override for pre-kind user JWTs. The compatibility window starts at the first successful server initialization after migrations, not when an operator applies migrations. Each initialization keeps the earliest of the stored deadline, the deployment-based limit and the override in `security_config`. Removing an override or increasing the TTL cannot reopen legacy acceptance. Restart every replica to apply a shorter cutoff. Legacy share-session JWTs are not accepted. |
 | `RUSTSHARE_SECRET_ENCRYPTION_KEY` | *(empty — must be set)* | Encryption key for sensitive data |
 | `DATABASE_URL` | *(empty — must be set)* | PostgreSQL connection |
 | `RUSTFS_ENDPOINT` | `http://rustfs:9000` | Internal S3-compatible object storage |
@@ -454,6 +580,60 @@ them with `scripts/pre-flight.sh` or manually with `openssl rand -base64 32`.
 | `RUSTSHARE_CALENDAR_GOOGLE_CLIENT_SECRET` | — | Google Calendar OAuth client secret |
 | `RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_ID` | — | Microsoft/Outlook OAuth client ID. Both Microsoft credentials must be set for the connect button to work; empty/absent disables the provider (connect returns 503, not a startup error). |
 | `RUSTSHARE_CALENDAR_MICROSOFT_CLIENT_SECRET` | — | Microsoft/Outlook OAuth client secret |
+
+### PostgreSQL audit roles
+
+The audit append-only migration creates the `rustshare_audit_maintainer`
+`NOLOGIN` role and the `audit_maintenance` schema. The role owns the purge
+function and receives only the table rights that function needs. The migration
+must run as a PostgreSQL superuser because it creates a restricted owner role
+and transfers schema and function ownership. PostgreSQL roles are cluster-wide,
+so this role can own the maintenance functions in multiple databases on the
+same cluster. Migration reuses it only when its role comment, restricted
+attributes, and lack of memberships match the expected migration provenance;
+an unrelated or altered role with the same name is rejected.
+The default Compose setup remains
+compatible because its `DATABASE_URL` role is the PostgreSQL superuser.
+
+When migrations run as a separate operator, grant the non-owner runtime role
+only the audit reads, appends, sequence access, and purge execution it needs
+(replace `rustshare_app` with its role name):
+
+```sql
+REVOKE UPDATE, DELETE, TRUNCATE ON public.admin_actions, public.user_security_events, public.share_access_log, public.events FROM rustshare_app;
+GRANT USAGE ON SCHEMA public, audit_maintenance TO rustshare_app;
+GRANT SELECT, INSERT ON public.admin_actions, public.user_security_events, public.share_access_log, public.events TO rustshare_app;
+GRANT USAGE, SELECT ON SEQUENCE public.events_id_seq TO rustshare_app;
+GRANT EXECUTE ON FUNCTION audit_maintenance.purge_audit_before(regclass, timestamptz, text) TO rustshare_app;
+```
+
+Do not grant the maintenance role to the runtime account. Database owners and
+superusers retain implicit DDL authority and can alter or remove triggers. For
+that reason, deployments where the application role owns the audit tables do
+not protect against that role changing the schema; move runtime access to a
+non-owner role and keep schema ownership with an operator role as part of the
+role separation work tracked by #801. The production server checks that all
+eight guard triggers exist and are enabled at startup. Audit retention has a
+hard 30-day minimum; smaller `RETENTION_AUDIT_LOG_DAYS` values cause the purge
+to fail safely and be logged.
+
+Post-migration PostgreSQL backups include ownership references to the
+cluster-wide maintenance role, but `pg_dump` does not include global role
+creation. `scripts/restore-stack.sh` detects the audit schema in the backup
+and verifies or provisions the restricted no-login role before it drops or
+recreates the target database. Every post-migration restore therefore needs a
+PostgreSQL superuser connection, even when the role already exists: a database
+owner cannot restore the dump's cluster-role ownership references. The
+preflight aborts before database replacement if the supplied `POSTGRES_USER`
+is not a superuser. Restore also validates every compressed backup archive
+before it stops application traffic, stages RustFS archives in a temporary
+directory to verify extraction, and requires PostgreSQL's dump-complete marker,
+so corrupt or truncated payloads cannot be mistaken for a pre-migration
+backup. The host needs temporary free space for the uncompressed RustFS
+archives during this check. Treat restore bundles as trusted operator input;
+staging expands their full contents under `TMPDIR`. Python 3 is required on the
+restore host for safe archive path, entry-type, and end-marker validation.
+Pre-migration backups have no audit schema and restore without the role step.
 
 ### Frontend / build-time
 

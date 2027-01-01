@@ -27,6 +27,14 @@ use uuid::Uuid;
 const TEST_TOKEN: &str = "scim-org-scope-test-token";
 const RETRY_ATTEMPTS: usize = 3;
 
+async fn setup_scim_state() -> rustshare_server::AppState {
+    let mut state = setup_test_env().await;
+    state.scim_bearer_token = Some(std::sync::Arc::new(zeroize::Zeroizing::new(
+        TEST_TOKEN.to_owned(),
+    )));
+    state
+}
+
 fn scope_env(scope: Uuid) -> EnvGuard {
     EnvGuard::set(vec![
         ("RUSTSHARE_SCIM_BEARER_TOKEN", Some(TEST_TOKEN.to_string())),
@@ -316,7 +324,7 @@ fn usernames(body: &Value) -> Vec<String> {
 async fn scim_v2_is_scoped_to_the_configured_organization() {
     let _serial = SERIAL.lock().await;
     assert_local_database();
-    let state = setup_test_env().await;
+    let state = setup_scim_state().await;
     let pool = state.db_pool.clone();
     let app = rustshare_server::routes::scim_routes().with_state(state.clone());
     let fixture = seed_two_organizations(&pool).await;
@@ -756,7 +764,7 @@ async fn scim_v2_is_scoped_to_the_configured_organization() {
 async fn scim_v1_is_scoped_to_the_configured_organization() {
     let _serial = SERIAL.lock().await;
     assert_local_database();
-    let state = setup_test_env().await;
+    let state = setup_scim_state().await;
     let pool = state.db_pool.clone();
     let app = rustshare_server::routes::scim_routes().with_state(state.clone());
     let fixture = seed_two_organizations(&pool).await;
@@ -1042,7 +1050,7 @@ async fn scim_v1_is_scoped_to_the_configured_organization() {
 async fn scim_fails_closed_without_a_valid_organization_scope() {
     let _serial = SERIAL.lock().await;
     assert_local_database();
-    let state = setup_test_env().await;
+    let state = setup_scim_state().await;
     let pool = state.db_pool.clone();
     let app = rustshare_server::routes::scim_routes().with_state(state.clone());
     let fixture = seed_two_organizations(&pool).await;
@@ -1314,7 +1322,7 @@ fn encode_query(pairs: &[(&str, &str)]) -> String {
 async fn scim_creates_fail_with_generic_conflict_on_unique_violation() {
     let _serial = SERIAL.lock().await;
     assert_local_database();
-    let state = setup_test_env().await;
+    let state = setup_scim_state().await;
     let pool = state.db_pool.clone();
     let app = rustshare_server::routes::scim_routes().with_state(state.clone());
     let fixture = seed_two_organizations(&pool).await;
@@ -1569,7 +1577,7 @@ async fn scim_creates_fail_with_generic_conflict_on_unique_violation() {
 async fn scim_v2_filtered_lists_stay_within_scope() {
     let _serial = SERIAL.lock().await;
     assert_local_database();
-    let state = setup_test_env().await;
+    let state = setup_scim_state().await;
     let pool = state.db_pool.clone();
     let app = rustshare_server::routes::scim_routes().with_state(state.clone());
     let fixture = seed_two_organizations(&pool).await;
@@ -1733,7 +1741,7 @@ async fn scim_membership_queries_enforce_both_scope_legs() {
 
     let _serial = SERIAL.lock().await;
     assert_local_database();
-    let state = setup_test_env().await;
+    let state = setup_scim_state().await;
     let pool = state.db_pool.clone();
     let fixture = seed_two_organizations(&pool).await;
 

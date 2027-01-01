@@ -16,9 +16,9 @@ use crate::retention::{spawn_retention_cleanup_worker, RetentionConfig};
 use crate::services::chat_bootstrap::ChatBootstrapService;
 use crate::state::{AppAiService, AppState, AppUploadService, AppUserShareService};
 use crate::trash_cleanup::{spawn_trash_cleanup_worker, TrashCleanupConfig};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rand::RngExt;
-use rustshare_auth::{JwtManager, PasswordHasher};
+use rustshare_auth::{JwtLegacyPolicy, JwtManager, PasswordHasher};
 #[allow(deprecated)]
 use rustshare_core::{
     domain::{ApplicationRegistry, User},
@@ -253,12 +253,20 @@ async fn init_stores(
         async { Arc::new(MetadataStore::new(db_pool.clone())) },
         async { Arc::new(EventStore::new(db_pool.clone())) },
         async {
-            ObjectStore::new_with_endpoints(
+            ObjectStore::new_with_endpoints_and_secret(
                 transport.object_store_internal.to_string(),
                 transport.object_store_public.to_string(),
                 rustfs_region,
                 rustfs_bucket,
                 object_store_options,
+                config
+                    .aws_secret_access_key
+                    .as_ref()
+                    .map(|secret| secret.to_string()),
+                config
+                    .aws_session_token
+                    .as_ref()
+                    .map(|token| token.to_string()),
             )
             .await
             .map(|store| store.with_blob_lock_pool(blob_lock_pool))
@@ -270,13 +278,106 @@ async fn init_stores(
     Ok((metadata_store, event_store, object_store?))
 }
 
-async fn init_jwt_manager(config: &AppConfig) -> Result<Arc<JwtManager>> {
-    Ok(Arc::new(JwtManager::new(
-        config.jwt_secret.clone(),
+/// Atomically shorten the deployment deadline. Callers commit only after key validation.
+pub async fn persist_jwt_legacy_cutoff(
+    connection: &mut sqlx::PgConnection,
+    configured_until: Option<chrono::DateTime<chrono::Utc>>,
+    user_ttl_hours: i64,
+    initialized_at: chrono::DateTime<chrono::Utc>,
+) -> Result<(
+    chrono::DateTime<chrono::Utc>,
+    Option<chrono::DateTime<chrono::Utc>>,
+)> {
+    let (first_deployed_at, cutoff) = sqlx::query_as::<
+        _,
+        (
+            chrono::DateTime<chrono::Utc>,
+            Option<chrono::DateTime<chrono::Utc>>,
+        ),
+    >(
+        "UPDATE security_config
+         SET first_deployed_at = COALESCE(first_deployed_at, $3),
+             jwt_legacy_accept_until = LEAST(
+             jwt_legacy_accept_until,
+             COALESCE(first_deployed_at, $3) + ($1 * INTERVAL '1 hour'),
+             $2::timestamptz
+         )
+         WHERE id = 1
+         RETURNING first_deployed_at, jwt_legacy_accept_until",
+    )
+    .bind(user_ttl_hours as f64)
+    .bind(configured_until)
+    .bind(initialized_at)
+    .fetch_one(connection)
+    .await?;
+    Ok((first_deployed_at, cutoff))
+}
+
+fn jwt_legacy_cutoff_override(config: &AppConfig) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+    config
+        .jwt_accept_legacy_until
+        .as_deref()
+        .map(|value| {
+            chrono::DateTime::parse_from_rfc3339(value)
+                .context("RUSTSHARE_JWT_ACCEPT_LEGACY_UNTIL must be RFC3339")
+                .map(|date| date.with_timezone(&chrono::Utc))
+        })
+        .transpose()
+}
+
+fn jwt_manager_from_config(
+    config: &AppConfig,
+    deployed_at: chrono::DateTime<chrono::Utc>,
+    legacy_until: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<Arc<JwtManager>> {
+    let accepted_kids = config
+        .jwt_accepted_kids
+        .as_deref()
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|kid| !kid.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let manager = JwtManager::with_key_ring_at(
+        config.jwt_secret.to_string(),
         config.jwt_issuer.clone(),
         config.jwt_audience.clone(),
         config.jwt_expiry_hours,
-    )))
+        &config.jwt_active_kid,
+        &accepted_kids,
+        JwtLegacyPolicy {
+            accepted_until: legacy_until,
+            deployed_at,
+        },
+    )?;
+    Ok(Arc::new(manager))
+}
+
+fn init_jwt_manager(config: &AppConfig) -> Result<Arc<JwtManager>> {
+    // ShareService needs a signer during service construction; request verifiers
+    // receive the persisted legacy policy after all fallible startup work.
+    let now = chrono::Utc::now();
+    let configured_until = jwt_legacy_cutoff_override(config)?;
+    if configured_until.is_some() {
+        let _ = jwt_manager_from_config(config, now, configured_until)?;
+    }
+    jwt_manager_from_config(config, now, None)
+}
+
+async fn finalize_jwt_manager(config: &AppConfig, db_pool: &PgPool) -> Result<Arc<JwtManager>> {
+    let configured_until = jwt_legacy_cutoff_override(config)?;
+    let mut tx = db_pool.begin().await?;
+    let (deployed_at, legacy_until) = persist_jwt_legacy_cutoff(
+        &mut tx,
+        configured_until,
+        config.jwt_expiry_hours,
+        chrono::Utc::now(),
+    )
+    .await?;
+    let manager = jwt_manager_from_config(config, deployed_at, legacy_until)?;
+    tx.commit().await?;
+    Ok(manager)
 }
 
 async fn init_broadcaster(config: &AppConfig) -> Result<Arc<EventBroadcaster>> {
@@ -416,14 +517,20 @@ async fn init_services(
     calendar_service.configure_google(
         crate::services::google_calendar::GoogleCalendarClient::from_config(
             config.calendar_google_client_id.clone(),
-            config.calendar_google_client_secret.clone(),
+            config
+                .calendar_google_client_secret
+                .as_ref()
+                .map(|secret| secret.to_string()),
             &config.public_url,
         ),
     );
     calendar_service.configure_outlook(
         crate::services::outlook_calendar::OutlookCalendarClient::from_config(
             config.calendar_microsoft_client_id.clone(),
-            config.calendar_microsoft_client_secret.clone(),
+            config
+                .calendar_microsoft_client_secret
+                .as_ref()
+                .map(|secret| secret.to_string()),
             &config.public_url,
         ),
     );
@@ -633,7 +740,7 @@ async fn init_services(
         upload_doc_store_path
     );
 
-    let chat_webhook_secret = config.rustshare_chat_webhook_secret.clone();
+    let chat_webhook_secret = config.rustshare_chat_webhook_secret.to_string();
     let chat_integration_service = Arc::new(ChatIntegrationService::new_with_max_age(
         Arc::clone(&metadata_store),
         Arc::clone(&event_store),
@@ -680,15 +787,22 @@ pub async fn init_app() -> Result<AppState> {
 
     let (config, transport) = match AppConfig::from_env_with_transport() {
         Ok(c) => c,
-        Err(errors) => {
+        Err(_) => {
             eprintln!("\n❌ Configuration errors — server cannot start:\n");
-            for error in &errors {
-                eprintln!("  ✗ {}", error);
-            }
+            eprintln!("  ✗ Configuration is invalid; details are suppressed to protect configured secrets.");
             eprintln!();
             return Err(anyhow::anyhow!("Configuration invalid"));
         }
     };
+    let memory_worker_auth = config
+        .memory_worker_secret
+        .as_ref()
+        .filter(|secret| !secret.trim().is_empty())
+        .map(|secret| crate::memory_worker_auth::MemoryWorkerRequestAuth::new(secret.as_str()))
+        .transpose()
+        .map_err(|error| anyhow::anyhow!("external Memory worker auth is invalid: {error}"))?;
+    let admin_password_secret = rustshare_crypto::read_secret("RUSTSHARE_ADMIN_PASSWORD")
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
 
     init_tracing(&config.log_format);
     transport.policy.warn_if_opted_out();
@@ -696,12 +810,15 @@ pub async fn init_app() -> Result<AppState> {
     info!("Starting RustShare server");
 
     let db_pool = init_database(&config, transport.database.clone()).await?;
+    if !cfg!(debug_assertions) {
+        crate::retention::verify_audit_guards(&db_pool).await?;
+    }
     let blob_lock_pool = init_blob_lock_pool(transport.database.clone()).await?;
 
     let (metadata_store, event_store, object_store) =
         init_stores(&config, &transport, db_pool.clone(), blob_lock_pool).await?;
 
-    let jwt_manager = init_jwt_manager(&config).await?;
+    let jwt_manager = init_jwt_manager(&config)?;
 
     let broadcaster = init_broadcaster(&config).await?;
 
@@ -715,14 +832,18 @@ pub async fn init_app() -> Result<AppState> {
         permission_resolver,
     ) = init_repositories(db_pool.clone()).await?;
 
-    let encryption_key = std::env::var("RUSTSHARE_SECRET_ENCRYPTION_KEY").unwrap_or_default();
+    let encryption_key = config
+        .secret_encryption_key
+        .as_ref()
+        .map(|key| key.as_str())
+        .unwrap_or_default();
     if encryption_key == "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" {
         return Err(anyhow::anyhow!(
             "RUSTSHARE_SECRET_ENCRYPTION_KEY is using a known weak default value. Generate a strong key with: openssl rand -base64 32"
         ));
     }
     let secret_key = Arc::new(
-        SecretEncryptionKey::from_env()
+        SecretEncryptionKey::from_encoded(encryption_key)
             .map_err(|e| anyhow::anyhow!("Secret encryption key error: {}", e))?,
     );
 
@@ -880,8 +1001,10 @@ pub async fn init_app() -> Result<AppState> {
         shutdown_tx.subscribe(),
     );
     if memory_execution_mode == MemoryExecutionMode::External {
-        crate::memory_worker_auth::MemoryWorkerRequestAuth::from_env()
-            .map_err(|error| anyhow::anyhow!("external Memory worker auth is invalid: {error}"))?;
+        anyhow::ensure!(
+            memory_worker_auth.is_some(),
+            "external Memory worker auth is not configured"
+        );
     }
 
     if config.mail_import_worker_enabled {
@@ -941,8 +1064,10 @@ pub async fn init_app() -> Result<AppState> {
         let admin_username = std::env::var("RUSTSHARE_ADMIN_USERNAME")?;
         let admin_email = std::env::var("RUSTSHARE_ADMIN_EMAIL")?;
 
-        let (admin_password, is_user_provided_password) =
-            resolve_admin_password(std::env::var("RUSTSHARE_ADMIN_PASSWORD").ok());
+        let admin_password = admin_password_secret
+            .as_ref()
+            .map(|value| value.to_string());
+        let (admin_password, is_user_provided_password) = resolve_admin_password(admin_password);
 
         let password_hash = PasswordHasher::hash(&admin_password)?;
         let admin_user = User::new(
@@ -1001,7 +1126,16 @@ pub async fn init_app() -> Result<AppState> {
         .map_err(|e| anyhow::anyhow!("Failed to seed default templates: {}", e))?;
     info!("Default Applications and templates seeded");
 
-    if seed_oidc_config_from_env(&db_pool, &services.secret_key).await? {
+    if seed_oidc_config_from_env(
+        &db_pool,
+        &services.secret_key,
+        config
+            .oidc_client_secret
+            .as_ref()
+            .map(|secret| secret.as_str()),
+    )
+    .await?
+    {
         info!("Seeded initial OIDC config from environment bootstrap values");
     }
 
@@ -1153,17 +1287,21 @@ pub async fn init_app() -> Result<AppState> {
         .with_execution_fence(memory_execution_fence),
     );
     let outbox_consumers: Vec<Arc<dyn rustshare_integration_events::OutboxConsumer>> =
-        crate::buzz_bridge::BuzzAdmissionBridge::from_env_with_pool(db_pool.clone())
-            .map(|consumer| {
-                Arc::new(consumer) as Arc<dyn rustshare_integration_events::OutboxConsumer>
-            })
-            .into_iter()
-            .chain([
-                memory_projection_consumer as Arc<dyn rustshare_integration_events::OutboxConsumer>,
-                memory_files_projection_consumer
-                    as Arc<dyn rustshare_integration_events::OutboxConsumer>,
-            ])
-            .collect();
+        crate::buzz_bridge::BuzzAdmissionBridge::from_env_with_pool(
+            db_pool.clone(),
+            config
+                .rustshare_chat_bridge_secret_key
+                .as_ref()
+                .map(|secret| secret.as_str()),
+        )
+        .map(|consumer| Arc::new(consumer) as Arc<dyn rustshare_integration_events::OutboxConsumer>)
+        .into_iter()
+        .chain([
+            memory_projection_consumer as Arc<dyn rustshare_integration_events::OutboxConsumer>,
+            memory_files_projection_consumer
+                as Arc<dyn rustshare_integration_events::OutboxConsumer>,
+        ])
+        .collect();
     let registration_only_consumers = if memory_execution_mode == MemoryExecutionMode::External {
         [crate::memory_files_projection::MEMORY_FILES_PROJECTION_CONSUMER_ID.to_owned()]
             .into_iter()
@@ -1203,8 +1341,10 @@ pub async fn init_app() -> Result<AppState> {
         .with_memory_files_catalog(Arc::clone(&memory_files_catalog_store)),
     );
     let llm_provider = if config.ai_enabled {
-        crate::services::ask_workspace::OpenAiCompatibleProvider::from_env()
-            .map_err(|error| anyhow::anyhow!("LLM provider configuration failed: {error}"))?
+        crate::services::ask_workspace::OpenAiCompatibleProvider::from_api_key(
+            config.llm_api_key.as_ref().map(|key| key.as_str()),
+        )
+        .map_err(|error| anyhow::anyhow!("LLM provider configuration failed: {error}"))?
     } else {
         None
     };
@@ -1213,7 +1353,7 @@ pub async fn init_app() -> Result<AppState> {
         llm_provider,
     ));
 
-    let state = AppState {
+    let mut state = AppState {
         db_pool,
         metadata_store,
         event_store,
@@ -1247,6 +1387,23 @@ pub async fn init_app() -> Result<AppState> {
         brainstorming_service: services.brainstorming_service,
         user_repository: services.user_repository,
         public_base_url,
+        metrics_api_token: config
+            .metrics_api_token
+            .as_ref()
+            .map(|secret| Arc::new(secret.clone())),
+        scim_bearer_token: config
+            .scim_bearer_token
+            .as_ref()
+            .map(|secret| Arc::new(secret.clone())),
+        chat_bridge_secret_key: config
+            .rustshare_chat_bridge_secret_key
+            .as_ref()
+            .map(|secret| Arc::new(secret.clone())),
+        oidc_mobile_client_secret: config
+            .oidc_mobile_client_secret
+            .as_ref()
+            .map(|secret| Arc::new(secret.clone())),
+        memory_worker_auth: memory_worker_auth.map(Arc::new),
         collab_rooms: Arc::new(CollabRooms::new()),
         vault_sync_service: services.vault_sync_service,
         chat_integration_service: services.chat_integration_service,
@@ -1273,6 +1430,7 @@ pub async fn init_app() -> Result<AppState> {
         prometheus_handle,
     };
 
+    state.jwt_manager = finalize_jwt_manager(&config, &state.db_pool).await?;
     Ok(state)
 }
 

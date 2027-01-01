@@ -874,22 +874,30 @@ async fn full_sync_sweep_soft_deletes_absent_in_window_events() {
     let user = harness.create_user("cal_o_sweep").await;
     let source = harness.create_outlook_source(user.id).await;
     let client = mock_client(&base);
+    let now = chrono::Utc::now();
+    let evt_1_start = (now + chrono::Duration::days(7)).to_rfc3339();
+    let evt_1_end = (now + chrono::Duration::days(7) + chrono::Duration::hours(1)).to_rfc3339();
+    let evt_2_start = (now + chrono::Duration::days(8)).to_rfc3339();
+    let evt_2_end = (now + chrono::Duration::days(8) + chrono::Duration::minutes(30)).to_rfc3339();
+    let far_future_start = (now + chrono::Duration::days(400)).to_rfc3339();
+    let far_future_end =
+        (now + chrono::Duration::days(400) + chrono::Duration::minutes(30)).to_rfc3339();
 
-    // Run 1: full sync of evt-1 and evt-2.
+    // Keep evt-1 and evt-2 inside the 90d-back / 365d-forward window, with a
+    // directly seeded event beyond the forward boundary.
     {
         let queue = mock.data_queue();
         queue.push_back(MockResponse::ok(json!({
             "value": [
-                graph_event("evt-1", "Kept", "2026-10-05T14:00:00Z", "2026-10-05T15:00:00Z"),
-                graph_event("evt-2", "Deleted upstream", "2026-10-06T09:00:00Z", "2026-10-06T09:30:00Z")
+                graph_event("evt-1", "Kept", &evt_1_start, &evt_1_end),
+                graph_event("evt-2", "Deleted upstream", &evt_2_start, &evt_2_end)
             ],
             "@odata.deltaLink": "http://graph.example/v1.0/me/calendarView/delta?$deltatoken=cursor-sweep-1"
         }))).await;
     }
     let first = run_claimed_sync(&harness, &client, &source, WORKER_A).await;
     assert!(matches!(first, SyncOutcome::Completed { upserted: 2, .. }));
-    // Seed an out-of-window far-future row directly (the sync window is
-    // 90d back / 365d forward; 2028 is well beyond it).
+    // Seed an out-of-window far-future row directly.
     let far_future_event = CalendarEvent {
         id: Uuid::new_v4(),
         tenant_id: harness.tenant_id,
@@ -901,8 +909,8 @@ async fn full_sync_sweep_soft_deletes_absent_in_window_events() {
         title: "Beyond the window".to_string(),
         description: None,
         location: None,
-        starts_at: "2028-01-01T09:00:00Z".parse().unwrap(),
-        ends_at: "2028-01-01T09:30:00Z".parse().unwrap(),
+        starts_at: far_future_start.parse().unwrap(),
+        ends_at: far_future_end.parse().unwrap(),
         all_day: false,
         original_date: None,
         timezone: "UTC".to_string(),
@@ -933,7 +941,7 @@ async fn full_sync_sweep_soft_deletes_absent_in_window_events() {
     {
         let queue = mock.data_queue();
         queue.push_back(MockResponse::ok(json!({
-            "value": [graph_event("evt-1", "Kept", "2026-10-05T14:00:00Z", "2026-10-05T15:00:00Z")],
+            "value": [graph_event("evt-1", "Kept", &evt_1_start, &evt_1_end)],
             "@odata.deltaLink": "http://graph.example/v1.0/me/calendarView/delta?$deltatoken=cursor-sweep-2"
         }))).await;
     }

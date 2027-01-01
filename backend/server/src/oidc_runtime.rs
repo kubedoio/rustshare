@@ -1,4 +1,5 @@
 use std::{
+    fmt,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -41,7 +42,7 @@ struct CachedProviderMetadata {
     fetched_at: Instant,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct OidcRuntimeSettings {
     pub enabled: bool,
     pub provider_name: Option<String>,
@@ -55,7 +56,31 @@ pub struct OidcRuntimeSettings {
     pub device_pair_code_ttl_seconds: Option<i32>,
 }
 
-#[derive(Clone, Debug)]
+impl fmt::Debug for OidcRuntimeSettings {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("OidcRuntimeSettings")
+            .field("enabled", &self.enabled)
+            .field("provider_name", &self.provider_name)
+            .field("client_id", &self.client_id)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("issuer_url", &self.issuer_url)
+            .field("redirect_url", &self.redirect_url)
+            .field("login_label", &self.login_label)
+            .field("scopes", &self.scopes)
+            .field("auto_provision_users", &self.auto_provision_users)
+            .field(
+                "device_pair_code_ttl_seconds",
+                &self.device_pair_code_ttl_seconds,
+            )
+            .finish()
+    }
+}
+
+#[derive(Clone)]
 pub struct OidcWebRuntimeConfig {
     pub client_id: String,
     pub client_secret: String,
@@ -66,13 +91,39 @@ pub struct OidcWebRuntimeConfig {
     pub auto_provision_users: bool,
 }
 
-#[derive(Clone, Debug)]
+impl fmt::Debug for OidcWebRuntimeConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("OidcWebRuntimeConfig")
+            .field("client_id", &self.client_id)
+            .field("client_secret", &"[REDACTED]")
+            .field("issuer_url", &self.issuer_url)
+            .field("redirect_url", &self.redirect_url)
+            .field("login_label", &self.login_label)
+            .field("scopes", &self.scopes)
+            .field("auto_provision_users", &self.auto_provision_users)
+            .finish()
+    }
+}
+
+#[derive(Clone)]
 pub struct MobileOidcRuntimeConfig {
     pub issuer_url: String,
     pub client_id: String,
-    pub client_secret: Option<String>,
     pub allowed_redirect_uris: Vec<String>,
     pub scopes: Vec<String>,
+}
+
+impl fmt::Debug for MobileOidcRuntimeConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("MobileOidcRuntimeConfig")
+            .field("issuer_url", &self.issuer_url)
+            .field("client_id", &self.client_id)
+            .field("allowed_redirect_uris", &self.allowed_redirect_uris)
+            .field("scopes", &self.scopes)
+            .finish()
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -89,7 +140,7 @@ struct OidcConfigRow {
     device_pair_code_ttl_seconds: Option<i32>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct OidcEnvBootstrapConfig {
     client_id: String,
     client_secret: String,
@@ -180,7 +231,6 @@ impl OidcRuntimeSettings {
             .clone()
             .or_else(|| non_empty_env("OIDC_ISSUER_URL"))?;
         let client_id = non_empty_env("OIDC_MOBILE_CLIENT_ID")?;
-        let client_secret = non_empty_env("OIDC_MOBILE_CLIENT_SECRET");
         let allowed_redirect_uris = mobile_redirect_uris_from_env();
 
         if allowed_redirect_uris.is_empty() {
@@ -196,7 +246,6 @@ impl OidcRuntimeSettings {
         Some(MobileOidcRuntimeConfig {
             issuer_url,
             client_id,
-            client_secret,
             allowed_redirect_uris,
             scopes,
         })
@@ -352,8 +401,9 @@ pub async fn invalidate_oidc_runtime_cache(state: &AppState) {
 pub async fn seed_oidc_config_from_env(
     pool: &PgPool,
     secret_key: &SecretEncryptionKey,
+    client_secret: Option<&str>,
 ) -> anyhow::Result<bool> {
-    let Some(seed) = OidcEnvBootstrapConfig::from_env() else {
+    let Some(seed) = OidcEnvBootstrapConfig::from_env(client_secret) else {
         return Ok(false);
     };
 
@@ -427,10 +477,10 @@ fn oidc_row_needs_bootstrap(row: &OidcConfigRow) -> bool {
 }
 
 impl OidcEnvBootstrapConfig {
-    fn from_env() -> Option<Self> {
+    fn from_env(client_secret: Option<&str>) -> Option<Self> {
         Some(Self {
             client_id: non_empty_env("OIDC_CLIENT_ID")?,
-            client_secret: non_empty_env("OIDC_CLIENT_SECRET")?,
+            client_secret: trim_to_option(client_secret.map(str::to_owned))?,
             issuer_url: non_empty_env("OIDC_ISSUER_URL")?,
             redirect_url: non_empty_env("OIDC_REDIRECT_URL")?,
             login_label: non_empty_env("OIDC_LOGIN_LABEL"),
@@ -485,7 +535,47 @@ fn trim_to_option(value: Option<String>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{default_scopes, trim_to_option, OidcRuntimeSettings};
+    use super::{
+        default_scopes, trim_to_option, MobileOidcRuntimeConfig, OidcRuntimeSettings,
+        OidcWebRuntimeConfig,
+    };
+
+    #[test]
+    fn oidc_runtime_debug_redacts_client_secrets() {
+        let sentinel = "oidc-secret-debug-sentinel";
+        let settings = OidcRuntimeSettings {
+            enabled: true,
+            provider_name: None,
+            client_id: Some("client-id".to_string()),
+            client_secret: Some(sentinel.to_string()),
+            issuer_url: Some("https://issuer.example.com".to_string()),
+            redirect_url: Some("https://app.example.com/callback".to_string()),
+            login_label: None,
+            scopes: default_scopes(),
+            auto_provision_users: false,
+            device_pair_code_ttl_seconds: None,
+        };
+        let web = OidcWebRuntimeConfig {
+            client_id: "client-id".to_string(),
+            client_secret: sentinel.to_string(),
+            issuer_url: "https://issuer.example.com".to_string(),
+            redirect_url: "https://app.example.com/callback".to_string(),
+            login_label: None,
+            scopes: default_scopes(),
+            auto_provision_users: false,
+        };
+        let mobile = MobileOidcRuntimeConfig {
+            issuer_url: "https://issuer.example.com".to_string(),
+            client_id: "mobile-client".to_string(),
+            allowed_redirect_uris: vec!["elembra://callback".to_string()],
+            scopes: default_scopes(),
+        };
+        for debug in [format!("{settings:?}"), format!("{web:?}")] {
+            assert!(debug.contains("[REDACTED]"));
+            assert!(!debug.contains(sentinel));
+        }
+        assert!(!format!("{mobile:?}").contains(sentinel));
+    }
 
     #[test]
     fn runtime_settings_require_complete_web_config() {

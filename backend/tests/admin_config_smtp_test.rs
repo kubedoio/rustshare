@@ -88,11 +88,6 @@ async fn create_test_admin(pool: &sqlx::PgPool, suffix: &str) -> Uuid {
 
 async fn cleanup_users(pool: &sqlx::PgPool, user_ids: &[Uuid]) {
     for id in user_ids {
-        sqlx::query("DELETE FROM admin_actions WHERE actor_id = $1 OR target_id = $1")
-            .bind(id)
-            .execute(pool)
-            .await
-            .ok();
         sqlx::query("DELETE FROM users WHERE id = $1")
             .bind(id)
             .execute(pool)
@@ -599,7 +594,6 @@ async fn smtp_config_update_rolls_back_when_audit_insert_fails() -> TestResult<(
         format!("DROP TRIGGER IF EXISTS {trigger_name} ON admin_actions"),
         format!("DROP FUNCTION IF EXISTS {function_name}()"),
         format!("DROP SEQUENCE IF EXISTS {sequence_name}"),
-        format!("DELETE FROM admin_actions WHERE actor_id = '{actor_id}'"),
         format!(
             "UPDATE smtp_config SET enabled = false, host = NULL, port = NULL,
              username = NULL, password_enc = NULL, from_address = NULL,

@@ -4,6 +4,7 @@ use axum::{
     body::{to_bytes, Body},
     extract::ConnectInfo,
     http::{header, Request, StatusCode},
+    Router,
 };
 use rustshare_server::middleware::TrustedProxies;
 use serde_json::Value;
@@ -12,6 +13,188 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tower::ServiceExt;
 use uuid::Uuid;
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL and RustFS"]
+async fn wrong_jwt_kinds_are_rejected_by_both_http_endpoint_families() {
+    assert_disposable_test_destinations();
+    let (state, _) = common::setup_test_server().await;
+    let manager = &state.jwt_manager;
+    let share_token = manager
+        .issue(&rustshare_auth::ShareSessionClaims::new(
+            Uuid::new_v4(),
+            None,
+            None,
+            rustshare_core::domain::SharePermissions::View,
+            Uuid::new_v4(),
+            manager.registered(rustshare_auth::TokenKind::ShareSession),
+        ))
+        .expect("share session token");
+    let user_token = manager
+        .generate(Uuid::new_v4(), "kind-check@example.test", Uuid::new_v4())
+        .expect("user token");
+    let app = Router::new()
+        .merge(rustshare_server::routes::device_management_routes())
+        .merge(rustshare_server::routes::public_share_routes())
+        .with_state(state);
+
+    for (path, token) in [
+        ("/api/v1/user/devices", share_token),
+        ("/api/v1/public/share/irrelevant/info/session", user_token),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL and RustFS"]
+async fn jwt_legacy_cutoff_is_persisted_after_first_initialization() {
+    assert_disposable_test_destinations();
+    let (state, _) = common::setup_test_server().await;
+    let mut tx = state.db_pool.begin().await.unwrap();
+    use rustshare_server::bootstrap::persist_jwt_legacy_cutoff as persist;
+    sqlx::query(
+        "UPDATE security_config
+         SET first_deployed_at = $1, jwt_legacy_accept_until = NULL
+         WHERE id = 1",
+    )
+    .bind(chrono::Utc::now() - chrono::Duration::days(7))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../migrations/20261230130000_jwt_cutoff_starts_on_initialization.sql"
+    ))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let first_deployed_after_migration =
+        sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
+            "SELECT first_deployed_at FROM security_config WHERE id = 1",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(first_deployed_after_migration, None);
+    sqlx::query("UPDATE security_config SET jwt_legacy_accept_until = NULL WHERE id = 1")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let initialized_at = chrono::Utc::now();
+    let (first_deployed_at, default) = persist(&mut tx, None, 24, initialized_at).await.unwrap();
+    let default = default.unwrap();
+    assert_eq!(
+        first_deployed_at.timestamp_micros(),
+        initialized_at.timestamp_micros()
+    );
+    assert_eq!(default, first_deployed_at + chrono::Duration::hours(24));
+    assert_eq!(
+        persist(&mut tx, None, 48, initialized_at).await.unwrap(),
+        (first_deployed_at, Some(default))
+    );
+    let earlier = default - chrono::Duration::hours(25);
+    for value in [Some(earlier), None, Some(default)] {
+        assert_eq!(
+            persist(&mut tx, value, 48, initialized_at).await.unwrap(),
+            (first_deployed_at, Some(earlier))
+        );
+    }
+    sqlx::query("UPDATE security_config SET jwt_legacy_accept_until = NULL WHERE id = 1")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(
+        persist(&mut tx, Some(earlier), 24, initialized_at)
+            .await
+            .unwrap(),
+        (first_deployed_at, Some(earlier))
+    );
+    assert_eq!(
+        persist(&mut tx, None, 24, initialized_at).await.unwrap(),
+        (first_deployed_at, Some(earlier))
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL and RustFS"]
+async fn jwt_legacy_cutoff_commit_is_visible_to_another_connection() {
+    assert_disposable_test_destinations();
+    let (state, _) = common::setup_test_server().await;
+    let pool = state.db_pool.clone();
+    let original = sqlx::query_as::<
+        _,
+        (
+            Option<chrono::DateTime<chrono::Utc>>,
+            Option<chrono::DateTime<chrono::Utc>>,
+        ),
+    >(
+        "SELECT first_deployed_at, jwt_legacy_accept_until FROM security_config WHERE id = 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let database_url = std::env::var("DATABASE_URL").expect("disposable test database URL");
+    let observer = sqlx::PgPool::connect(&database_url).await.unwrap();
+    let initialized_at = chrono::Utc::now();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE security_config
+         SET first_deployed_at = NULL, jwt_legacy_accept_until = NULL
+         WHERE id = 1",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    use rustshare_server::bootstrap::persist_jwt_legacy_cutoff as persist;
+    let persisted = persist(&mut tx, None, 24, initialized_at).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let observed = sqlx::query_as::<
+        _,
+        (
+            chrono::DateTime<chrono::Utc>,
+            Option<chrono::DateTime<chrono::Utc>>,
+        ),
+    >(
+        "SELECT first_deployed_at, jwt_legacy_accept_until FROM security_config WHERE id = 1",
+    )
+    .fetch_one(&observer)
+    .await;
+    observer.close().await;
+
+    let mut cleanup = pool.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE security_config
+         SET first_deployed_at = $1, jwt_legacy_accept_until = $2
+         WHERE id = 1",
+    )
+    .bind(original.0)
+    .bind(original.1)
+    .execute(&mut *cleanup)
+    .await
+    .unwrap();
+    cleanup.commit().await.unwrap();
+
+    let (first_deployed_at, cutoff) = observed.unwrap();
+    assert_eq!(first_deployed_at, persisted.0);
+    assert_eq!(cutoff, persisted.1);
+    assert_eq!(
+        first_deployed_at.timestamp_micros(),
+        initialized_at.timestamp_micros()
+    );
+}
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL and RustFS"]

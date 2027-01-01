@@ -7,10 +7,7 @@ use rustshare_core::{
     services::{ContentIndexer, KeywordIndexer, SimpleEmbeddingGenerator, VectorStore},
 };
 use rustshare_server::{
-    config::{
-        transport::{strict_startup_checks, TransportPolicy},
-        OutboxWorkerConfig,
-    },
+    config::{transport::TransportPolicy, OutboxWorkerConfig},
     memory_files_external_reconcile::{self, ExternalReconcileConfig},
     memory_files_worker_consumer::MemoryFilesWorkerConsumer,
     memory_worker_files_client::MemoryWorkerFilesClient,
@@ -62,10 +59,8 @@ async fn main() -> anyhow::Result<()> {
         "elembra-memory-worker requires RUSTSHARE_MEMORY_EXECUTION_MODE=external"
     );
 
-    if strict_startup_checks() {
-        rustshare_server::secret_config::validate_memory_worker_secret()
-            .map_err(anyhow::Error::msg)?;
-    }
+    let memory_worker_secret = rustshare_server::secret_config::validate_memory_worker_secret()
+        .map_err(anyhow::Error::msg)?;
 
     let database_url = std::env::var("MEMORY_DATABASE_URL")
         .map_err(|_| anyhow::anyhow!("MEMORY_DATABASE_URL is required"))?;
@@ -79,7 +74,7 @@ async fn main() -> anyhow::Result<()> {
     );
     let mut transport = TransportPolicy::from_env();
     let database = transport.database_options("MEMORY_DATABASE_URL", &database_url)?;
-    let files = MemoryWorkerFilesClient::from_env(&mut transport)?;
+    let files = MemoryWorkerFilesClient::from_env(&mut transport, &memory_worker_secret)?;
     transport.warn_if_opted_out();
     let pool = PgPoolOptions::new()
         .max_connections(max_connections)

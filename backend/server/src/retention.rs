@@ -5,6 +5,44 @@ use std::{sync::Arc, time::Duration};
 use rustshare_storage::{MetadataStore, ObjectStore};
 use tracing::{error, info, warn};
 
+/// Verify that every audit table has its row and statement append-only guards.
+pub async fn verify_audit_guards(pool: &sqlx::PgPool) -> anyhow::Result<()> {
+    let enabled_guards: i64 = sqlx::query_scalar(
+        r#"
+        WITH expected(table_name, trigger_name, trigger_type) AS (
+            VALUES
+                ('admin_actions', 'admin_actions_append_only_guard', 27),
+                ('admin_actions', 'admin_actions_truncate_guard', 34),
+                ('user_security_events', 'user_security_events_append_only_guard', 27),
+                ('user_security_events', 'user_security_events_truncate_guard', 34),
+                ('share_access_log', 'share_access_log_append_only_guard', 27),
+                ('share_access_log', 'share_access_log_truncate_guard', 34),
+                ('events', 'events_append_only_guard', 27),
+                ('events', 'events_truncate_guard', 34)
+        )
+        SELECT count(*)
+        FROM expected e
+        JOIN pg_trigger t ON t.tgname = e.trigger_name
+        JOIN pg_class c ON c.oid = t.tgrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public'
+          AND c.relname = e.table_name
+          AND t.tgname = e.trigger_name
+          AND NOT t.tgisinternal
+          AND t.tgenabled = 'O'
+          AND t.tgtype = e.trigger_type
+          AND t.tgfoid = 'audit_maintenance.audit_append_only_guard()'::regprocedure
+        "#,
+    )
+    .fetch_one(pool)
+    .await?;
+    anyhow::ensure!(
+        enabled_guards == 8,
+        "audit append-only guard triggers are missing or disabled"
+    );
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct RetentionConfig {
     pub enabled: bool,

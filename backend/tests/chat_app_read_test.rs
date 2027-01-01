@@ -119,7 +119,7 @@ fn assert_disposable_database(database_url: &str) {
 
 /// Remove every row the tests create for `tenant_id` (plus the
 /// principal-keyed security events `revoke_principal` writes).
-async fn cleanup(pool: &PgPool, tenant_id: TenantId, principal_id: PrincipalId) {
+async fn cleanup(pool: &PgPool, tenant_id: TenantId, _principal_id: PrincipalId) {
     for table in [
         "memory_catalog",
         "chat_observed_events",
@@ -135,11 +135,7 @@ async fn cleanup(pool: &PgPool, tenant_id: TenantId, principal_id: PrincipalId) 
             .await
             .unwrap();
     }
-    sqlx::query("DELETE FROM user_security_events WHERE user_id = $1")
-        .bind(principal_id.0)
-        .execute(pool)
-        .await
-        .unwrap();
+    // Security events remain as historical audit records after fixture cleanup.
     // Files uploaded by the attachment tests: `files.owner_id` cascades from
     // `users`, but `file_versions.created_by` is a plain FK — drop versions
     // first so the user deletion below cannot violate it.
@@ -652,12 +648,15 @@ async fn setup_app_state(pool: PgPool) -> (AppState, ChatIdentityStore, Arc<Chat
         .with_blob_lock_pool(pool.clone()),
     );
 
-    let jwt_manager = Arc::new(rustshare_auth::JwtManager::new(
-        "test_secret_key_at_least_32_chars_long_for_security".to_string(),
-        "rustshare",
-        "rustshare-api",
-        24,
-    ));
+    let jwt_manager = Arc::new(
+        rustshare_auth::JwtManager::new(
+            "test_secret_key_at_least_32_chars_long_for_security".to_string(),
+            "rustshare",
+            "rustshare-api",
+            24,
+        )
+        .expect("test JWT manager"),
+    );
 
     let permission_repo = Arc::new(PermissionResolverRepository::new(pool.clone()));
     let permission_resolver = Arc::new(PermissionResolver::new(permission_repo.clone()));
@@ -919,6 +918,11 @@ async fn setup_app_state(pool: PgPool) -> (AppState, ChatIdentityStore, Arc<Chat
         brainstorming_service,
         user_repository,
         public_base_url: "http://localhost:8080".to_string(),
+        metrics_api_token: None,
+        scim_bearer_token: None,
+        chat_bridge_secret_key: None,
+        oidc_mobile_client_secret: None,
+        memory_worker_auth: None,
         collab_rooms: Arc::new(rustshare_server::handlers::collab::CollabRooms::new()),
         vault_sync_service,
         chat_integration_service,

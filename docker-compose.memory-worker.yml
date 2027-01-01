@@ -10,7 +10,9 @@ services:
     profiles: [memory-worker]
     environment:
       RUSTSHARE_MEMORY_EXECUTION_MODE: external
-      RUSTSHARE_MEMORY_WORKER_SECRET: ${RUSTSHARE_MEMORY_WORKER_SECRET:?Set a strong shared Memory worker HMAC secret}
+      # Required by the backend at startup; docker-compose.memory-worker.secrets.yml
+      # supplies the same credential through a mounted file instead.
+      RUSTSHARE_MEMORY_WORKER_SECRET:
 
   memory-worker:
     profiles: [memory-worker]
@@ -49,7 +51,7 @@ services:
       RUSTSHARE_API_CA_BUNDLE: ${RUSTSHARE_API_CA_BUNDLE:-}
       RUSTSHARE_API_CLIENT_CERT: ${RUSTSHARE_API_CLIENT_CERT:-}
       RUSTSHARE_API_CLIENT_KEY: ${RUSTSHARE_API_CLIENT_KEY:-}
-      RUSTSHARE_MEMORY_WORKER_SECRET: ${RUSTSHARE_MEMORY_WORKER_SECRET:?Set a strong shared Memory worker HMAC secret}
+      RUSTSHARE_MEMORY_WORKER_SECRET: ${RUSTSHARE_MEMORY_WORKER_SECRET:-}
       MEMORY_WORKER_HEALTH_ADDR: 0.0.0.0:8081
       RUSTSHARE_OUTBOX_WORKER_ENABLED: "true"
       RUSTSHARE_OUTBOX_POLL_INTERVAL_MS: "1000"

@@ -56,12 +56,15 @@ pub async fn setup_test_server() -> (AppState, String) {
         .with_blob_lock_pool(pool.clone()),
     );
 
-    let jwt_manager = Arc::new(JwtManager::new(
-        "test_secret_key_at_least_32_chars_long_for_security".to_string(),
-        "rustshare",
-        "rustshare-api",
-        24,
-    ));
+    let jwt_manager = Arc::new(
+        JwtManager::new(
+            "test_secret_key_at_least_32_chars_long_for_security".to_string(),
+            "rustshare",
+            "rustshare-api",
+            24,
+        )
+        .expect("test JWT manager"),
+    );
 
     let permission_resolver = Arc::new(PermissionResolver::new(Arc::new(
         PermissionResolverRepository::new(pool.clone()),
@@ -321,6 +324,11 @@ pub async fn setup_test_server() -> (AppState, String) {
         chat_provisioning: ChatProvisioningMode::Manual,
         user_repository,
         public_base_url: "http://localhost:8080".to_string(),
+        metrics_api_token: None,
+        scim_bearer_token: None,
+        chat_bridge_secret_key: None,
+        oidc_mobile_client_secret: None,
+        memory_worker_auth: None,
         collab_rooms: Arc::new(rustshare_server::handlers::collab::CollabRooms::new()),
         outbox_status: Arc::new(rustshare_server::outbox_dispatcher::OutboxStatus::default()),
         outbox_worker_enabled: false,
@@ -346,7 +354,10 @@ pub fn create_test_token(state: &AppState) -> String {
 
 #[allow(dead_code)]
 pub fn get_user_id_from_token(token: &str, state: &AppState) -> Uuid {
-    let claims = state.jwt_manager.validate(token).unwrap();
+    let claims = state
+        .jwt_manager
+        .verify::<rustshare_auth::Claims>(token)
+        .unwrap();
     Uuid::parse_str(&claims.sub).unwrap()
 }
 

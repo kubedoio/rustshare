@@ -58,7 +58,7 @@ pub async fn resolve_bearer_token(
     state: &AppState,
 ) -> Result<(Uuid, Uuid), AuthError> {
     // First, try JWT validation
-    match state.jwt_manager.validate(token) {
+    match state.jwt_manager.verify::<rustshare_auth::Claims>(token) {
         Ok(claims) => {
             let user_id = Uuid::parse_str(&claims.sub).map_err(|_| AuthError::InvalidToken)?;
 
@@ -66,7 +66,7 @@ pub async fn resolve_bearer_token(
             let outcome = auth_lookup::resolve_jwt_principal(
                 &state.db_pool,
                 user_id,
-                claims.iat,
+                claims.registered.iat,
                 claims.credential_version,
             )
             .await
@@ -216,7 +216,7 @@ impl FromRequestParts<AppState> for ShareSessionAuth {
         // Decode and validate JWT
         let claims = state
             .jwt_manager
-            .decode_custom::<ShareSessionClaims>(bearer.token())
+            .verify::<ShareSessionClaims>(bearer.token())
             .map_err(|e| {
                 (
                     StatusCode::UNAUTHORIZED,

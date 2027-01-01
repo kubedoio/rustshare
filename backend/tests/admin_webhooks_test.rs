@@ -59,11 +59,6 @@ async fn create_test_admin(pool: &sqlx::PgPool, suffix: &str) -> Uuid {
 
 async fn cleanup_users(pool: &sqlx::PgPool, user_ids: &[Uuid]) {
     for id in user_ids {
-        sqlx::query("DELETE FROM admin_actions WHERE actor_id = $1 OR target_id = $1")
-            .bind(id)
-            .execute(pool)
-            .await
-            .ok();
         sqlx::query("DELETE FROM users WHERE id = $1")
             .bind(id)
             .execute(pool)

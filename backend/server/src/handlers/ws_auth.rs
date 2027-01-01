@@ -72,13 +72,13 @@ pub async fn validate_client_token(
     state: &AppState,
 ) -> Result<ClientIdentity, WsTokenError> {
     // First try to decode as user JWT
-    if let Ok(claims) = state.jwt_manager.validate(token) {
+    if let Ok(claims) = state.jwt_manager.verify::<rustshare_auth::Claims>(token) {
         let user_id =
             UserId::from(Uuid::parse_str(&claims.sub).map_err(|_| WsTokenError::InvalidToken)?);
         let auth_outcome = auth_lookup::lookup_ws_user_auth(
             &state.db_pool,
             user_id,
-            Some(claims.iat),
+            Some(claims.registered.iat),
             Some(claims.credential_version),
         )
         .await
@@ -120,11 +120,11 @@ pub async fn validate_client_token(
     }
 
     // Try to decode as share session JWT
-    if let Ok(claims) = state.jwt_manager.decode_custom::<ShareSessionClaims>(token) {
+    if let Ok(claims) = state.jwt_manager.verify::<ShareSessionClaims>(token) {
         if claims.is_expired() {
             return Err(WsTokenError::InvalidToken);
         }
-        if !share_is_active(state, claims.share_id, claims.exp)
+        if !share_is_active(state, claims.share_id, claims.registered.exp)
             .await
             .map_err(|_| {
                 WsTokenError::PrincipalRejected(
@@ -143,7 +143,7 @@ pub async fn validate_client_token(
             share_id: claims.share_id,
             file_id: claims.file_id,
             permissions: claims.permissions,
-            session_expires_at: claims.exp,
+            session_expires_at: claims.registered.exp,
         });
     }
 
