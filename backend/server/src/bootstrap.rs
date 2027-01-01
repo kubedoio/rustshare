@@ -787,12 +787,9 @@ pub async fn init_app() -> Result<AppState> {
 
     let (config, transport) = match AppConfig::from_env_with_transport() {
         Ok(c) => c,
-        Err(errors) => {
+        Err(_) => {
             eprintln!("\n❌ Configuration errors — server cannot start:\n");
-            eprintln!(
-                "  ✗ {} validation error(s); details are suppressed to protect configured secrets.",
-                errors.len()
-            );
+            eprintln!("  ✗ Configuration is invalid; details are suppressed to protect configured secrets.");
             eprintln!();
             return Err(anyhow::anyhow!("Configuration invalid"));
         }
