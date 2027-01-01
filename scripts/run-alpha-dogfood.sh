@@ -99,8 +99,9 @@ jq_get() { # expr file
 declare -A SESSION USER_EMAIL
 sess() { # name -> jar path (login once, reuse; verifies and retries on failure)
 	local name="$1"
-	if [[ -z "${SESSION[$name]:-}" ]]; then
-		SESSION[$name]="$TMP/sess.$name"
+	local jar="${SESSION[$name]:-$TMP/sess.$name}"
+	SESSION[$name]="$jar"
+	if ! grep -q "rustshare_session" "$jar" 2>/dev/null; then
 		local email password
 		case "$name" in
 			admin) email="$ADMIN_EMAIL"; password="$ADMIN_PASSWORD" ;;
@@ -114,10 +115,10 @@ sess() { # name -> jar path (login once, reuse; verifies and retries on failure)
 		while :; do
 			attempt=$((attempt + 1))
 			local login_code
-			login_code=$(curl -s -o "$TMP/login.$name.json" -w '%{http_code}' -c "${SESSION[$name]}" \
+			login_code=$(curl -s -o "$TMP/login.$name.json" -w '%{http_code}' -c "$jar" \
 				-X POST "${ELEMBRA_API}/auth/login" -H 'content-type: application/json' \
 				-d "{\"email\":\"${email}\",\"password\":\"${password}\"}")
-			if grep -q "rustshare_session" "${SESSION[$name]}" 2>/dev/null; then
+			if grep -q "rustshare_session" "$jar" 2>/dev/null; then
 				break
 			fi
 			# 401/403 are permanent; further attempts cannot succeed.
@@ -132,7 +133,7 @@ sess() { # name -> jar path (login once, reuse; verifies and retries on failure)
 			sleep 6
 		done
 	fi
-	echo "${SESSION[$name]}"
+	echo "$jar"
 }
 
 http_call_csrf() { # method path data-file cookie-file
